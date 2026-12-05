@@ -743,6 +743,21 @@ else:
     check('12 스킬 정션', 'rmdir 로 풀면 팩 쪽 파일은 남음', os.path.isfile(os.path.join(J12, '팩', 'skills', '한글스킬', 'SKILL.md')) and not os.path.exists(os.path.join(J12, '스킬', '한글스킬')),
           '끝 ' + str(rc2))
 
+# ── 13. pj 틀 worktree-setup.sh 끝의 compact-window 부르기(가짜 허브 · 가짜 홈, Git Bash) ─────────────
+# 새 워크트리 첫 세션부터 요약 문턱이 먹게 준비 스크립트가 훅을 한 번 부른다. 시험 몸통은 이 파일 옆 cw-setup-test.sh(맥과 같은 것)
+CW13 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cw-setup-test.sh')
+TPL13 = os.path.join(K, 'skills', 'skills', 'pj', 'templates', 'hub', 'scripts', 'worktree-setup.sh')
+HOOK13 = os.path.join(K, 'global', 'hooks', 'compact-window.mjs')
+if not (os.path.isfile(CW13) and os.path.isfile(TPL13) and os.path.isfile(HOOK13)):
+    check('13 요약 문턱', '준비 스크립트가 훅을 부름', None, '시험 · 틀 · 훅 파일 중 없는 것이 있음')
+else:
+    rc, o, e = run([BASH, CW13.replace('\\', '/'), TPL13.replace('\\', '/'), HOOK13.replace('\\', '/'),
+                    os.path.join(F, 'cw13').replace('\\', '/')], timeout=300)
+    for l in o.splitlines():
+        if l.startswith('통과 | ') or l.startswith('실패 | '):
+            check('13 요약 문턱', l.split(' | ', 1)[1], l.startswith('통과'))
+    check('13 요약 문턱', '시험 전체', rc == 0 and '실패 0' in o, tail(o + e, 160))
+
 # ── 결과 ───────────────────────────────────────────────────────────────
 c = {k: sum(1 for r in RES if r.startswith(k + ' |')) for k in ('통과', '실패', '못 봄')}
 summ = f"끝: 통과 {c['통과']}, 실패 {c['실패']}, 못 봄 {c['못 봄']}"
