@@ -241,11 +241,16 @@ MAP8 = dict(MAP, entries=MAP['entries'] + [
     {'item': 'newbot', 'kit': 'projects/newbot/', 'dest': '$NEWBOT/'},
     {'item': 'oldapp', 'kit': 'projects/oldapp/', 'dest': '$OLDAPP/'},
     {'item': 'otheros', 'kit': 'projects/otheros/', 'dest': '$OTHEROS/', 'os': 'mac' if os.name == 'nt' else 'win'},
+    {'item': 'skills', 'kit': 'skills/', 'dest': '$SKILLS/'},
+    {'item': 'app-installer', 'kit': 'skills/skills/ap/', 'dest': '$SKILLS/skills/ap/', 'mark': '~/.claude/skills/ap'},
+    {'item': 'sameday', 'kit': 'projects/sameday/', 'dest': '$SAMEDAY/'},
 ], defaults={'RESEARCH': '~/orca/projects/research', 'NEWBOT': '~/orca/projects/newbot', 'OLDAPP': '~/orca/projects/oldapp',
-             'OTHEROS': '~/orca/projects/otheros'})
+             'OTHEROS': '~/orca/projects/otheros', 'SKILLS': '~/dev/my-claude-skills', 'SAMEDAY': '~/orca/projects/sameday'})
 wr(os.path.join(NEW8, 'update-map.json'), json.dumps(MAP8))
-EXTRA8 = (('projects/research/r.py', lines(6, 'r'), '2026-12-01'), ('projects/newbot/n.py', lines(6, 'n'), '2026-12-05'),
-          ('projects/oldapp/o.py', lines(6, 'o'), '2026-12-01'), ('projects/otheros/w.py', lines(6, 'w'), '2026-12-05'))
+EXTRA8 = (('projects/research/r.py', lines(6, 'r'), '2026-12-01'), ('projects/research/r2.py', lines(6, 'r2'), '2026-12-03'),
+          ('projects/newbot/n.py', lines(6, 'n'), '2026-12-05'), ('projects/oldapp/o.py', lines(6, 'o'), '2026-11-30'),
+          ('projects/otheros/w.py', lines(6, 'w'), '2026-12-05'), ('skills/skills/doc/x.md', lines(6, 'x'), '2026-11-30'),
+          ('skills/skills/ap/a.md', lines(6, 'ap'), '2026-11-30'), ('projects/sameday/s.py', lines(6, 's'), '2026-12-01'))
 with open(os.path.join(NEW8, 'kit-history.tsv'), 'a', encoding='utf-8') as f:
     for rel, body, day in EXTRA8:
         wr(os.path.join(NEW8, rel), body)
@@ -253,6 +258,7 @@ with open(os.path.join(NEW8, 'kit-history.tsv'), 'a', encoding='utf-8') as f:
 COND3 = os.path.join(HOME3, 'orca', 'projects', 'my-agents')
 wr(os.path.join(HOME3, 'orca', 'projects', 'research', 'r.py'), lines(6, 'r'))
 wr(os.path.join(HOME3, 'orca', 'projects', 'otheros', 'w.py'), lines(6, 'w'))   # 다른 컴퓨터용 줄의 자리에 파일이 있어도 깔린 것으로 안 봄
+wr(os.path.join(HOME3, 'orca', 'projects', 'oldapp', 'o.py'), lines(6, 'someone else'))   # 기본 자리에 이름만 같은 남의 폴더(내용이 키트와 다름)
 if os.name == 'nt':   # 윈도우: Git Bash 꼴(/c/…)로 적힌 지휘자 자리도 읽음
     _d, _rest = os.path.splitdrive(COND3)
     wr(os.path.join(HOME3, '.claude', 'conductor-project'), '/' + _d[0].lower() + _rest.replace('\\', '/') + '\n')
@@ -280,11 +286,14 @@ check('⑧ 고친 파일은 판 찾기에서 빠짐(맞음 < 견줌)', d8.get('c
 check('⑧ 지휘자 자리(conductor-project 첫 줄) · 기본 자리(폴더 있을 때만)를 스스로 찾음',
       d8.get('found_vars', {}).get('CONDUCTOR') == COND3 and os.path.normcase(d8.get('found_vars', {}).get('RESEARCH', '')) ==
       os.path.normcase(os.path.join(HOME3, 'orca', 'projects', 'research')) and 'NEWBOT' not in d8.get('found_vars', {}), d8.get('found_vars'))
-check('⑧ 깔린 묶음은 올리고, 깐 뒤 새로 생긴 묶음만 따로(묻기용), 전부터 있던 안 깐 묶음은 그대로',
-      d8.get('installed_items') == ['global', 'conductor', 'research'] and [x['item'] for x in d8.get('new_items', [])] == ['newbot']
-      and [x['item'] for x in d8.get('other_items', [])] == ['oldapp', 'otheros'], (d8.get('installed_items'), d8.get('new_items'), d8.get('other_items')))
-check('⑧ 다른 컴퓨터용 줄(os)은 깔린 표시 · 새로 생긴 묶음에서 빠짐', 'otheros' not in d8.get('installed_items', []) and
-      'otheros' not in [x['item'] for x in d8.get('new_items', [])], d8.get('installed_items'))
+check('⑧ 깔린 묶음은 올리고, 깐 뒤 새로 생긴 묶음(깐 날과 같은 날 나온 것 포함)만 따로(묻기용), 전부터 있던 안 깐 묶음은 그대로',
+      d8.get('installed_items') == ['global', 'conductor', 'research'] and [x['item'] for x in d8.get('new_items', [])] == ['newbot', 'sameday']
+      and [x['item'] for x in d8.get('other_items', [])] == ['oldapp', 'skills', 'app-installer'], (d8.get('installed_items'), d8.get('new_items'), d8.get('other_items')))
+check('⑧ 기본 자리에 이름만 같은 남의 폴더(내용이 키트와 다름)는 깔린 것으로 안 봄', 'oldapp' not in d8.get('installed_items', []), d8.get('installed_items'))
+check('⑧ 다른 컴퓨터용 줄(os)은 깔린 · 새로 생긴 · 안 깐 묶음 어디에도 안 나옴', all('otheros' not in [x if isinstance(x, str) else x['item'] for x in d8.get(k, [])]
+      for k in ('installed_items', 'new_items', 'other_items')), d8.get('installed_items'))
+check('⑧ 묶음마다 깐 날(키트 기록으로 찾음)', d8.get('since_items') == {'global': '2026-12-01', 'conductor': '2026-12-01', 'research': '2026-12-01'},
+      d8.get('since_items'))
 check('⑧ plan 에 줄 값: --only 깔린 묶음 · --since 찾은 깐 날 · --var 찾은 자리',
       d8.get('plan_args', [])[:4] == ['--only', 'global,conductor,research', '--since', '2026-12-01'] and any(x.startswith('CONDUCTOR=') for x in d8.get('plan_args', [])),
       d8.get('plan_args'))
@@ -295,6 +304,7 @@ p8, by8 = plan_kinds(P8D) if os.path.isfile(P8D) else ({'files': [], 'skipped_en
 asks8 = sorted(k for k, x in by8.items() if x['kind'] == 'ask')
 check('⑧ 찾은 값 그대로 plan: 안 고친 옛 판은 새 판으로 · 깐 뒤 생긴 파일은 새로 · 묻는 것은 고친 파일만(③과 같음) · 새 묶음은 손대지 않음',
       q.returncode == 0 and by8.get('a.mjs', {}).get('kind') == 'history' and by8.get('f.py', {}).get('kind') == 'new' and by8.get('r.py', {}).get('kind') == 'same'
+      and by8.get('r2.py', {}).get('kind') == 'new'
       and asks8 == asks3 and 'n.py' not in by8 and not p8['skipped_entries'], (q.returncode, asks8, [s.get('kit') for s in p8['skipped_entries']], q.stderr[-200:]))
 D8K = os.path.join(T, 'detect8-keep.json')
 subprocess.run([sys.executable, '-B', '-I', TOOL, 'detect', '--kit', NEW8, '--out', D8K, '--root', T], capture_output=True, env=ENV3, stdin=subprocess.DEVNULL)
@@ -305,20 +315,115 @@ p8e, by8e = plan_kinds(P8E) if os.path.isfile(P8E) else ({'files': []}, {})
 check('⑧ plan --detected 는 찾은 값(--only · --since · --var)을 그대로 씀(위 plan 과 가른 것이 같음)',
       q.returncode == 0 and {k: v['kind'] for k, v in by8e.items()} == {k: v['kind'] for k, v in by8.items()}, (q.returncode, q.stderr[-160:]))
 P8F = os.path.join(T, 'plan8f.json')
-q = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', NEW8, '--detected', D8K, '--only', 'global', '--made-new', MADE_NEW, '--out', P8F, '--root', T],
+q = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', NEW8, '--detected', D8K, '--only', 'newbot', '--made-new', MADE_NEW, '--out', P8F, '--root', T],
                    capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV3, stdin=subprocess.DEVNULL)
-p8f, by8f = plan_kinds(P8F) if os.path.isfile(P8F) else ({'files': []}, {})
-check('⑧ plan --detected 와 같이 준 --only 가 앞섬', q.returncode == 0 and by8f and all(v.get('item') == 'global' for v in p8f['files']),
-      sorted({v.get('item') for v in p8f['files']}))
+p8f, by8f = plan_kinds(P8F) if os.path.isfile(P8F) else ({'files': [], 'skipped_entries': []}, {})
+check('⑧ plan --detected 와 같이 준 --only 는 찾은 깔린 묶음에 더해짐(찾은 묶음이 빠지지 않음)', q.returncode == 0
+      and {v.get('item') for v in p8f['files']} == {'global', 'conductor', 'research'} and 'newbot' in [s.get('item') for s in p8f.get('skipped_entries', [])],
+      (sorted({v.get('item') for v in p8f['files']}), [s.get('item') for s in p8f.get('skipped_entries', [])]))
 rc, o, d8b = detect(ENV3, '--old', OLD)
 check('⑧ 옛 판 폴더가 있으면 그 판(CHANGES.md 맨 위)을 깐 판으로, --since 는 주지 않음',
       d8b.get('base') == 'old' and d8b.get('installed_ver') == '시험 v1' and d8b.get('installed_date') == '2026-12-01' and d8b.get('since') is None
       and '--since' not in d8b.get('plan_args', []), (d8b.get('base'), d8b.get('installed_ver'), d8b.get('plan_args')))
+OLD8 = os.path.join(T, 'kit-old8')   # 옛 판 폴더에 oldapp · research 는 있었고 sameday(같은 날 뒤 판에 생김) · newbot 은 없었음
+shutil.copytree(OLD, OLD8)
+for rel, body, _day in EXTRA8:
+    if rel.startswith(('projects/oldapp/', 'projects/research/r.py', 'skills/')):
+        wr(os.path.join(OLD8, rel), body)
+rc, o, d8g = detect(ENV3, '--old', OLD8)
+check('⑧ 옛 판 폴더가 기준이면 그 폴더에 없던 묶음을 새로 생긴 것으로(옛 판과 같은 날 나온 것도)', d8g.get('base') == 'old'
+      and [x['item'] for x in d8g.get('new_items', [])] == ['newbot', 'sameday'] and [x['item'] for x in d8g.get('other_items', [])] == ['oldapp', 'skills', 'app-installer'],
+      (d8g.get('new_items'), d8g.get('other_items')))
 rc, o, d8c = detect(ENV3, '--old', NEW8)
 check('⑧ 옛 판 폴더가 새 판과 같은 판이면(끊긴 뒤 다시 붙임) 빼고 파일로 찾음', d8c.get('base') == 'history' and d8c.get('note'), (d8c.get('base'), d8c.get('note')))
+RS1 = os.path.join(HOME, 'orca', 'projects', 'research')
+wr(os.path.join(RS1, 'r.py'), lines(6, 'my own research'))   # 기록이 있는 맥: 기본 자리에 이름만 같은 남의 폴더
 rc, o, d8d = detect(ENV, '--old', OLD)
 check('⑧ 설치 기록이 있으면 기록의 판이 먼저(옛 판 폴더보다)', d8d.get('base') == 'record' and d8d.get('installed_ver') == '시험 v2' and d8d.get('since') is None,
       (d8d.get('base'), d8d.get('installed_ver')))
+check('⑧ 설치 기록이 있어도 이름만 같은 남의 폴더는 깔린 것으로 안 봄', d8d.get('installed_items') == ['global', 'conductor'], d8d.get('installed_items'))
+wr(os.path.join(RS1, 'r.py'), lines(6, 'r'))
+rc, o, d8h = detect(ENV)
+check('⑧ 설치 기록에 자리가 빠졌어도 키트 내용과 같은 파일이 있는 묶음은 깔린 것으로(올리기에서 안 빠짐)', d8h.get('installed_items') == ['global', 'conductor', 'research'],
+      d8h.get('installed_items'))
+shutil.rmtree(RS1)
+
+# 스킬 팩 안의 프로그램 설치 도우미: 팩만 깔려 있으면 도우미 파일도 있으니 켠 표시(~/.claude/skills/ap)로만 가림 · 같은 파일을 두 줄이 잡아도 한 번만
+HOME8S = os.path.join(T, 'home8s')
+shutil.copytree(HOME3, HOME8S)
+ENV8S = dict(ENV, HOME=HOME8S, USERPROFILE=HOME8S)
+for rel, body, _day in EXTRA8:
+    if rel.startswith('skills/'):
+        wr(os.path.join(HOME8S, 'dev', 'my-claude-skills', rel[len('skills/'):]), body)
+rc, o, d8s = detect(ENV8S)
+check('⑧ 스킬 팩만 깔림: 팩은 깔린 것, 팩 안 도우미는 켠 표시가 없으면 안 깐 것', 'skills' in d8s.get('installed_items', []) and 'app-installer' not in d8s.get('installed_items', []),
+      d8s.get('installed_items'))
+os.makedirs(os.path.join(HOME8S, '.claude', 'skills', 'ap'))
+D8S = os.path.join(T, 'detect8s.json')
+subprocess.run([sys.executable, '-B', '-I', TOOL, 'detect', '--kit', NEW8, '--out', D8S, '--root', T], capture_output=True, env=ENV8S, stdin=subprocess.DEVNULL)
+d8s2 = json.load(open(D8S, encoding='utf-8'))
+P8S = os.path.join(T, 'plan8s.json')
+q = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', NEW8, '--detected', D8S, '--made-new', MADE_NEW, '--out', P8S, '--root', T],
+                   capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV8S, stdin=subprocess.DEVNULL)
+p8s = json.load(open(P8S, encoding='utf-8')) if os.path.isfile(P8S) else {'files': []}
+dests8s = [os.path.normcase(x['dest']) for x in p8s['files']]
+check('⑧ 켠 표시가 있으면 도우미도 깔린 것, 팩 · 도우미가 같은 파일을 잡아도 계획에는 한 번만', 'app-installer' in d8s2.get('installed_items', [])
+      and q.returncode == 0 and len(dests8s) == len(set(dests8s)) and sum(1 for d in dests8s if d.endswith(os.path.normcase(os.path.join('ap', 'a.md')))) == 1,
+      (d8s2.get('installed_items'), q.returncode, len(dests8s) - len(set(dests8s))))
+
+# 묶음마다 깐 날: 한 묶음만 새 판으로 올라 있고 다른 묶음은 옛 판일 때, 늦은 묶음의 새 파일이 「지운 것」으로 빠지지 않음
+HOME8F = os.path.join(T, 'home8f')
+shutil.copytree(HOME3, HOME8F)
+ENV8F = dict(ENV, HOME=HOME8F, USERPROFILE=HOME8F)
+wr(os.path.join(HOME8F, '.claude', 'hooks', 'a.mjs'), rd(os.path.join(NEW, 'global/hooks/a.mjs')))
+D8F = os.path.join(T, 'detect8f.json')
+subprocess.run([sys.executable, '-B', '-I', TOOL, 'detect', '--kit', NEW8, '--out', D8F, '--root', T], capture_output=True, env=ENV8F, stdin=subprocess.DEVNULL)
+d8f = json.load(open(D8F, encoding='utf-8'))
+P8G = os.path.join(T, 'plan8g.json')
+q = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', NEW8, '--detected', D8F, '--made-new', MADE_NEW, '--out', P8G, '--root', T],
+                   capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV8F, stdin=subprocess.DEVNULL)
+p8g, by8g = plan_kinds(P8G) if os.path.isfile(P8G) else ({'files': []}, {})
+check('⑧ 묶음마다 깐 날이 다르면 묶음마다 따로 봄(늦은 묶음의 깐 뒤 생긴 파일은 새로 넣음, --since 는 한 값으로 주지 않음)',
+      (d8f.get('since_items') or {}).get('global') == '2026-12-05' and (d8f.get('since_items') or {}).get('research') == '2026-12-01'
+      and '--since' not in d8f.get('plan_args', []) and q.returncode == 0 and by8g.get('r2.py', {}).get('kind') == 'new',
+      (d8f.get('since_items'), by8g.get('r2.py', {}).get('kind'), q.stderr[-160:]))
+
+# 본 묶음(seen): 업데이트에서 권했는데 답이 없던 묶음은 다음에도 권하고, 답한 묶음은 다시 권하지 않음 · 처음 설치 기록은 그 판 목록을 다 본 것으로
+HOME8R = os.path.join(T, 'home8r')
+shutil.copytree(HOME3, HOME8R)
+ENV8R = dict(ENV, HOME=HOME8R, USERPROFILE=HOME8R)
+D8R = os.path.join(T, 'detect8r.json')
+P8R = os.path.join(T, 'plan8r.json')
+
+
+def run8r(*args):
+    return subprocess.run([sys.executable, '-B', '-I', TOOL, *args, '--root', T], capture_output=True, text=True, encoding='utf-8',
+                          errors='replace', env=ENV8R, stdin=subprocess.DEVNULL)
+
+
+run8r('detect', '--kit', NEW8, '--out', D8R)
+run8r('plan', '--kit', NEW8, '--detected', D8R, '--made-new', MADE_NEW, '--out', P8R)
+qa = run8r('apply', P8R, '--backup', os.path.join(T, 'bk8r'))
+rc8r, o8r, d8r = detect(ENV8R)
+check('⑧ 업데이트 뒤 다시 보면: 권했는데 답이 없던 묶음은 또 권하고, 전부터 있던 안 깐 묶음은 그대로', qa.returncode == 0 and d8r.get('base') == 'record'
+      and [x['item'] for x in d8r.get('new_items', [])] == ['newbot', 'sameday'] and [x['item'] for x in d8r.get('other_items', [])] == ['oldapp', 'skills', 'app-installer'],
+      (qa.returncode, d8r.get('new_items'), d8r.get('other_items'), qa.stderr[-160:]))
+qs = run8r('seen', '--items', 'newbot', '--detected', D8R)
+rc8r, o8r, d8r2 = detect(ENV8R)
+check('⑧ 답한 묶음은 본 묶음에 더해져 다음에 다시 권하지 않음', qs.returncode == 0 and [x['item'] for x in d8r2.get('new_items', [])] == ['sameday']
+      and 'newbot' in [x['item'] for x in d8r2.get('other_items', [])], (qs.returncode, d8r2.get('new_items'), qs.stderr[-160:]))
+HOME8N = os.path.join(T, 'home8n')
+shutil.copytree(HOME3, HOME8N)
+ENV8N = dict(ENV, HOME=HOME8N, USERPROFILE=HOME8N)
+qn = subprocess.run([sys.executable, '-B', '-I', TOOL, 'record', '--kit', NEW8, '--only', 'global,conductor', '--var', 'CONDUCTOR=' + os.path.join(HOME8N, 'orca/projects/my-agents'),
+                     '--made-new', MADE_NEW, '--root', T], capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV8N, stdin=subprocess.DEVNULL)
+rc, o, d8n = detect(ENV8N)
+check('⑧ 처음 설치 기록은 그 판 목록을 다 본 것으로: 같은 판에서는 새로 생긴 묶음 없음(같은 날 판이어도)', qn.returncode == 0 and d8n.get('base') == 'record'
+      and d8n.get('new_items') == [], (qn.returncode, d8n.get('new_items'), qn.stderr[-160:]))
+q = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', NEW8, '--only', 'otheros', '--var', 'OTHEROS=' + os.path.join(HOME3, 'orca', 'projects', 'otheros'),
+                    '--out', os.path.join(T, 'plan8o.json'), '--root', T], capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV3, stdin=subprocess.DEVNULL)
+p8o = json.load(open(os.path.join(T, 'plan8o.json'), encoding='utf-8')) if os.path.isfile(os.path.join(T, 'plan8o.json')) else {'files': ['?']}
+check('⑧ plan 도 다른 컴퓨터용 줄(os)은 견주지 않음(그 자리에 같은 이름 파일이 있어도)', q.returncode == 0 and p8o['files'] == [], (q.returncode, len(p8o['files']), q.stderr[-160:]))
 HOME8E = os.path.join(T, 'home8e')
 os.makedirs(HOME8E)
 rc, o, d8e = detect(dict(ENV, HOME=HOME8E, USERPROFILE=HOME8E))
