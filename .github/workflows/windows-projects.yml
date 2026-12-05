@@ -1,0 +1,94 @@
+name: windows-projects
+
+# Claude Code 세팅 키트의 윈도우 시험만 돌리는 공개 저장소. 프로젝트마다 src/<이름>/test/ci.ps1 을 Windows PowerShell 5.1 과 PowerShell 7 로 돌린다.
+# 여기 있는 파일은 키트 사이트에서 누구나 받는 범용 파일과 그 시험뿐이다(비밀값 · 사내 파일 없음).
+# 가지가 wintest-<이름> 이면 src/<이름> 만, main 에 push 하면 바뀐 src/<이름> 만(처음 push 는 모두), 손으로 돌리면 only 로 고른다.
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: '돌릴 프로젝트(쉼표로). all 이면 모두, 비우면 모두'
+        required: false
+        default: 'all'
+      part:
+        description: 'ci-part 따로 잡: always 면 늘, auto 면 손으로 돌릴 때는 안 돎'
+        required: false
+        default: 'auto'
+  push:
+    branches: ['main', 'wintest', 'wintest-*']
+    paths:
+      - 'src/**'
+      - '.github/workflows/windows-projects.yml'
+      - '.github/scripts/pick-windows.py'
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+      any: ${{ steps.pick.outputs.any }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: pick
+        env:
+          ONLY: ${{ github.event.inputs.only }}
+          PART: ${{ github.event.inputs.part }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          REF: ${{ github.ref_name }}
+        run: python3 .github/scripts/pick-windows.py >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: list
+    if: needs.list.outputs.any == 'true'
+    runs-on: windows-latest
+    timeout-minutes: ${{ matrix.part != '' && 45 || 30 }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.list.outputs.matrix) }}
+    env:
+      PNAME: ${{ matrix.name }}
+      PROOT: ${{ matrix.root }}
+      PPART: ${{ matrix.part }}
+      GH_TOKEN: ${{ github.token }}   # 기다리는 일 감시의 진짜 gh 읽기(이 저장소 이름만 읽음, 읽기 권한)
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 자리 잡기
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:GITHUB_WORKSPACE ('src\' + $env:PNAME)
+          $t = Join-Path $d 'test\ci.ps1'
+          if (-not (Test-Path $t)) { Write-Error "ci.ps1 없음: $t"; exit 1 }
+          Write-Output "프로젝트: $env:PNAME ($env:PROOT) $d"
+          "PDIR=$d" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: 시험 (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $a = @(); if ($env:PPART) { $a = @('-Part', $env:PPART) }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:PDIR 'test\ci.ps1') -OutDir "$env:RUNNER_TEMP\out-ps51" @a
+          exit $LASTEXITCODE
+
+      - name: 시험 (PowerShell 7)
+        if: always()
+        shell: pwsh
+        run: |
+          $a = @(); if ($env:PPART) { $a = @('-Part', $env:PPART) }
+          pwsh -NoProfile -File (Join-Path $env:PDIR 'test\ci.ps1') -OutDir "$env:RUNNER_TEMP\out-pwsh7" @a
+          exit $LASTEXITCODE
+
+      - name: 시험 결과 올리기
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}-${{ matrix.root }}${{ matrix.part != '' && format('-{0}', matrix.part) || '' }}-result
+          path: |
+            ${{ runner.temp }}/out-ps51
+            ${{ runner.temp }}/out-pwsh7
+          if-no-files-found: warn
