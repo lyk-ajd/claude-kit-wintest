@@ -35,6 +35,7 @@ WT=$(run "$H1" "$F/hubbig" t1)
 ok $(grep -q '"autoCompactWindow": 400000' "$(setf "$WT")" 2>/dev/null; echo $?) "규칙 20만 자 워크트리: 세션 전에 문턱 40만을 씀"
 ok $(grep -q '^== 요약 문턱 400000 (첫 세션부터)' "$F/t1.out"; echo $?) "준비 출력에 요약 문턱 줄"
 ok $(test "$(cat "$F/t1.code")" = 0; echo $?) "준비 스크립트 종료 0"
+[ "$(cat "$F/t1.code")" = 0 ] || tail -8 "$F/t1.out" | sed 's/^/    /'
 ok $(git -C "$WT" status --porcelain | grep -q settings.local; test $? = 1; echo $?) "설정 파일이 git 상태에 안 보임(exclude)"
 ok $(grep -q '"precomputeCompactionEnabled": false' "$(setf "$WT")" 2>/dev/null; echo $?) "미리 요약 끄기도 같이"
 
@@ -51,6 +52,14 @@ H2="$F/home2"; mkdir -p "$H2"
 mkhub "$F/hubnohook" 200000
 WT=$(run "$H2" "$F/hubnohook" t4)
 ok $(test ! -e "$(setf "$WT")" && test "$(cat "$F/t4.code")" = 0; echo $?) "훅 없는 컴퓨터: 지나가고 종료 0"
+[ "$(cat "$F/t4.code")" = 0 ] || tail -8 "$F/t4.out" | sed 's/^/    /'
+
+# 윈도우 git(autocrlf)이 workspace.repos 를 CRLF 로 꺼낸 꼴: 줄 끝 \r 때문에 설치 칸 "-" 를 명령으로 돌리지 않아야 함
+mkhub "$F/hubcrlf" 200000
+(cd "$F/hubcrlf" && printf 'demo\tmain\t-\t-\r\n' > workspace.repos && $G add workspace.repos && $G commit -qm crlf)
+WT=$(run "$H1" "$F/hubcrlf" t6)
+ok $(test "$(cat "$F/t6.code")" = 0 && ! grep -q '설치' "$F/t6.out"; echo $?) "목록 파일이 CRLF 여도 설치 칸 - 를 건너뛰고 종료 0"
+[ "$(cat "$F/t6.code")" = 0 ] || tail -8 "$F/t6.out" | sed 's/^/    /'
 
 # 손으로 정한 값은 그대로
 mkhub "$F/hubhand" 200000
