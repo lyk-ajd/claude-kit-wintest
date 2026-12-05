@@ -19,10 +19,11 @@ $Bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
 if (-not (Test-Path $Bash)) { $Bash = (Get-Command bash -ErrorAction Stop).Source }
 $env:BASH_EXE = $Bash
 Write-Output ('셸 ' + $PSVersionTable.PSVersion + ' / bash: ' + $Bash + ' / 시험 폴더: ' + $Root)
-# Git Bash 의 tar 는 D: 를 원격 호스트로 읽어서 cygpath 로 바꿔 넘긴다(경로는 환경 변수로)
-$env:KM_TGZ = (Join-Path $Top 'setup-kit.tar.gz') -replace '\\', '/'
-$env:KM_DST = $Root -replace '\\', '/'
-& $Bash -c 'tar -xzf "$(cygpath -u "$KM_TGZ")" -C "$(cygpath -u "$KM_DST")"'
+# Git Bash 의 tar 는 D: 를 원격 호스트로 읽어서 cygpath 로 바꿔 넘긴다. Windows PowerShell 5.1 은 바깥 명령 인자 속 큰따옴표를 지우므로
+# (첫 실행 47504113166 에서 5.1 만 풀기 실패) 따옴표가 든 줄은 셸 파일에 두고 경로만 인자로 넘긴다
+$tgz = (Join-Path $Top 'setup-kit.tar.gz') -replace '\\', '/'
+$dst = $Root -replace '\\', '/'
+& $Bash (Join-Path $Here 'untar.sh') $tgz $dst
 if (-not (Test-Path (Join-Path $Root 'conductor-kit\MANIFEST.sha256'))) { Write-Output '실패 | 꾸러미 풀기'; exit 1 }
 $py = (Get-Command python -ErrorAction Stop).Source
 & $py --version
