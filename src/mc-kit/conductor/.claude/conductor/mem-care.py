@@ -32,8 +32,23 @@ for _s in (sys.stdout, sys.stderr):   # 윈도우에서 python -I 는 PYTHONUTF8
     except Exception:
         pass
 
-REPO = os.path.dirname(os.path.dirname(HERE))
-STATE = os.environ.get('MEMCARE_STATE') or os.path.join(HERE, 'state')   # 시험은 임시 폴더를 준다
+
+def main_checkout():
+    # 지휘자 프로젝트의 기본 체크아웃(git worktree list 첫 줄). 당번은 자기 워크트리에서 돌기 때문에, 이 파일 자리로 정하면
+    # Orca 저장소 목록과 안 맞고 지휘자가 main 에 적은 목록(state/)도 못 본다. 못 찾으면 이 파일 기준 두 단계 위
+    try:
+        top = subprocess.run(['git', '-C', HERE, 'worktree', 'list', '--porcelain'], capture_output=True, text=True,
+                             encoding='utf8', errors='replace', timeout=10, stdin=subprocess.DEVNULL,
+                             creationflags=0x08000000 if os.name == 'nt' else 0).stdout.split('\n')[0]
+        if top.startswith('worktree '):
+            return os.path.normpath(top.split(' ', 1)[1].strip())
+    except Exception:
+        pass
+    return os.path.dirname(os.path.dirname(HERE))
+
+
+REPO = main_checkout()
+STATE = os.environ.get('MEMCARE_STATE') or os.path.join(REPO, '.claude', 'conductor', 'state')   # 시험은 임시 폴더를 준다
 KEEP = os.path.join(STATE, 'sleep-keep.txt')
 LOG = os.path.join(STATE, 'mem-care.jsonl')
 ST = os.path.join(STATE, 'mem-care.json')

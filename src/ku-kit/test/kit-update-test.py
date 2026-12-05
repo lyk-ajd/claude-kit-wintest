@@ -5,6 +5,7 @@
 가짜 홈(HOME · USERPROFILE)과 --root 로 임시 폴더 안에서만 쓴다. 끝에 「합계 통과 N · 실패 M」.
 겪는 것: ① 옛 판 폴더가 기준(설치 기록 없는 기존 사용자) ② 답을 넣어 적용 → 설치 기록 → 같은 판을 다시 견주면 물음 0
   ③ 기록도 옛 판도 없고 키트 기록(해시)만 ④ 기록이 있는 맥에 다음 판 ⑤ 줄 끝을 CRLF 로 바꿔 저장한 파일 ⑥ 진짜 키트 지도로 설치 기록 → 다시 견줌
+  ⑦ 잘못 쓰기 막기: 옛 판이 새 판과 같음 · 잘못된 답 · 답 파일 없음 · 첫 업데이트에서 답 없이 둔 물음 · 자리 값 일부만 줌
 """
 import json, os, shutil, subprocess, sys, tempfile, hashlib
 
@@ -133,7 +134,7 @@ rc, o = run('plan', '--kit', NEW, '--old', OLD, '--made-new', MADE_NEW, '--made-
 check('① plan 이 돎(옛 판 폴더가 기준)', rc == 0, o.strip().splitlines()[0] if o.strip() else o)
 p1, by = plan_kinds(P1)
 want = {'a.mjs': 'update', 'b.mjs': 'merge', 'c.mjs': 'ask', 'c2.mjs': 'ask', 'l.bin': 'ask', 'd.py': 'keep', 'e.py': 'same',
-        'f.py': 'new', 'x.py': 'absent', 'opt.py': 'absent', 'j.md': 'update', 'CLAUDE.md': 'merge', 'm.mjs': 'gone'}
+        'f.py': 'new', 'x.py': 'absent', 'opt.py': 'optional', 'j.md': 'update', 'CLAUDE.md': 'merge', 'm.mjs': 'gone'}
 bad = {k: by.get(k, {}).get('kind') for k, v in want.items() if by.get(k, {}).get('kind') != v}
 check('① 파일마다 가르기가 맞음(13개)', not bad, bad or '')
 asks = sorted(k for k, x in by.items() if x['kind'] == 'ask')
@@ -167,6 +168,10 @@ check('② 키트가 안 바꾼 고친 파일은 그대로(d.py)', rd(os.path.jo
 check('② 답대로: 합치기는 Claude 가 쓴 글, 그대로 두기는 사람 것, 새 것으로는 새 판', rd(os.path.join(CL, 'hooks/c.mjs')) == rd(MC)
       and b'my edit C2' in rd(os.path.join(CL, 'hooks/c2.mjs')) and rd(os.path.join(CL, 'hooks/l.bin')) == BIN_NEW)
 check('② 새 판에서 빠진 파일은 지우지 않음(m.mjs)', os.path.isfile(os.path.join(CL, 'hooks/m.mjs')))
+rc, o = run('written', '--under', COND)
+check('② written: 지휘자 프로젝트 안에 쓴 파일만 상대 경로로(docs/j.md 하나)', rc == 0 and o.split() == ['docs/j.md'], o.strip())
+_pb = subprocess.run([sys.executable, '-B', '-I', TOOL, 'written', '--under', COND, '--root', T], capture_output=True, env=ENV, stdin=subprocess.DEVNULL)
+check('② written: 출력 바이트가 경로와 \\n 뿐(윈도우에서도 \\r 없음)', _pb.returncode == 0 and _pb.stdout == b'docs/j.md\n', repr(_pb.stdout[:60]))
 bkb = os.path.join(BK, 'files', 'home', '.claude', 'hooks', 'b.mjs')
 check('② 바꾸기 전 파일이 백업에 그대로(b.mjs · c.mjs · CLAUDE.md)', os.path.isfile(bkb) and rd(bkb) == SNAP_CUSTOM[os.path.join(CL, 'hooks/b.mjs')]
       and rd(os.path.join(BK, 'files', 'home', '.claude', 'CLAUDE.md')) == SNAP_CUSTOM[os.path.join(CL, 'CLAUDE.md')])
@@ -250,6 +255,14 @@ rc, o = run('plan', '--kit', NEXT, '--made-new', MADE_NEW, '--out', P5)
 p5, by5 = plan_kinds(P5)
 check('④ 답 없이 둔 물음은 다음에도 또 물음(c2.mjs 하나)', sorted(k for k, x in by5.items() if x['kind'] == 'ask') == ['c2.mjs'])
 
+rc, o = run('written', '--under', COND)
+check('④ written: 뒤 apply 에서 「이미 같음」이 된 앞 apply 의 파일도 남음(docs/j.md)', rc == 0 and o.split() == ['docs/j.md'], o.strip())
+wr(os.path.join(COND, 'docs/j.md'), rd(os.path.join(COND, 'docs/j.md')) + b'my later edit\n')
+rc, o = run('written', '--under', COND)
+check('④ written: 쓴 뒤 사람이 고친 파일은 담지 않음', rc == 0 and o.split() == [], o.strip())
+rc, o = run('written', '--under', os.path.join(T, 'elsewhere'))
+check('④ written: 다른 폴더를 주면 빈 목록', rc == 0 and not o.strip(), o.strip())
+
 # ⑤ 계획 뒤에 파일이 바뀌면 쓰지 않음
 P6 = os.path.join(T, 'plan6.json')
 NEXT2 = os.path.join(T, 'kit-next2')
@@ -292,6 +305,76 @@ p = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', KIT, '--o
                    capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV6, stdin=subprocess.DEVNULL)
 p7, by7 = plan_kinds(P7)
 check('⑥ 윈도우 편집기가 줄 끝만 CRLF 로 바꾼 파일은 「이미 같음」(물음 없음)', by7.get('mem-care.py', {}).get('kind') == 'same', by7.get('mem-care.py', {}).get('kind'))
+
+# ⑦ 잘못 쓰기 막기
+P8 = os.path.join(T, 'plan8.json')
+rc, o = run('plan', '--kit', NEW, '--old', NEW, '--made-new', MADE_NEW, '--out', P8, *VAR)
+check('⑦ 옛 판 폴더가 새 판 자체면 멈춤(끊긴 뒤 다시 붙여 새 판이 이전판으로 옮겨진 때)', rc != 0 and '같은 판' in o and not os.path.exists(P8), o.strip()[-120:])
+NEWCOPY = os.path.join(T, 'kit-new-copy')
+shutil.copytree(NEW, NEWCOPY)
+wr(os.path.join(NEW, 'MANIFEST.sha256'), 'aaa  global/hooks/a.mjs\n')
+wr(os.path.join(NEWCOPY, 'MANIFEST.sha256'), 'aaa  global/hooks/a.mjs\n')
+rc, o = run('plan', '--kit', NEW, '--old', NEWCOPY, '--made-new', MADE_NEW, '--out', P8, *VAR)
+check('⑦ 다른 자리라도 MANIFEST 가 같은 판이면 멈춤', rc != 0 and '같은 판' in o, o.strip()[-120:])
+os.remove(os.path.join(NEW, 'MANIFEST.sha256'))
+rc, o = run('plan', '--kit', NEW, '--old', os.path.join(T, 'no-such-dir'), '--made-new', MADE_NEW, '--out', P8, *VAR)
+check('⑦ 없는 옛 판 폴더를 주면 멈춤', rc != 0 and '없다' in o, o.strip()[-120:])
+rc, o = run('plan', '--kit', NEW, '--old', '', '--made-new', MADE_NEW, '--out', os.path.join(T, 'plan8e.json'), *VAR)
+check('⑦ 빈 --old(옛 판을 못 찾은 셸 변수 그대로)는 옛 판 없음으로 계획을 만듦', rc == 0 and os.path.isfile(os.path.join(T, 'plan8e.json')), o.strip()[-120:])
+
+REC_BEFORE = rd(REC)
+C2_BEFORE = rd(os.path.join(CL, 'hooks/c2.mjs'))
+BAD = os.path.join(T, 'answers-bad.json')
+wr(BAD, json.dumps({os.path.join(CL, 'hooks', 'c2.mjs'): 'merge'}))
+rc, o = run('apply', P5, '--backup', os.path.join(T, 'backup8'), '--answers', BAD)
+check('⑦ 잘못된 답(merge 뒤 파일 없음)은 쓰기 전에 멈춤(파일 · 설치 기록 그대로)', rc != 0 and '모르는 답' in o and rd(REC) == REC_BEFORE
+      and rd(os.path.join(CL, 'hooks/c2.mjs')) == C2_BEFORE, o.strip()[-120:])
+wr(BAD, json.dumps({os.path.join(CL, 'hooks', 'c2.mjs'): 'merge:' + os.path.join(T, 'no-such-merged.mjs')}))
+rc, o = run('apply', P5, '--backup', os.path.join(T, 'backup8'), '--answers', BAD)
+check('⑦ 합친 파일이 없는 답도 쓰기 전에 멈춤', rc != 0 and '합친 파일이 없다' in o and rd(REC) == REC_BEFORE, o.strip()[-120:])
+rc, o = run('apply', P5, '--backup', os.path.join(T, 'backup8'), '--answers', os.path.join(T, 'no-answers.json'))
+check('⑦ 답 파일이 없으면 빈 답으로(물음은 그대로 두고 끝까지)', rc == 0 and '답이 없어 그대로 둔 것' in o, o.strip()[-160:])
+
+KEYS = os.path.join(T, 'answers-slash.json')
+wr(KEYS, json.dumps({os.path.join(CL, 'hooks', 'c2.mjs').replace(os.sep, '/') + '/../c2.mjs': 'keep'}))
+rc, o = run('apply', P5, '--backup', os.path.join(T, 'backup8b'), '--answers', KEYS)
+check('⑦ 답 파일 키의 경로 꼴이 달라도(/ · .. 섞임) 맞춰 읽음', rc == 0 and '답이 없어' not in o, o.strip()[-160:])
+
+# 첫 업데이트(설치 기록 없음)에서 답 없이 둔 물음: 다음 판에 옛 판 폴더가 바로 앞 판이 되어도 그 변경이 빠지지 않고 다시 물음
+HOME9 = os.path.join(T, 'home9')
+CL9 = os.path.join(HOME9, '.claude')
+wr(os.path.join(CL9, 'hooks', 'c.mjs'), lines(20, edits={2: 'my edit C'}))   # v1 위에 v2 가 바꿀 같은 줄을 고침
+ENV9 = dict(ENV, HOME=HOME9, USERPROFILE=HOME9)
+REC9 = os.path.join(HOME9, '.conductor-kit', 'installed.json')
+
+
+def run9(*args):
+    q = subprocess.run([sys.executable, '-B', '-I', TOOL, *args, '--root', T], capture_output=True, text=True,
+                       encoding='utf-8', errors='replace', env=ENV9, stdin=subprocess.DEVNULL)
+    return q.returncode, q.stdout + q.stderr
+
+
+P9 = os.path.join(T, 'plan9.json')
+rc, o = run9('plan', '--kit', NEW, '--old', OLD, '--only', 'global', '--out', P9)
+p9, by9 = plan_kinds(P9)
+rc2, o2 = run9('apply', P9, '--backup', os.path.join(T, 'backup9'))
+r9 = json.load(open(REC9, encoding='utf-8')) if os.path.isfile(REC9) else {'files': {}}
+e9 = r9['files'].get(os.path.join(CL9, 'hooks', 'c.mjs'), {})
+check('⑦ 첫 업데이트에서 답 없이 둔 물음은 이번에 쓴 기준(옛 판)을 기록에 남김', by9.get('c.mjs', {}).get('kind') == 'ask' and rc2 == 0 and e9.get('base')
+      and os.path.isfile(os.path.join(HOME9, '.conductor-kit', 'base', e9['base'])), (by9.get('c.mjs', {}).get('kind'), e9))
+P10 = os.path.join(T, 'plan10.json')
+rc, o = run9('plan', '--kit', NEXT, '--old', NEW, '--only', 'global', '--out', P10)
+p10, by10 = plan_kinds(P10)
+check('⑦ 다음 판에 옛 판 폴더를 바로 앞 판으로 줘도 답하지 않은 변경이 빠지지 않고 다시 물음(c.mjs)', by10.get('c.mjs', {}).get('kind') == 'ask'
+      and by10['c.mjs'].get('base_from') == 'record', (by10.get('c.mjs', {}).get('kind'), by10.get('c.mjs', {}).get('base_from')))
+
+# 자리 값: 설치 기록이 있으면 일부만 줘도 나머지 묶음 자리는 기록에서(지휘자 자리를 안 줘도 건너뛰지 않음)
+P11 = os.path.join(T, 'plan11.json')
+p = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', KIT, '--only', 'conductor', '--var', 'SKILLS=' + os.path.join(HOME6, 'pack'),
+                    '--out', P11, '--root', T], capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV6, stdin=subprocess.DEVNULL)
+p11 = json.load(open(P11, encoding='utf-8')) if os.path.isfile(P11) else {'files': [], 'skipped_entries': ['?']}
+check('⑦ --var 를 일부만 줘도 기록의 자리 값과 합침(지휘자 층을 건너뛰지 않음)', p.returncode == 0 and not p11['skipped_entries'] and len(p11['files']) > 20
+      and p11['vars'].get('CONDUCTOR') == COND6, (len(p11['files']), p11['skipped_entries'][:2]))
 
 ok = sum(RES)
 print('합계 통과 %d · 실패 %d' % (ok, len(RES) - ok))

@@ -191,5 +191,41 @@ reset()
 p = subprocess.run([sys.executable, '-I', SCRIPT, '--dry'], capture_output=True, text=True, encoding='utf8', env=env)
 check('--dry: Orca 가 없어도 측정은 찍고 재울 곳은 못 셈이라고 말함', p.returncode == 0 and '지금 측정' in p.stdout and '못 셈' in p.stdout, (p.returncode, p.stdout[-300:], p.stderr[-300:]))
 
+
+def _wt_repo(prefix):
+    """git 저장소(main) 하나와 그 워크트리 하나를 임시로 만든다. 못 만들면 None(git 없음)."""
+    base = tempfile.mkdtemp(prefix=prefix)
+    m, w = os.path.join(base, 'main'), os.path.join(base, 'duty')
+    g = ['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'init.defaultBranch=main']
+    try:
+        os.makedirs(m)
+        open(os.path.join(m, 'a.txt'), 'w').close()
+        for c in (['init', '-q', m], ['-C', m, 'add', 'a.txt'], ['-C', m, 'commit', '-qm', 'a'], ['-C', m, 'worktree', 'add', '-q', w]):
+            subprocess.run(g + c, check=True, capture_output=True, stdin=subprocess.DEVNULL)
+    except Exception:
+        return None
+    return m, w
+
+# 당번은 자기 워크트리에서 돈다: 워크트리 사본도 지휘자 저장소 · 빼는 목록은 main 기준이어야 함(Orca 목록 · 지휘자가 적은 sleep-keep)
+import shutil
+r = _wt_repo('memcare-wt-')
+if r:
+    m, w = r
+    dst = os.path.join(w, '.claude', 'conductor')
+    os.makedirs(os.path.join(dst, 'lib'))
+    shutil.copy(SCRIPT, dst)
+    for f in ('orca_paths.py', 'winproc.py'):
+        shutil.copy(os.path.join(HERE, f), os.path.join(dst, 'lib'))
+    code = ('import importlib.util,sys;s=importlib.util.spec_from_file_location("m",sys.argv[1]);x=importlib.util.module_from_spec(s);'
+            's.loader.exec_module(x);print(x.REPO);print(x.KEEP)')
+    env2 = {k: v for k, v in os.environ.items() if k != 'MEMCARE_STATE'}
+    p = subprocess.run([sys.executable, '-I', '-c', code, os.path.join(dst, 'mem-care.py')], capture_output=True, text=True, encoding='utf-8', env=env2)
+    lines = p.stdout.splitlines()
+    same = lambda a, b: os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+    ok = p.returncode == 0 and len(lines) == 2 and same(lines[0], m) and same(lines[1], os.path.join(m, '.claude', 'conductor', 'state', 'sleep-keep.txt'))
+    check('워크트리(당번)에서 돌려도 지휘자 저장소 · sleep-keep 은 main 기준', ok, (p.returncode, lines, p.stderr[-300:]))
+else:
+    print('못 봄 워크트리 시험: git 이 없음')
+
 print(f'합계 통과 {len(passes)} · 실패 {len(fails)}' + (' (' + ', '.join(fails) + ')' if fails else ''))
 sys.exit(1 if fails else 0)
