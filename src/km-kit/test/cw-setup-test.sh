@@ -36,7 +36,7 @@ ok $(grep -q '"autoCompactWindow": 400000' "$(setf "$WT")" 2>/dev/null; echo $?)
 ok $(grep -q '^== 요약 문턱 400000 (첫 세션부터)' "$F/t1.out"; echo $?) "준비 출력에 요약 문턱 줄"
 ok $(test "$(cat "$F/t1.code")" = 0; echo $?) "준비 스크립트 종료 0"
 [ "$(cat "$F/t1.code")" = 0 ] || tail -8 "$F/t1.out" | sed 's/^/    /'
-ok $(git -C "$WT" status --porcelain | grep -q settings.local; test $? = 1; echo $?) "설정 파일이 git 상태에 안 보임(exclude)"
+ok $(git -C "$WT" check-ignore -q .claude/settings.local.json; echo $?) "설정 파일이 git 에서 빠짐(exclude)"
 ok $(grep -q '"precomputeCompactionEnabled": false' "$(setf "$WT")" 2>/dev/null; echo $?) "미리 요약 끄기도 같이"
 
 mkhub "$F/hubhuge" 450000
