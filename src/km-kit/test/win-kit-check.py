@@ -758,6 +758,19 @@ else:
             check('13 요약 문턱', l.split(' | ', 1)[1], l.startswith('통과'))
     check('13 요약 문턱', '시험 전체', rc == 0 and '실패 0' in o, tail(o + e, 160))
 
+# ── 14. 당번 감시 「에이전트」 규칙: 설치된 에이전트의 열린 문제 파일(가짜 %USERPROFILE%\Agents\*\state\watch.json) ─────────
+# 기본 자리를 expanduser · glob 로 윈도우 경로에서 찾는지, 깬 시각(WOKE), BOM 붙은 파일, 열림 · 풀림 열쇠. 시험 몸통은 이 파일 옆 duty-agent.py(맥과 같은 것)
+DA14 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'duty-agent.py')
+DW14 = os.path.join(K, 'conductor', '.claude', 'conductor', 'duty-watch.py')
+if not (os.path.isfile(DA14) and os.path.isfile(DW14)):
+    check('14 당번 에이전트', '열린 문제 파일 보기', None, '시험 · 당번 감시 파일 중 없는 것이 있음')
+else:
+    rc, o, e = run([sys.executable, '-B', '-I', DA14, os.path.join(F, 'agent14'), DW14], timeout=300)
+    for l in o.splitlines():
+        if l.startswith('통과 | ') or l.startswith('실패 | '):
+            check('14 당번 에이전트', l.split(' | ', 1)[1], l.startswith('통과'))
+    check('14 당번 에이전트', '시험 전체', rc == 0 and '실패 0' in o, tail(o + e, 200))
+
 # ── 결과 ───────────────────────────────────────────────────────────────
 c = {k: sum(1 for r in RES if r.startswith(k + ' |')) for k in ('통과', '실패', '못 봄')}
 summ = f"끝: 통과 {c['통과']}, 실패 {c['실패']}, 못 봄 {c['못 봄']}"
