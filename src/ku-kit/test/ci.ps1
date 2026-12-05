@@ -66,6 +66,7 @@ Check '꾸러미 풀기(사이트에서 받는 것과 같은 파일)' {
 Check '꾸러미 MANIFEST(파일마다 SHA-256)' {
     $code = @'
 import hashlib, os, sys
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')   # -I 는 PYTHONIOENCODING 을 안 봐서 윈도우 기본 글자표(cp1252)로 한글이 깨짐
 k = sys.argv[1]; bad = []; n = 0
 for line in open(os.path.join(k, 'MANIFEST.sha256'), encoding='utf-8'):
     h, p = line.rstrip('\n').split('  ', 1)
