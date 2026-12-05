@@ -1,0 +1,12 @@
+#!/bin/zsh
+# 허용 창 · 질문 창을 슬랙으로 받는 PermissionRequest 훅 껍데기(DESIGN.md 11장). 실제 일은 hooks/slack-permission.mjs.
+# 설치할 때 고른 node 22+ 를 state/node-path 로(훅 환경 PATH 에 nvm · volta node 가 없을 수 있음). 못 찾으면 결정 없이 끝(= Orca 창).
+# exec 로 바꿔 끼워 Claude Code 가 훅을 멈추면(Orca 에서 먼저 정함) node 가 바로 신호를 받아 요청을 지우게.
+# 파일 읽기는 셸 안 기능(read)으로, node 설정 환경 변수는 비움(세션이 PATH · NODE_OPTIONS 로 다른 코드를 돌리지 못하게, 보안검토)
+d=${0:A:h:h}
+n=
+[[ -r $d/state/node-path ]] && IFS= read -r n < "$d/state/node-path"
+[[ -n $n && -x $n ]] || n=$(whence -p node)
+[[ -n $n && -x $n ]] || exit 0
+unset NODE_OPTIONS NODE_PATH DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH
+exec "$n" "$d/hooks/slack-permission.mjs"

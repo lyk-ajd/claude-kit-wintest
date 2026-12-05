@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# 윈도우(Git Bash)용 sc 껍데기: 맥 bin/sc 의 짝. install.ps1 이 설치본 bin/sc 자리에 깐다(DESIGN 22-2).
+# node 는 설치할 때 고른 것(state/node-path)을 먼저 쓰고 node 설정 환경 변수는 비운다: 세션이 PATH · NODE_OPTIONS 를 바꿔
+#   다른 node · 다른 코드로 sc verify 가 「맞음」을 찍게 하지 못하게(맥과 같음). 파일 읽기 · 폴더 찾기는 셸 안 기능으로(PATH 의 프로그램을 안 씀)
+s=${BASH_SOURCE[0]}
+[[ $s == */* ]] || s=./$s
+d=$(cd -- "${s%/*}/.." && pwd -P) || exit 1
+n=
+[[ -r $d/state/node-path ]] && IFS= read -r n < "$d/state/node-path"
+n=${n%$'\r'}
+[[ -n $n && -f $n ]] || n=$(type -P node)
+unset NODE_OPTIONS NODE_PATH
+exec "$n" "$d/bin/sc.mjs" "$@"

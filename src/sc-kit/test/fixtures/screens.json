@@ -1,0 +1,398 @@
+[
+ {
+  "name": "live-1",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "✻ Cooked for 16s · done 1:16 PM · 3 shells still running",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on · 4 background tasks · ↓ to manage                                 /rc"
+  ]
+ },
+ {
+  "name": "live-2",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "✻ Worked for 2m 33s · done 1:15 PM · 4 shells still running",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on · 4 shells · ⧉ page · ↓ to manage                2% until auto-compact",
+   "                                                                                              /rc",
+   "  ⏺ main",
+   "  ◯ general-purpose  waiting on 1 shell · (일) · since 3:17 AM"
+  ]
+ },
+ {
+  "name": "live-3",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ⧉ page   ✔ Update installed · Restart to update",
+   "                                                                                              /rc"
+  ]
+ },
+ {
+  "name": "live-4",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ⧉ page                                         /rc"
+  ]
+ },
+ {
+  "name": "live-5",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "✻ Worked for 1m 33s · done 4:19 AM",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ⧉ page",
+   "                                                           ✔ Update installed · Restart to update",
+   "                                                           new task? /clear to save 200k tokens",
+   "                                                                                              /rc"
+  ]
+ },
+ {
+  "name": "live-6",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "✻ Sautéed for 2m 1s · done 1:14 PM · 1 shell still running",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage         ✔ Update installed · Restart to update",
+   "                                                                                              /rc"
+  ]
+ },
+ {
+  "name": "live-7",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ⧉ page     ✔ Update installed · Restart to update",
+   "                                                                                              /rc"
+  ]
+ },
+ {
+  "name": "live-8",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "✻ Crunched for 2s · done 2:04 AM",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on (shift+tab to cycle)            ✔ Update installed · Restart to update",
+   "                                                           new task? /clear to save 200k tokens",
+   "                                                                                              /rc"
+  ]
+ },
+ {
+  "name": "live-9",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ⧉ page      ✔ Update installed · Restart to update",
+   "                                                                                              /rc"
+  ]
+ },
+ {
+  "name": "live-10",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "✻ Baked for 3m 25s · done Wednesday 5:41 PM",
+   "⏺ (앞 대화)",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on (shift+tab to cycle)            ✔ Update installed · Restart to update",
+   "                                                                                              /rc"
+  ]
+ },
+ {
+  "name": "live-11",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "✻ Cogitated for 1m 11s · done Monday 2:12 PM",
+   "⏺ (앞 대화)",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on (shift+tab to cycle)                                               /rc"
+  ]
+ },
+ {
+  "name": "live-12",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ⧉ page",
+   "                                                           ✔ Update installed · Restart to update",
+   "                                                                                              /rc"
+  ]
+ },
+ {
+  "name": "live-13",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "✻ Baked for 7m 16s · done 1:45 AM",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on (shift+tab to cycle)            ✔ Update installed · Restart to update",
+   "                                                             new task? /clear to save 200k tokens",
+   "                                                                                              /rc"
+  ]
+ },
+ {
+  "name": "live-14",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "✻ Churned for 1m 54s · done 3:11 AM",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ⧉ page      ✔ Update installed · Restart to update",
+   "                                                           new task? /clear to save 200k tokens",
+   "                                                                                              /rc"
+  ]
+ },
+ {
+  "name": "live-15",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "✻ Cogitated for 20s · done 12:41 PM · 2 shells still running",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on · 2 shells · ↓ to manage        ✔ Update installed · Restart to update",
+   "                                                                                              /rc"
+  ]
+ },
+ {
+  "name": "live-16",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "✻ Churned for 19s · done 12:44 AM · 1 shell still running",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage         ✔ Update installed · Restart to update",
+   "                                                           new task? /clear to save 200k tokens",
+   "                                                                                              /rc"
+  ]
+ },
+ {
+  "name": "live-17",
+  "expect": "working",
+  "tail": [
+   "⏺ (앞 대화)",
+   "· Billowing… (4m 33s · ↓ 22.8k tokens)",
+   "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt",
+   "                                                           ✔ Update installed · Restart to update",
+   "                                                                                              /rc"
+  ]
+ },
+ {
+  "name": "live-18",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "✻ Cogitated for 2m 31s · done 8:33 AM",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ⧉ page     ✔ Update installed · Restart to update",
+   "                                                           new task? /clear to save 200k tokens",
+   "                                                                                              /rc"
+  ]
+ },
+ {
+  "name": "live-19",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "✻ Baked for 10s · done 7:32 AM",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ⧉ page",
+   "                                                           ✔ Update installed · Restart to update",
+   "                                                             new task? /clear to save 200k tokens",
+   "                                                                                              /rc"
+  ]
+ },
+ {
+  "name": "live-20",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "✻ Worked for 58s · done 3:59 AM · 4 shells still running",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on · 4 shells · ↓ to manage        new task? /clear to save 200k tokens",
+   "                                                                                              /rc"
+  ]
+ },
+ {
+  "name": "live-21",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏵⏵ bypass permissions on (shift+tab to cycle) · 1 feedback draft",
+   "                                                           ✔ Update installed · Restart to update",
+   "                                                           new task? /clear to save 200k tokens",
+   "                                                                                              /rc"
+  ]
+ },
+ {
+  "name": "made-perm",
+  "expect": "dialog",
+  "tail": [
+   "⏺ (앞 대화)",
+   "  AskUserQuestion 도구로 사과 · 배 중 하나를 고르라고 물어봐 줘. 다른 말은 짧게.",
+   "⏺ Writing \"hi\" to the permission test file in scratchpad",
+   "  ⎿  $ echo hi > /tmp/x",
+   "     /tmp/x",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   " Bash command",
+   " Tip: auto mode handles these prompts for you \u2014 choose \"switch to auto mode\" below",
+   " Write \"hi\" to the permission test file in scratchpad",
+   "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+   " │ echo hi > /tmp/x",
+   " │ /tmp/x",
+   "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+   " Do you want to proceed?",
+   " ❯ 1. Yes",
+   "   2. Yes, and always allow access to /tmp/x",
+   "      /tmp/x from this project",
+   "   3. Yes, and switch to auto mode · auto mode handles these prompts for you",
+   "   4. No",
+   " Esc to cancel · Tab to amend",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─"
+  ]
+ },
+ {
+  "name": "made-perm2",
+  "expect": "dialog",
+  "tail": [
+   "⏺ (앞 대화)",
+   "❯ Bash 도구로 node -e \"setTimeout(()=>{},45000)\" 를 포그라운드로 실행하고(백그라운드 금지) 끝나면",
+   "  짧게 끝났다고만 말해 줘",
+   "⏺ Waiting 45 seconds with a Node timer in the foreground",
+   "  ⎿  $ node -e \"setTimeout(()=>{},45000)\"",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   " Bash command",
+   " Tip: auto mode handles these prompts for you \u2014 choose \"switch to auto mode\" below",
+   " Wait 45 seconds with a Node timer in the foreground",
+   "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+   " node -e \"setTimeout(()=>{},45000)\"",
+   "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+   " This command requires approval",
+   " Do you want to proceed?",
+   " ❯ 1. Yes",
+   "   2. Yes, and don’t ask again for: node *",
+   "   3. Yes, and switch to auto mode · auto mode handles these prompts for you",
+   "   4. No",
+   " Esc to cancel · Tab to amend",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─"
+  ]
+ },
+ {
+  "name": "made-ask",
+  "expect": "dialog",
+  "tail": [
+   "⏺ (앞 대화)",
+   "     사과를 고릅니다.",
+   "  2. 배",
+   "     배를 고릅니다.",
+   "  3. Type something.",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  4. Chat about this",
+   "Enter to select · ↑/↓ to navigate · Esc to cancel",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─"
+  ]
+ },
+ {
+  "name": "made-automode",
+  "expect": "dialog",
+  "tail": [
+   "⏺ (앞 대화)",
+   "⏺ Declined to answer Claude's questions:",
+   "  ⎿  · 사과와 배 중 하나를 골라 주세요. (사과 / 배)",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  Make auto mode your default permission mode?",
+   "  Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for",
+   "  risky actions and prompt injection before executing, runs the ones it assesses as lower-risk,",
+   "  and blocks the rest.",
+   "  ❯ Yes, set auto mode as my default permission mode",
+   "    No, keep bypass permissions"
+  ]
+ },
+ {
+  "name": "made-idle-manual",
+  "expect": "idle",
+  "tail": [
+   "⏺ (앞 대화)",
+   "  AskUserQuestion 도구로 사과 · 배 중 하나를 고르라고 물어봐 줘. 다른 말은 짧게.",
+   "  Ran 1 shell command",
+   "⏺ Declined to answer Claude's questions:",
+   "  ⎿  · 사과와 배 중 하나를 골라 주세요. (사과 / 배)",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏸ manual mode on"
+  ]
+ },
+ {
+  "name": "made-working-queued",
+  "expect": "working",
+  "tail": [
+   "⏺ (앞 대화)",
+   "❯ [슬랙 지휘 봇] 일하는 중에 넣은 줄 시험이에요. 답은 '받음' 한 마디만.",
+   "  ⎿  Queued · ctrl+enter to send now",
+   "· Marinating… (8s · ↓ 211 tokens)",
+   "  ⎿  Tip: Press ← on an empty prompt to see all your sessions",
+   "────────────────────────────────────────────────────────────────────── 세션 - main ─",
+   "❯",
+   "───────────────────────────────────────────────────────────────────────────────────────────────────",
+   "  ⏸ manual mode on · esc to interrupt"
+  ]
+ }
+]

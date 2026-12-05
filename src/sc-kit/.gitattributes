@@ -1,0 +1,7 @@
+# 윈도우에서 받아도 Git Bash 껍데기 · 셸 스크립트는 LF 로(CRLF 면 bash 가 $'\r' 로 깨짐, DESIGN 22-2)
+win/sc text eol=lf
+win/perm-hook text eol=lf
+*.sh text eol=lf
+bin/sc text eol=lf
+bin/perm-hook text eol=lf
+*.png binary

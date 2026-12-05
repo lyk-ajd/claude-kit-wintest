@@ -1,0 +1,10 @@
+#!/bin/zsh
+# 세션용 슬랙 도구(쓰는 법: sc help). 실제 일은 sc.mjs.
+# node 는 설치할 때 고른 것(state/node-path)을 먼저 쓰고 node 설정 환경 변수는 비운다: 세션이 PATH · NODE_OPTIONS 를 바꿔
+#   다른 node · 다른 코드로 sc verify 가 「맞음」을 찍게 하지 못하게(보안검토). 파일 읽기는 셸 안 기능(read)으로(PATH 의 head 를 안 씀)
+d=${0:A:h:h}
+n=
+[[ -r $d/state/node-path ]] && IFS= read -r n < "$d/state/node-path"
+[[ -n $n && -x $n ]] || n=$(whence -p node)
+unset NODE_OPTIONS NODE_PATH DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH
+exec "$n" "${0:A:h}/sc.mjs" "$@"
