@@ -6,6 +6,7 @@
 겪는 것: ① 옛 판 폴더가 기준(설치 기록 없는 기존 사용자) ② 답을 넣어 적용 → 설치 기록 → 같은 판을 다시 견주면 물음 0
   ③ 기록도 옛 판도 없고 키트 기록(해시)만 ④ 기록이 있는 맥에 다음 판 ⑤ 줄 끝을 CRLF 로 바꿔 저장한 파일 ⑥ 진짜 키트 지도로 설치 기록 → 다시 견줌
   ⑦ 잘못 쓰기 막기: 옛 판이 새 판과 같음 · 잘못된 답 · 답 파일 없음 · 첫 업데이트에서 답 없이 둔 물음 · 자리 값 일부만 줌
+  ⑧ detect: 컴퓨터 · 깔린 판(기록 → 옛 판 폴더 → 키트 기록으로 파일 맞춤) · 깔린 묶음 · 새로 생긴 묶음을 스스로 찾고 그 값으로 plan
 """
 import json, os, shutil, subprocess, sys, tempfile, hashlib
 
@@ -231,6 +232,98 @@ p = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', NEW3, '--
 p3b, by3b = plan_kinds(P3)
 check('③ 깐 날을 모르면 없는 파일은 넣는 쪽(x.py · f.py 새 파일), 물음 수는 같음', by3b['x.py']['kind'] == 'new' and by3b['f.py']['kind'] == 'new'
       and sorted(k for k, x in by3b.items() if x['kind'] == 'ask') == asks3, {k: by3b[k]['kind'] for k in ('x.py', 'f.py')})
+
+# ⑧ detect: 날짜 · 컴퓨터를 사람이 고르지 않고 스스로 찾기(설치 기록 · 옛 판 폴더 · 키트 기록 순)
+NEW8 = os.path.join(T, 'kit-new8')
+shutil.copytree(NEW3, NEW8)
+MAP8 = dict(MAP, entries=MAP['entries'] + [
+    {'item': 'research', 'kit': 'projects/research/', 'dest': '$RESEARCH/'},
+    {'item': 'newbot', 'kit': 'projects/newbot/', 'dest': '$NEWBOT/'},
+    {'item': 'oldapp', 'kit': 'projects/oldapp/', 'dest': '$OLDAPP/'},
+    {'item': 'otheros', 'kit': 'projects/otheros/', 'dest': '$OTHEROS/', 'os': 'mac' if os.name == 'nt' else 'win'},
+], defaults={'RESEARCH': '~/orca/projects/research', 'NEWBOT': '~/orca/projects/newbot', 'OLDAPP': '~/orca/projects/oldapp',
+             'OTHEROS': '~/orca/projects/otheros'})
+wr(os.path.join(NEW8, 'update-map.json'), json.dumps(MAP8))
+EXTRA8 = (('projects/research/r.py', lines(6, 'r'), '2026-12-01'), ('projects/newbot/n.py', lines(6, 'n'), '2026-12-05'),
+          ('projects/oldapp/o.py', lines(6, 'o'), '2026-12-01'), ('projects/otheros/w.py', lines(6, 'w'), '2026-12-05'))
+with open(os.path.join(NEW8, 'kit-history.tsv'), 'a', encoding='utf-8') as f:
+    for rel, body, day in EXTRA8:
+        wr(os.path.join(NEW8, rel), body)
+        f.write('%s\t%s\t%s\n' % (norm_sha(body.encode()), rel, day))
+COND3 = os.path.join(HOME3, 'orca', 'projects', 'my-agents')
+wr(os.path.join(HOME3, 'orca', 'projects', 'research', 'r.py'), lines(6, 'r'))
+wr(os.path.join(HOME3, 'orca', 'projects', 'otheros', 'w.py'), lines(6, 'w'))   # 다른 컴퓨터용 줄의 자리에 파일이 있어도 깔린 것으로 안 봄
+if os.name == 'nt':   # 윈도우: Git Bash 꼴(/c/…)로 적힌 지휘자 자리도 읽음
+    _d, _rest = os.path.splitdrive(COND3)
+    wr(os.path.join(HOME3, '.claude', 'conductor-project'), '/' + _d[0].lower() + _rest.replace('\\', '/') + '\n')
+else:
+    wr(os.path.join(HOME3, '.claude', 'conductor-project'), COND3 + '\n')
+D8 = os.path.join(T, 'detect8.json')
+
+
+def detect(env, *extra):
+    q = subprocess.run([sys.executable, '-B', '-I', TOOL, 'detect', '--kit', NEW8, '--out', D8, *extra, '--root', T], capture_output=True,
+                       text=True, encoding='utf-8', errors='replace', env=env, stdin=subprocess.DEVNULL)
+    r = json.load(open(D8, encoding='utf-8')) if q.returncode == 0 and os.path.isfile(D8) else {}
+    if os.path.isfile(D8):
+        os.remove(D8)
+    return q.returncode, q.stdout + q.stderr, r
+
+
+rc, o, d8 = detect(ENV3)
+want_os = 'win' if os.name == 'nt' else ('mac' if sys.platform == 'darwin' else 'linux')
+check('⑧ 설치 기록 · 옛 판 폴더가 없는 옛 판 사용자: 깔린 파일을 키트 옛 판들과 맞춰 깐 날을 찾음(12-01, 다음 판 12-05 전)',
+      rc == 0 and d8.get('base') == 'history' and d8.get('installed_date') == '2026-12-01' and d8.get('range') == ['2026-12-01', '2026-12-05'],
+      (d8.get('base'), d8.get('installed_date'), d8.get('range'), o.strip()[-200:]))
+check('⑧ 컴퓨터 종류를 스스로 봄', d8.get('os') == want_os, d8.get('os'))
+check('⑧ 고친 파일은 판 찾기에서 빠짐(맞음 < 견줌)', d8.get('checked', 0) > d8.get('matched', 0) > 0, (d8.get('checked'), d8.get('matched')))
+check('⑧ 지휘자 자리(conductor-project 첫 줄) · 기본 자리(폴더 있을 때만)를 스스로 찾음',
+      d8.get('found_vars', {}).get('CONDUCTOR') == COND3 and os.path.normcase(d8.get('found_vars', {}).get('RESEARCH', '')) ==
+      os.path.normcase(os.path.join(HOME3, 'orca', 'projects', 'research')) and 'NEWBOT' not in d8.get('found_vars', {}), d8.get('found_vars'))
+check('⑧ 깔린 묶음은 올리고, 깐 뒤 새로 생긴 묶음만 따로(묻기용), 전부터 있던 안 깐 묶음은 그대로',
+      d8.get('installed_items') == ['global', 'conductor', 'research'] and [x['item'] for x in d8.get('new_items', [])] == ['newbot']
+      and [x['item'] for x in d8.get('other_items', [])] == ['oldapp', 'otheros'], (d8.get('installed_items'), d8.get('new_items'), d8.get('other_items')))
+check('⑧ 다른 컴퓨터용 줄(os)은 깔린 표시 · 새로 생긴 묶음에서 빠짐', 'otheros' not in d8.get('installed_items', []) and
+      'otheros' not in [x['item'] for x in d8.get('new_items', [])], d8.get('installed_items'))
+check('⑧ plan 에 줄 값: --only 깔린 묶음 · --since 찾은 깐 날 · --var 찾은 자리',
+      d8.get('plan_args', [])[:4] == ['--only', 'global,conductor,research', '--since', '2026-12-01'] and any(x.startswith('CONDUCTOR=') for x in d8.get('plan_args', [])),
+      d8.get('plan_args'))
+P8D = os.path.join(T, 'plan8d.json')
+q = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', NEW8, '--made-new', MADE_NEW, '--out', P8D, *d8.get('plan_args', []), '--root', T],
+                   capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV3, stdin=subprocess.DEVNULL)
+p8, by8 = plan_kinds(P8D) if os.path.isfile(P8D) else ({'files': [], 'skipped_entries': []}, {})
+asks8 = sorted(k for k, x in by8.items() if x['kind'] == 'ask')
+check('⑧ 찾은 값 그대로 plan: 안 고친 옛 판은 새 판으로 · 깐 뒤 생긴 파일은 새로 · 묻는 것은 고친 파일만(③과 같음) · 새 묶음은 손대지 않음',
+      q.returncode == 0 and by8.get('a.mjs', {}).get('kind') == 'history' and by8.get('f.py', {}).get('kind') == 'new' and by8.get('r.py', {}).get('kind') == 'same'
+      and asks8 == asks3 and 'n.py' not in by8 and not p8['skipped_entries'], (q.returncode, asks8, [s.get('kit') for s in p8['skipped_entries']], q.stderr[-200:]))
+D8K = os.path.join(T, 'detect8-keep.json')
+subprocess.run([sys.executable, '-B', '-I', TOOL, 'detect', '--kit', NEW8, '--out', D8K, '--root', T], capture_output=True, env=ENV3, stdin=subprocess.DEVNULL)
+P8E = os.path.join(T, 'plan8e.json')
+q = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', NEW8, '--detected', D8K, '--made-new', MADE_NEW, '--out', P8E, '--root', T],
+                   capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV3, stdin=subprocess.DEVNULL)
+p8e, by8e = plan_kinds(P8E) if os.path.isfile(P8E) else ({'files': []}, {})
+check('⑧ plan --detected 는 찾은 값(--only · --since · --var)을 그대로 씀(위 plan 과 가른 것이 같음)',
+      q.returncode == 0 and {k: v['kind'] for k, v in by8e.items()} == {k: v['kind'] for k, v in by8.items()}, (q.returncode, q.stderr[-160:]))
+P8F = os.path.join(T, 'plan8f.json')
+q = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', NEW8, '--detected', D8K, '--only', 'global', '--made-new', MADE_NEW, '--out', P8F, '--root', T],
+                   capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV3, stdin=subprocess.DEVNULL)
+p8f, by8f = plan_kinds(P8F) if os.path.isfile(P8F) else ({'files': []}, {})
+check('⑧ plan --detected 와 같이 준 --only 가 앞섬', q.returncode == 0 and by8f and all(v.get('item') == 'global' for v in p8f['files']),
+      sorted({v.get('item') for v in p8f['files']}))
+rc, o, d8b = detect(ENV3, '--old', OLD)
+check('⑧ 옛 판 폴더가 있으면 그 판(CHANGES.md 맨 위)을 깐 판으로, --since 는 주지 않음',
+      d8b.get('base') == 'old' and d8b.get('installed_ver') == '시험 v1' and d8b.get('installed_date') == '2026-12-01' and d8b.get('since') is None
+      and '--since' not in d8b.get('plan_args', []), (d8b.get('base'), d8b.get('installed_ver'), d8b.get('plan_args')))
+rc, o, d8c = detect(ENV3, '--old', NEW8)
+check('⑧ 옛 판 폴더가 새 판과 같은 판이면(끊긴 뒤 다시 붙임) 빼고 파일로 찾음', d8c.get('base') == 'history' and d8c.get('note'), (d8c.get('base'), d8c.get('note')))
+rc, o, d8d = detect(ENV, '--old', OLD)
+check('⑧ 설치 기록이 있으면 기록의 판이 먼저(옛 판 폴더보다)', d8d.get('base') == 'record' and d8d.get('installed_ver') == '시험 v2' and d8d.get('since') is None,
+      (d8d.get('base'), d8d.get('installed_ver')))
+HOME8E = os.path.join(T, 'home8e')
+os.makedirs(HOME8E)
+rc, o, d8e = detect(dict(ENV, HOME=HOME8E, USERPROFILE=HOME8E))
+check('⑧ 아무것도 못 찾으면 「못 찾음」, 필수 묶음은 처음 깔기로 남김', rc == 0 and d8e.get('base') == 'none' and d8e.get('installed_items') == ['global', 'conductor']
+      and '못 찾음' in o, (d8e.get('base'), d8e.get('installed_items')))
 
 # ④ 기록이 있는 맥(①② 뒤)에 다음 판: c.mjs 는 다른 곳, d.py 는 사람이 안 고친 곳을 키트가 바꿈
 NEXT = os.path.join(T, 'kit-next')
