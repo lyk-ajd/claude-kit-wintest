@@ -375,6 +375,7 @@ binp = os.path.join(root, 'bin')
 os.makedirs(binp, exist_ok=True)
 with open(os.path.join(binp, 'claude'), 'w', encoding='utf-8', newline='\n') as f:
     f.write('#!/bin/sh\nn=$(basename "$(dirname "$CLAUDE_CONFIG_DIR")")\nprintf \'{"loggedIn":true,"orgName":"Org-%s","email":"me@%s.example"}\\n\' "$n" "$n"\n')
+os.chmod(os.path.join(binp, 'claude'), 0o755)
 def count():
     files = C.session_files()
     return len(files), len(C.messages_for(files))
