@@ -39,23 +39,116 @@ def orca_profiles_dir():
     return os.path.join(base, 'orca', 'claude-profiles')
 
 
+PROFILE_SKIP = os.path.join(HOME, '.claude', 'state', 'profile-links-skip.txt')
+
+
+def profile_skip_ids():
+    """키트 결정 (차)에서 「따로 두기」로 고른 프로필 id(키트 global.md 가 한 줄씩 적음, 지휘자 rules-check.sh 와 같은 꼴:
+    빈 줄 · # 줄 뺌). 윈도우 PowerShell 5.1 의 >> 는 UTF-16 으로 써서 BOM 을 보고 풂. 파일이 없으면 빈 목록."""
+    try:
+        with open(PROFILE_SKIP, 'rb') as f:
+            raw = f.read()
+    except OSError:
+        return set()
+    if raw[:2] in (b'\xff\xfe', b'\xfe\xff'):
+        text = raw.decode('utf-16', errors='replace')
+    else:
+        text = raw.decode('utf-8-sig', errors='replace')
+    # 맥에서 echo 로 만든 파일에 윈도우 5.1 이 BOM 없는 UTF-16 으로 덧붙인 꼴도 읽히게 NUL 을 걷어 냄
+    lines = [l.replace('\x00', '').strip() for l in text.replace('\x00', '').splitlines()]
+    return {l.lower() for l in lines if l and not l.startswith('#')}
+
+
+def _config_profile_id(profs):
+    """CLAUDE_CONFIG_DIR 가 Orca 프로필 home 을 가리키면 그 프로필 id(Orca 계정 탭에서 손으로 돌릴 때)."""
+    cfg = os.environ.get('CLAUDE_CONFIG_DIR')
+    if not cfg:
+        return None
+    real = lambda c: os.path.normcase(os.path.realpath(c))
+    return {real(os.path.dirname(c)): os.path.basename(os.path.dirname(os.path.dirname(c))) for c in profs}.get(real(cfg))
+
+
+def _roots_info():
+    """(읽을 기록 폴더, 그 이름표, 이어 둬서 같이 센 프로필, 따로 둬서 건너뛴 것, 목록에 있으나 못 뺀 것).
+    ~/.claude/projects 는 늘 읽고, 따로 두기 목록에 든 프로필(그 프로필을 가리키는 CLAUDE_CONFIG_DIR 도)은 읽지 않는다:
+    다른 회사 계정을 일부러 떼어 둔 것이라 그 대화를 밤 실행 계정의 claude -p 로 넘기지 않음(12-06 지휘자).
+    다른 프로필이 따로 둔 폴더로 이어져 있으면 그것도 뺀다. 따로 둔 프로필이 ~/.claude/projects 로 이어져 있으면
+    대화가 이미 섞여 있어 뺄 수 없으니 「못 뺌」으로 따로 알린다(12-06 작업 끝 검토)."""
+    skip = profile_skip_ids()
+    profs = sorted(glob.glob(os.path.join(orca_profiles_dir(), '*', 'home', 'projects')))
+    pid = lambda c: os.path.basename(os.path.dirname(os.path.dirname(c)))
+    real = lambda c: os.path.normcase(os.path.realpath(c))
+    main_real = real(PROJECTS)
+    cands = [(PROJECTS, '~/.claude', None)]
+    if os.environ.get('CLAUDE_CONFIG_DIR'):
+        cid = _config_profile_id(profs)
+        cands.append((os.path.join(os.environ['CLAUDE_CONFIG_DIR'], 'projects'), f'프로필 {cid[:8]}' if cid else 'CLAUDE_CONFIG_DIR', cid))
+    cands += [(c, f'프로필 {pid(c)[:8]}', pid(c)) for c in profs]
+    listed = lambda i: bool(i) and i.lower() in skip
+    skip_real = {real(c) for c, _, i in cands[1:] if listed(i) and os.path.isdir(c)} - {main_real}
+    roots, labels, linked, skipped, notsep, kept, seen = [], [], set(), set(), set(), set(), set()
+    for c, label, i in cands:
+        if not os.path.isdir(c):
+            if listed(i):
+                skipped.add(label)
+            continue
+        k = real(c)
+        if listed(i) and k == main_real:
+            notsep.add(label)
+            continue
+        if listed(i) or k in skip_real:
+            skipped.add(label)
+            continue
+        if k in seen:
+            if i:
+                linked.add(label)
+            continue
+        seen.add(k)
+        roots.append(c)
+        labels.append(label)
+        if i:
+            kept.add(label)
+    return roots, labels, sorted(linked - kept), sorted(skipped), sorted(notsep - skipped)
+
+
 def project_roots():
     """대화 기록을 읽을 폴더들: ~/.claude/projects, CLAUDE_CONFIG_DIR/projects(있으면), Orca 프로필마다 home/projects.
     Orca 계정 탭의 대화는 프로필 폴더에 쌓이고, 윈도우 · 키트 묶음 (차)를 안 고른 맥은 ~/.claude 로 이어 두지 않아
-    ~/.claude/projects 만 읽으면 통째로 빠진다(12-06 지휘자 F1). 이미 이어 둔 것은 실제 경로로 한 번만 센다."""
-    cands = [PROJECTS]
-    if os.environ.get('CLAUDE_CONFIG_DIR'):
-        cands.append(os.path.join(os.environ['CLAUDE_CONFIG_DIR'], 'projects'))
-    cands += sorted(glob.glob(os.path.join(orca_profiles_dir(), '*', 'home', 'projects')))
-    out, seen = [], set()
-    for c in cands:
-        if not os.path.isdir(c):
-            continue
-        k = os.path.normcase(os.path.realpath(c))
-        if k not in seen:
-            seen.add(k)
-            out.append(c)
-    return out
+    ~/.claude/projects 만 읽으면 통째로 빠진다(12-06 지휘자 F1). 이미 이어 둔 것은 실제 경로로 한 번만 센다.
+    따로 두기 목록(profile_skip_ids)에 든 프로필은 뺀다."""
+    return _roots_info()[0]
+
+
+def accounts():
+    """밤 보고서 한 줄과 못 뺀 프로필(이메일 · 이름 없이 id 앞 8자만)."""
+    roots, labels, linked, skipped, notsep = _roots_info()
+    s = f'대화 읽은 계정 폴더 {len(roots)}({", ".join(labels)}) · 따로 둬서 건너뜀 {len(skipped)}'
+    if skipped:
+        s += '(' + ', '.join(skipped) + ')'
+    if linked:
+        s += f' · 이어 둬서 같이 센 프로필 {len(linked)}'
+    if notsep:
+        s += f' · **따로 두기 목록에 있으나 ~/.claude/projects 로 이어져 있어 못 뺌 {len(notsep)}({", ".join(notsep)})**'
+    return {'line': s, 'notsep': notsep}
+
+
+def accounts_line():
+    return accounts()['line']
+
+
+def claude_env():
+    """claude -p 에 줄 환경. CLAUDE_CONFIG_DIR 가 따로 두기 목록 프로필을 가리키면(그 계정 탭에서 손으로 돌릴 때) 빼서
+    판정이 그 계정(다른 회사)으로 가지 않고 기본 계정으로 가게 한다(12-06 작업 끝 검토). 그 밖에는 None(예전처럼 물려받음)."""
+    if not os.environ.get('CLAUDE_CONFIG_DIR'):
+        return None
+    cid = _config_profile_id(glob.glob(os.path.join(orca_profiles_dir(), '*', 'home', 'projects')))
+    if not cid or cid.lower() not in profile_skip_ids():
+        return None
+    env = dict(os.environ)
+    env.pop('CLAUDE_CONFIG_DIR', None)
+    return env
+
+
 KST = dt.timezone(dt.timedelta(hours=9))
 EMD, END = chr(0x2014), chr(0x2013)
 
@@ -436,9 +529,10 @@ def run_capture(cmd, user, timeout):
     윈도우의 subprocess.run 은 시간 초과 때 바로 아래 프로세스만 끄고 출력을 시간 제한 없이 기다려서(파이썬 subprocess 원문),
     npm 으로 깐 claude.cmd 아래 node 가 파이프를 쥐고 있으면 거기서 멈춘다(12-02 작업 끝 검토)."""
     os.makedirs(WORK, exist_ok=True)
+    env = claude_env()
     if not WIN:
-        return subprocess.run(cmd, input=user, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout, cwd=WORK)
-    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', cwd=WORK)
+        return subprocess.run(cmd, input=user, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout, cwd=WORK, env=env)
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', cwd=WORK, env=env)
     try:
         out, err = p.communicate(user, timeout=timeout)
     except subprocess.TimeoutExpired as e:

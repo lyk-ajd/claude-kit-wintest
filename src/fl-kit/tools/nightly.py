@@ -583,8 +583,12 @@ def render_report(day, ctx, dry):
     # (알림판에는 끝 보고와 사람 몫만)
     summary = (f'{day} 정정 · 불만 {len(conf)}건, 규칙 고칠 안 {len(props)}개'
                f'(지켜지지않음 {kinds.get("지켜지지않음", 0)} · 규칙없음 {kinds.get("규칙없음", 0)})')
-    board = f'[알림판] 위험 | 피드백 루프 | {summary} | 추천: {fix} | 답 전할 곳: 지휘자' if trouble else ''
-    if not trouble and not (props or reask):
+    # 따로 두기로 한 프로필이 ~/.claude/projects 로 이어져 있으면 그 대화를 못 빼고 밤 실행 계정으로 넘긴다: 사용자가 고른 경계라 위험으로 올림
+    notsep = extra.get('notsep') or []
+    sep_fix = f'따로 두기로 한 {", ".join(notsep)} 의 대화 폴더가 ~/.claude/projects 로 이어져 있어 밤 실행이 그 대화도 읽음, 그 프로필 링크를 풀지 지휘자가 사용자에게 확인(키트 결정 (차))'
+    board = (f'[알림판] 위험 | 피드백 루프 | {summary} | 추천: ' + ' · '.join(([fix] if trouble else []) + ([sep_fix] if notsep else []))
+             + ' | 답 전할 곳: 지휘자') if trouble or notsep else ''
+    if not trouble and not notsep and not (props or reask):
         ctx['quiet'] = f'알림판 안 보냄(안 0 · 위험 없음, 사람 할 것 없음): {summary}'
     L = [title, '', *([board, ''] if board else []), *([ask, ''] if ask else []), '## 한눈에', '',
          f'- 사람 메시지 {len(msgs)}건 → 1차 후보 {cand}건 → 확정 정정 · 불만 {len(conf)}건 (사람 메시지 중 {rate})',
@@ -595,6 +599,7 @@ def render_report(day, ctx, dry):
          *([f'- 버린 안 {extra["dropped"]}개: 규칙 파일(CLAUDE.md · ~/.claude/docs/*.md)이 아닌 곳을 고치자는 안(state/nightly.log)'] if extra.get('dropped') else []),
          *([f'- 버린 안 {extra["loosen"]}개: 권한 · 승인 · 비밀값을 느슨하게 하는 안(이 루프로 내지 않음, 필요하면 사람이 직접 씀, state/nightly.log)'] if extra.get('loosen') else []),
          f'- 기록 훅 받은편지: {extra.get("inbox", "없음(윈도우, 판정에는 영향 없음)" if C.WIN else "설치 전")} · 기록 파일 낱말 적중 {sum(1 for m in msgs if m["fam"])}건',
+         *([f'- {extra["accounts"]}'] if extra.get('accounts') else []),
          '']
     L += ['## 고칠 안 (안마다 예 · 아니오, 사용자가 정함)', '']
     if not props:
@@ -806,6 +811,10 @@ def main():
     # 윈도우는 기록 훅을 걸지 않는다(node 가 없을 수 있음). 「설치 전」이면 안 깔린 것처럼 읽혀 따로 적는다(12-06 지휘자 F2)
     extra = {'inbox': f'{ib.get(day, 0)}건' if os.path.exists(INBOX) else ('없음(윈도우, 판정에는 영향 없음)' if C.WIN else '설치 전'), 'failed': len(failed), 'undecided': undecided,
              'dropped': len(extra_dropped), 'loosen': len(extra_loosen), 'conflicts': conflicts}
+    acc = C.accounts()
+    extra['accounts'] = acc['line']
+    if acc['notsep']:
+        extra['notsep'] = acc['notsep']
     if not classify_ok and conf_pairs:
         extra['classify_failed'] = True
     ctx_quiet = {'msgs': msgs, 'res': res, 'cls': cls, 'cost': cost, 'extra': extra}

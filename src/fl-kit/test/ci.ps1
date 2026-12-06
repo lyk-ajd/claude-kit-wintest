@@ -206,6 +206,8 @@ sys.path.insert(0, sys.argv[1])
 import common as C
 import nightly
 import pipeline
+# 키트 사본은 주인 표가 빈 틀이라(받는 사람이 채움) 시험에서만 원본과 같은 두 줄을 채워 경로 맞춤만 본다
+nightly.OWNERS.update({'~/.claude/docs/planning-docs.md': 'x', '~/.claude/docs/messages.md': 'x'})
 repo = sys.argv[2]
 os.makedirs(repo, exist_ok=True)
 subprocess.run(['git', 'init', '-q', repo], check=True)
@@ -263,7 +265,7 @@ print(('ok' if all(r) else 'bad') + ' 없음 · 설치본 · PATH 의 cmd 무시
         if ($r.Code -ne 0 -or $o -notmatch '^ok ') { Fail ($o + ' ' + (Get-Tail $r.Err 3)) } else { Pass $o }
     }
 
-    Check '대화 기록 자리: ~/.claude/projects 와 Orca 프로필 home/projects 를 같이 읽고, 이어 둔 폴더는 한 번만(12-06 F1)' {
+    Check '대화 기록 자리: ~/.claude/projects 와 Orca 프로필 home/projects 를 같이 읽고, 이어 둔 폴더는 한 번만, 따로 두기 목록 프로필은 뺌(12-06 F1)' {
         $unit = Join-Path $Root 'unit_roots.py'
         Write-Utf8 $unit (@'
 import json, os, shutil, subprocess, sys
@@ -303,20 +305,108 @@ write(os.path.join(prof, 'pA', 'home', 'CLAUDE.md'), 'pA rules')
 write(os.path.join(prof, 'pB', 'home', 'CLAUDE.md'), 'pB rules')
 link(base, os.path.join(prof, 'pB', 'home', 'projects'))
 link(os.path.join(base, '-w-a'), os.path.join(prof, 'pC', 'home', 'projects', '-w-a'))
+# 키트 결정 (차)에서 따로 두기로 한 프로필 D(다른 회사 계정): 대화 · 기억 · 전역 규칙 모두 읽지 않아야 함(12-06 지휘자)
+session(os.path.join(prof, 'pD', 'home', 'projects', '-w-d'), '44444444-4444-4444-4444-444444444444', '다른 회사 계정 대화')
+write(os.path.join(prof, 'pD', 'home', 'projects', '-w-d', 'memory', 'm1.md'), 'd')
+write(os.path.join(prof, 'pD', 'home', 'CLAUDE.md'), 'pD rules')
 import pipeline as P
-roots = C.project_roots()
-files = C.session_files()
-msgs = C.messages_for(files)
-mems = C.memory_files()
-rules = [os.path.basename(os.path.dirname(os.path.dirname(f))) for f in P.global_rule_files() if 'claude-profiles' in f]
-ok = len(roots) == 3 and len(files) == 2 and len(msgs) == 2 and len(mems) == 2 and rules == ['pA']
-print(('ok' if ok else 'bad') + ' 기록 폴더 ' + str(len(roots)) + '(3이어야: 홈 · 프로필 A · 프로필 C, 이어 둔 B 는 한 번) · 세션 ' + str(len(files)) + '(2) · 사람 메시지 ' + str(len(msgs))
-      + '(2) · 기억 파일 ' + str(len(mems)) + '(2: 링크로 세 번 보이는 것 한 번 + A) · 프로필 전역 규칙 ' + ','.join(rules) + '(pA 만: B 는 이어 둔 프로필)')
+def count():
+    rules = [os.path.basename(os.path.dirname(os.path.dirname(f))) for f in P.global_rule_files() if 'claude-profiles' in f]
+    files = C.session_files()
+    return len(C.project_roots()), len(files), len(C.messages_for(files)), len(C.memory_files()), ','.join(rules)
+before = count()   # 목록 없음: D 도 읽음
+os.makedirs(os.path.dirname(C.PROFILE_SKIP), exist_ok=True)
+with open(C.PROFILE_SKIP, 'w', encoding='utf-8', newline='\n') as f:
+    f.write('# 따로 둔 프로필\npD\n\n')
+utf8 = count()
+line = C.accounts_line()
+with open(C.PROFILE_SKIP, 'w', encoding='utf-16') as f:   # PowerShell 5.1 의 >> 꼴(UTF-16 BOM)
+    f.write('pD\r\n')
+utf16 = count()
+os.environ['CLAUDE_CONFIG_DIR'] = os.path.join(prof, 'pD', 'home')   # 따로 둔 계정 탭에서 손으로 돌림
+cfg = count()
+env_cut = C.claude_env() is not None and 'CLAUDE_CONFIG_DIR' not in C.claude_env()
+os.environ.pop('CLAUDE_CONFIG_DIR')
+env_keep = C.claude_env() is None
+with open(C.PROFILE_SKIP, 'wb') as f:   # 맥 echo 꼴 뒤에 BOM 없는 UTF-16 이 덧붙은 꼴, B 는 ~/.claude/projects 로 이어 둔 프로필
+    f.write(b'pD\n' + 'pB\r\n'.encode('utf-16-le'))
+mixed = count()
+acc = C.accounts()
+want = (3, 2, 2, 2, 'pA')
+ok = (before == (4, 3, 3, 3, 'pA,pD') and utf8 == want and utf16 == want and cfg == want and mixed == want and env_cut and env_keep
+      and '건너뜀 1(프로필 pD)' in line and '같이 센 프로필 1' in line and acc['notsep'] == ['프로필 pB'])
+print(('ok' if ok else 'bad') + ' 목록 없음 ' + str(before) + ' → 따로 두기 UTF-8 ' + str(utf8) + ' · UTF-16 ' + str(utf16) + ' · 그 계정 탭에서 ' + str(cfg) + ' · 섞인 꼴 ' + str(mixed)
+      + '(기록 폴더 · 세션 · 사람 메시지 · 기억 파일 · 프로필 전역 규칙. 3 2 2 2 pA 여야: 이어 둔 B 는 한 번, 따로 둔 D 는 빠짐) · claude 환경 뺌 ' + str(env_cut) + ' · 목록 없으면 그대로 ' + str(env_keep)
+      + ' · 보고서 줄: ' + line + ' · 이어 둔 B 를 목록에 넣으면: ' + acc['line'])
 '@)
         $env:AGENT_HOME = Join-Path $Root 'unit'
         try { $r = Invoke-Py @($unit, (Join-Path $Src 'tools'), (Join-Path $Root 'roots')) 60 } finally { Set-Env 'AGENT_HOME' '' }
         $o = ([string]$r.Out).Trim()
         if ($r.Code -ne 0 -or $o -notmatch '^ok ') { Fail ($o + ' ' + (Get-Tail $r.Err 3)) } else { Pass $o }
+    }
+
+    Check '키트 설치 꼴(윈도우): Git Bash 로 계정 목록을 보이고, 「넣지 않음」으로 고른 계정을 echo >> 로 적으면 밤 실행이 그 계정 대화를 안 읽음' {
+        $gb = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
+        if (-not $IsWin) { Skip '윈도우가 아님' }
+        elseif (-not (Test-Path $gb)) { Skip ('Git Bash 없음: ' + $gb) }
+        else {
+            $unit = Join-Path $Root 'unit_kitskip.py'
+            Write-Utf8 $unit (@'
+import json, os, subprocess, sys
+src, root, bash = sys.argv[1], sys.argv[2], sys.argv[3]
+home = os.path.join(root, 'home')
+os.makedirs(home, exist_ok=True)
+os.environ['HOME'] = os.environ['USERPROFILE'] = home
+os.environ['APPDATA'] = os.path.join(home, 'AppData', 'Roaming')
+os.environ.pop('CLAUDE_CONFIG_DIR', None)
+sys.path.insert(0, src)
+import common as C
+def session(projdir, sid, text):
+    os.makedirs(projdir, exist_ok=True)
+    row = {'type': 'user', 'message': {'role': 'user', 'content': text}, 'timestamp': '2026-12-05T02:00:00.000Z',
+           'cwd': os.path.join(home, 'work'), 'sessionId': sid, 'origin': {'kind': 'human'}, 'promptSource': 'typed', 'entrypoint': 'cli'}
+    with open(os.path.join(projdir, sid + '.jsonl'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write(json.dumps(row, ensure_ascii=False, separators=(',', ':')) + '\n')
+prof = C.orca_profiles_dir()
+session(os.path.join(home, '.claude', 'projects', '-w-a'), '11111111-1111-1111-1111-111111111111', '그게 아니라 표로 해 줘')
+session(os.path.join(prof, 'pA', 'home', 'projects', '-w-b'), '22222222-2222-2222-2222-222222222222', '왜 또 안 보여줘')
+session(os.path.join(prof, 'pD', 'home', 'projects', '-w-d'), '44444444-4444-4444-4444-444444444444', '다른 회사 계정 대화')
+binp = os.path.join(root, 'bin')
+os.makedirs(binp, exist_ok=True)
+with open(os.path.join(binp, 'claude'), 'w', encoding='utf-8', newline='\n') as f:
+    f.write('#!/bin/sh\nn=$(basename "$(dirname "$CLAUDE_CONFIG_DIR")")\nprintf \'{"loggedIn":true,"orgName":"Org-%s","email":"me@%s.example"}\\n\' "$n" "$n"\n')
+def count():
+    files = C.session_files()
+    return len(files), len(C.messages_for(files))
+before = count()
+py = sys.executable.replace('\\', '/')
+# 키트 parts/global.md 의 (차)에 딸린 질문 명령을 윈도우 꼴(for 줄은 주석의 cygpath 꼴, python3 는 그 PC 에서 되는 이름)로, 고른 계정 적기는 같은 문서의 echo >> 꼴 그대로
+script = (
+    "setopt null_glob 2>/dev/null || true\n"
+    'for h in "$(cygpath "$APPDATA")"/orca/claude-profiles/*/home; do\n'
+    "  printf '%s  ' \"$(basename \"$(dirname \"$h\")\")\"\n"
+    "  CLAUDE_CONFIG_DIR=\"$h\" claude auth status --json 2>/dev/null | \"" + py + "\" -c 'import json,sys;t=sys.stdin.read();d=json.loads(t) if t.strip().startswith(\"{\") else {};e=d.get(\"email\") or \"\";print((d.get(\"orgName\") or \"조직 없음\") if d else \"로그인 정보 못 읽음\", (\"@\"+e.split(\"@\")[-1]) if \"@\" in e else \"\")'\n"
+    "done\n"
+    "mkdir -p ~/.claude/state && echo pD >> ~/.claude/state/profile-links-skip.txt\n")
+env = dict(os.environ)
+env['PATH'] = binp + os.pathsep + env.get('PATH', '')
+env['PYTHONIOENCODING'] = 'utf-8'
+r = subprocess.run([bash, '-c', script], env=env, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
+listing = [x.strip() for x in r.stdout.splitlines() if x.strip()]
+after = count()
+skip_ok = os.path.isfile(C.PROFILE_SKIP)
+line = C.accounts_line() if hasattr(C, 'accounts_line') else ''
+ok = (r.returncode == 0 and listing == ['pA  Org-pA @pA.example', 'pD  Org-pD @pD.example']
+      and skip_ok and before == (3, 3) and after == (2, 2) and '건너뜀 1(프로필 pD)' in line)
+print(('ok' if ok else 'bad') + ' 계정 목록 ' + ' / '.join(listing) + ' · 적은 목록 파일 ' + str(skip_ok)
+      + ' · 세션 · 사람 메시지 적기 전 ' + str(before) + ' → 뒤 ' + str(after) + '(3,3 → 2,2 여야) · 보고서 줄: ' + line
+      + ('' if r.returncode == 0 else ' · bash rc ' + str(r.returncode) + ' ' + r.stderr[-300:]))
+'@)
+            $env:AGENT_HOME = Join-Path $Root 'unit'
+            try { $r = Invoke-Py @($unit, (Join-Path $Src 'tools'), (Join-Path $Root 'kitskip'), $gb) 90 } finally { Set-Env 'AGENT_HOME' '' }
+            $o = ([string]$r.Out).Trim()
+            if ($r.Code -ne 0 -or $o -notmatch '^ok ') { Fail ($o + ' ' + (Get-Tail $r.Err 3)) } else { Pass $o }
+        }
     }
 
     Check '윈도우 알림: BurntToast 없으면 WinRT 토스트(5.1), 둘 다 안 되면 기록만(12-06 F3)' {

@@ -65,7 +65,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File %USERPROFILE%\Agents\feedbac
 
 - 필요한 것: 파이썬 3.9 이상(`py -3` 또는 `python`, 스토어 가짜는 뺌), 로그인한 Claude Code(`claude.exe`). 알림판 보내기는 Orca CLI 를 PATH 의 `orca.exe` → 공식 설치본 `%LOCALAPPDATA%\Programs\orca\resources\bin\orca.exe` 순서로 찾음(같은 폴더 `orca.cmd` 는 orchestration send/reply 를 거부해서 안 씀). 없으면 `state/board-pending*.txt` 에 남김.
 - 못 보낸 화면 알림은 BurntToast 모듈이 있으면 그것으로, 없으면 Windows PowerShell 5.1 의 기본 토스트(WinRT)로 띄우고, 둘 다 안 되면 기록만 남김.
-- 대화 기록은 `~/.claude/projects` 와 Orca 에 더한 Claude 계정 프로필(`%APPDATA%\orca\claude-profiles\<id>\home\projects`)을 같이 읽음(이어 둔 폴더는 한 번만).
+- 대화 기록은 `~/.claude/projects` 와 Orca 에 더한 Claude 계정 프로필(`%APPDATA%\orca\claude-profiles\<id>\home\projects`)을 같이 읽음(이어 둔 폴더는 한 번만). 키트에서 따로 두기로 고른 프로필(`~/.claude/state/profile-links-skip.txt` 에 id 가 있는 것)은 읽지 않음. 보고서에 읽은 계정 폴더 수 · 건너뛴 프로필(id 앞 8자)이 나옴.
 - 기록 훅은 윈도우에 걸지 않음(node 가 없을 수 있음). 보고서에 「기록 훅 받은편지: 없음(윈도우, 판정에는 영향 없음)」으로 나옴.
 - 윈도우 공용 함수는 `win/wincommon.ps1`(작업 스케줄러 · 잠금 · 알림 등 공용 틀의 복사본).
 - 시험: 작성자 쪽에서 GitHub Actions windows-latest(Windows PowerShell 5.1 · PowerShell 7)로 설치 · 가짜 claude 로 한 바퀴 · 지우기를 통과함(UTF-8 모드를 끈 판 · cp949 흉내 판도). 시험 파일은 키트에 넣지 않음.
