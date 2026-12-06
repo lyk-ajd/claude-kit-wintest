@@ -70,7 +70,8 @@ export const STEPS_SHAPE = [
 function marked(text) {
   const out = [];
   let inCode = false;
-  for (const t of String(text || '').replace(/\r\n/g, '\n').split('\n')) {
+  // 윈도우 글 파일: 줄바꿈 CRLF, PowerShell 5.1 의 UTF8 쓰기가 붙이는 맨 앞 BOM(남으면 첫 단계 줄이 단계로 안 잡혀 검사를 통째로 지나감)
+  for (const t of String(text || '').replace(/^\uFEFF/u, '').replace(/\r\n/g, '\n').split('\n')) {
     if (FENCE.test(t)) {
       const one = !inCode && /^\s*```.*```\s*$/u.test(t);
       out.push({ t, code: true });

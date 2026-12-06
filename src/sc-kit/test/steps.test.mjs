@@ -351,6 +351,12 @@ test('윈도우: CRLF 글 · 한글 경로 글 파일도 LF 글과 같은 판정
     }
   }
   assert.deepEqual(TD.todoGaps(crlf(TD.TODO_SHAPE)), []);
+  // PowerShell 5.1 의 Set-Content -Encoding UTF8 은 맨 앞에 BOM 을 붙임: 단계로 바로 시작하는 지휘자 글도 같은 판정
+  const bom = (x) => '\uFEFF' + crlf(x);
+  const bare = '1. 금고에 키를 넣어 주세요.\n2. 베타 서버에 적용해 주세요.\n';
+  assert.ok(S.stepsCheck(bare, { cond: true, kind: '답' }).length > 0);
+  assert.deepEqual(S.stepsCheck(bom(bare), { cond: true, kind: '답' }), S.stepsCheck(bare, { cond: true, kind: '답' }));
+  assert.equal(S.stepsGap(bom(SEO_ORDER), { cond: true, kind: '답' }), S.stepsGap(SEO_ORDER, { cond: true, kind: '답' }));
   const m = await work();
   const dir = join(process.env.SC_HOME, '할 일 글 모음', '지휘자 답');
   mkdirSync(dir, { recursive: true });
