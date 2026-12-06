@@ -611,6 +611,10 @@ for k, v2 in ((OLDA, False), (NEWA, True)):
     wr(os.path.join(k, 'global/hooks/g.mjs'), lines(10, 'g', edits={10: 'kit new last line'} if v2 else None))   # 끝을 바꿈
     wr(os.path.join(k, 'global/hooks/h.mjs'), lines(10, 'h', edits={1: 'kit new first line'} if v2 else None))  # 앞을 바꿈
     wr(os.path.join(k, 'global/hooks/i.mjs'), lines(10, 'i', edits={10: 'kit new last i'} if v2 else None))     # 끝을 바꿈, 사람은 끝 줄을 고침
+    wr(os.path.join(k, 'global/hooks/j.mjs'), lines(10, 'j', edits={10: 'kit new last j'} if v2 else None))     # 끝을 바꿈, 사람은 끝 줄을 늘림(줄바꿈 없이)
+    wr(os.path.join(k, 'global/hooks/k.mjs'), lines(10, 'k') + ('// keep this setting line\n// kit extra\n' if v2 else ''))  # 사람이 덧붙인 줄을 새 판이 흡수
+    wr(os.path.join(k, 'global/hooks/l.mjs'), lines(10, 'l', edits={1: 'kit new first l'} if v2 else None))     # 앞을 바꿈, 사람은 첫 줄을 주석 처리
+    wr(os.path.join(k, 'global/hooks/m.mjs'), lines(10, 'm', edits={1: 'kit new first m'} if v2 else None) + ('fi\ndone\n' if v2 else ''))  # 사람이 덧붙인 짧은 줄을 새 판이 흡수
 MOA, MNA = os.path.join(T, 'made-old-a'), os.path.join(T, 'made-new-a')
 wr(os.path.join(MOA, 'CLAUDE.md'), lines(12, 'rule') + '\n## 할 일 안내\n- old tail\n')
 wr(os.path.join(MNA, 'CLAUDE.md'), lines(12, 'rule'))   # 새 판이 끝 절을 하위 문서로 옮김
@@ -618,6 +622,10 @@ CLA = os.path.join(HOMEA, '.claude')
 wr(os.path.join(CLA, 'hooks', 'g.mjs'), lines(10, 'g') + '// my appended note\n')
 wr(os.path.join(CLA, 'hooks', 'h.mjs'), '// my top comment\n' + lines(10, 'h'))
 wr(os.path.join(CLA, 'hooks', 'i.mjs'), lines(10, 'i', edits={10: 'my last i'}) + '// more\n')
+wr(os.path.join(CLA, 'hooks', 'j.mjs'), lines(10, 'j').rstrip('\n') + '0\n')
+wr(os.path.join(CLA, 'hooks', 'k.mjs'), lines(10, 'k') + '// keep this setting line\n')
+wr(os.path.join(CLA, 'hooks', 'l.mjs'), '# ' + lines(10, 'l'))
+wr(os.path.join(CLA, 'hooks', 'm.mjs'), lines(10, 'm') + 'fi\ndone\n')
 wr(os.path.join(CLA, 'CLAUDE.md'), rd(os.path.join(MOA, 'CLAUDE.md')).decode() + '\n## 내가 더한 규칙\n- my rule A\n')
 ENVA = dict(ENV, HOME=HOMEA, USERPROFILE=HOMEA)
 
@@ -635,6 +643,13 @@ ka = {k: (x['kind'], x.get('how')) for k, x in bya.items()}
 check('⑨ 끝 · 앞에 덧붙이기만 한 것은 합침(g.mjs append · h.mjs prepend · CLAUDE.md append), 옛 줄을 고친 것은 그대로 물음(i.mjs)',
       rc == 0 and ka.get('g.mjs') == ('merge', 'append') and ka.get('h.mjs') == ('merge', 'prepend')
       and ka.get('CLAUDE.md') == ('merge', 'append') and ka.get('i.mjs', ('',))[0] == 'ask', ka)
+check('⑨ 줄 경계 · 흡수: 끝 줄을 늘린 것(j) · 첫 줄을 주석 처리한 것(l)은 덧붙임으로 안 봄, 새 판이 이미 가진 줄을 덧붙인 것(k)은 두 번 안 넣음',
+      ka.get('j.mjs', ('',))[1] != 'append' and ka.get('l.mjs', ('',))[1] != 'prepend' and ka.get('k.mjs', ('',))[1] != 'append'
+      and ka.get('j.mjs', ('',))[0] == 'ask' and ka.get('l.mjs', ('',))[0] == 'ask'
+      and (ka.get('k.mjs', ('',))[0] == 'ask' or (ka.get('k.mjs', ('',))[0] == 'merge' and rd(bya['k.mjs']['merged']).decode().count('keep this setting') == 1)), ka)
+check('⑨ 흡수(짧은 줄): 사람이 덧붙인 8자 미만 줄(fi · done)을 새 판이 이미 가졌으면 두 번 안 넣음(m)',
+      ka.get('m.mjs', ('',))[1] != 'append'
+      and (ka.get('m.mjs', ('',))[0] == 'ask' or (ka.get('m.mjs', ('',))[0] == 'merge' and rd(bya['m.mjs']['merged']).decode().count('fi\ndone') == 1)), ka)
 rc, o = runa('apply', PA, '--backup', os.path.join(T, 'backup-a'))
 ga, ha, ca = (rd(os.path.join(CLA, *p)).decode() for p in (('hooks', 'g.mjs'), ('hooks', 'h.mjs'), ('CLAUDE.md',)))
 check('⑨ 합친 글: 새 판 + 사람이 덧붙인 줄 그대로, 새 판이 뺀 옛 끝 절은 안 돌아옴',
