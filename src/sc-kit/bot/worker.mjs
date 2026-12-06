@@ -24,7 +24,7 @@ import { maskSecrets } from './lib/text.mjs';
 import { HOW_TO, HOW_TO_CHOICE, HOW_TO_DONE, HOW_TO_YN, NO_FOLLOW, actOf, aimOf, allowOf, askShareOf, checkChoices, hasHowTo, needsAnswer, noticeShareOf, plainHits, slackSendOf, SLACK_SEND_ERR, splitDetail, autoBlocks, AUTO_MARGIN, runDirsOf, targetsOf, userShareOf, yesNoOf } from './lib/voice.mjs';
 import { addSecret } from './lib/text.mjs';
 import { todoGaps, sendAwayOf, cantOf, copyCmdsOf, TODO_SHAPE, MAX_COPY, userOnlyGap, hasUserOnly, stripUserOnly, userOnlyOf, pastBtn } from './lib/todo.mjs';
-import { stepsGap, stepsOkProblem, STEPS_SHAPE } from './lib/steps.mjs';
+import { stepsGap, stepsOkProblem } from './lib/steps.mjs';
 import { tidyArgs, sentencesOf } from './lib/tidy.mjs';
 // 슬랙에 가는 글은 공백만 바꿔 읽기 좋게: 한 줄 한 문장, 덩어리 사이 빈 줄.
 //   봇이 스스로 쓰는 고정 글 · 세션 글 · 지휘자 글 모두 여기를 지남. 채널 뿌리 글(한 문장 목록)은 그대로
@@ -1528,7 +1528,7 @@ async function outboxOne(f, item) {
     const g = stepsGap(body, { cond: !!item.cond, kind: item.sort, doneButton: ch.some(pastBtn), buttons: ch });
     if (g) {
       log('할 일 안내 꼴이 아닌 글, 안 올림', item.id);
-      finishOutbox(f, item, { error: `${g}\n\n전체 그림 → 한 단계씩 꼴:\n${STEPS_SHAPE}` });
+      finishOutbox(f, item, { error: g });
       return bounce(item, SAY_WORD[item.sort] || '글'), 0;
     }
   }
@@ -1941,7 +1941,7 @@ async function noticeOne(f, item) {
   const gaps = process.env.SC_FOLLOW_CHECK === '0' ? [] : k === '할 일' ? todoGaps(text, { cond: !!item.cond, buttons: item.buttons !== false, userOnlyOk: !!item.userOnly, stepsOk }) : [...(away ? [`「${away}」: 다른 곳에서 찾게 하는 말이에요. 사용자는 슬랙만 보고 해요`] : []), ...(stepGap ? [stepGap] : [])];
   if (gaps.length) {
     log(`따라 할 수 없는 ${k} 알림, 안 올림`, item.id);
-    finishOutbox(f, item, { error: `받는 그대로 따라 할 수 있는 꼴이 아니라 올리지 않았어요. 고쳐서 다시 내 주세요.\n${gaps.slice(0, 8).map((g) => `- ${g}`).join('\n')}${k === '할 일' ? `\n\n할 일 꼴:\n${TODO_SHAPE}` : stepGap ? `\n\n전체 그림 → 한 단계씩 꼴:\n${STEPS_SHAPE}` : ''}` });
+    finishOutbox(f, item, { error: `받는 그대로 따라 할 수 있는 꼴이 아니라 올리지 않았어요. 고쳐서 다시 내 주세요.\n${gaps.slice(0, 8).map((g) => `- ${g.replace(/\n/gu, '\n  ')}`).join('\n')}${k === '할 일' ? `\n\n할 일 꼴:\n${TODO_SHAPE}` : ''}` });
     return bounce(item, `알림판(${k})`), 0;
   }
   // 「사용자만: <까닭>」 줄(할 일 검사가 요구함)은 봇만 봄: 글 · 원문 칸에서 빼고 올림(사용자에게 보이는 글은 그대로)
@@ -2452,7 +2452,7 @@ async function goalOne(f, item) {
   // 첫 글도 주인 멘션을 달고 올라가니 할 일 안내 꼴을 봄(작업 끝 검토). sc 가 먼저 봄
   if (text && !item.rootTs && process.env.SC_FOLLOW_CHECK !== '0' && !stepsOkLogged(item, '목표 첫 글')) {
     const g = stepsGap(text, { cond: true, kind: 'goal' });
-    if (g) return finishOutbox(f, item, { error: `${g}\n\n전체 그림 → 한 단계씩 꼴:\n${STEPS_SHAPE}` }), 0;
+    if (g) return finishOutbox(f, item, { error: g }), 0;
   }
   let th = item.rootTs && knownThread(item.rootTs) ? bot.threads[item.rootTs] : null;
   if (!th) {
@@ -2994,7 +2994,7 @@ export async function processRequests() {
       if (g) {
         const done = join(P.requestsDone(), `${q.id}.json`);
         if (claim(f, done)) {
-          writeJson(done, { ...q, status: 'error', error: `${g}\n\n전체 그림 → 한 단계씩 꼴:\n${STEPS_SHAPE}` });
+          writeJson(done, { ...q, status: 'error', error: g });
           bounce(q, '승인 요청', done);
         }
         await closeRoot(q, '닫힘');

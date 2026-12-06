@@ -229,19 +229,23 @@ export function stepsCheck(text, { cond = false, kind = '', doneButton = false, 
   return out;
 }
 
-const MISS_WORD = {
-  '전체 그림': '단계보다 앞에 전체 그림 줄(「전체 그림: 키 만들기 → 금고에 넣기 → 알려 주기」처럼 단계 이름을 한 줄로)',
-  '위치': '첫 단계의 위치(https 주소 · 코드 칸 · 「단추 · 메뉴 이름」 · 「위치: …」 중 하나)',
-  '왜': '첫 단계의 왜(「왜: 안 하면 어떻게 되는지」 한 마디)',
-  '끝나면 남길 말': '끝나면 남길 말(「끝나면 여기에 「했어」라고만 남겨 주세요」 같은 한 줄)',
+// 돌려줄 때 빠진 것 이름(뒤 조사 이 · 가)과 고친 예 조각. 돌려주는 글은 빠진 것 한 줄 + 고친 예 한 줄(켠 첫 며칠은 자주 돌아오니 짧게)
+const MISS_WORD = { '전체 그림': ['전체 그림 줄', '이'], '위치': ['1단계 위치', '가'], '왜': ['1단계 왜', '가'], '끝나면 남길 말': ['끝나면 남길 말', '이'] };
+const MISS_FIX = {
+  '전체 그림': (n) => `단계 앞에 「전체 그림: ${Array.from({ length: Math.min(n, 3) }, (_, i) => `<${i + 1}단계 이름>`).join(' → ')}${n > 3 ? ' → …' : ''}」`,
+  '위치': () => '1단계 아래 「- 위치: <https 주소 · 앱 화면>에서 「<단추 이름>」」',
+  '왜': () => '1단계 아래 「- 왜: <안 하면 어떻게 되는지>」',
+  '끝나면 남길 말': () => '글 끝에 「끝나면 여기에 「했어」라고만 남겨 주세요」',
 };
-export const STEPS_OK_HOW = '헛걸림이면 --steps-ok "<까닭>" 을 붙여 다시 내요(까닭은 봇 기록에 남아요)';
-// 고칠 점 한 줄(없으면 '')
+export const STEPS_OK_HOW = '헛걸림이면 --steps-ok "<까닭>"';
+// 고칠 점 두 줄(빠진 것 · 고친 예, 없으면 ''). 목록 안에 넣을 때는 둘째 줄을 들여 씀
 export function stepsGap(text, opts = {}) {
   const bad = stepsCheck(text, opts).find((x) => x.miss.length);
   if (!bad) return '';
   const head = bad.first.length > 24 ? `${bad.first.slice(0, 24)}…` : bad.first;
-  return `사용자가 직접 할 일 안내(「${head}」부터 ${bad.n}단계)에 ${bad.miss.map((k) => MISS_WORD[k]).join(', ')}이 없어요. 전체 그림 → 한 단계씩 꼴로 고쳐 다시 내 주세요. ${STEPS_OK_HOW}`;
+  const words = bad.miss.map((k) => MISS_WORD[k][0]).join(' · ');
+  const fix = bad.miss.map((k) => MISS_FIX[k](bad.n)).join(', ');
+  return `사용자 할 일 안내(「${head}」부터 ${bad.n}단계)에 ${words}${MISS_WORD[bad.miss.at(-1)][1]} 빠져 안 올렸어요. ${STEPS_OK_HOW}\n고친 예: ${fix}`;
 }
 // --steps-ok 까닭 꼴: 100자 안 한 줄. 문제면 까닭, 맞으면 ''
 export function stepsOkProblem(v) {

@@ -162,15 +162,16 @@ const SEO_ORDER = [
 
 const miss = (text, opts = { cond: true, kind: '답' }) => S.stepsCheck(text, opts).map((x) => x.miss);
 
-test('오늘 나간 글 넷: SEO 마지막 답은 통과, Ahrefs 첫 답 · SEO 처리 순서 글은 빠진 것을 한 줄로 돌려줌, Ahrefs 둘째 답은 왜만 더하면 통과', () => {
+test('오늘 나간 글 넷: SEO 마지막 답은 통과, Ahrefs 첫 답 · SEO 처리 순서 글은 빠진 것 한 줄 · 고친 예 한 줄로 돌려줌, Ahrefs 둘째 답은 왜만 더하면 통과', () => {
   assert.deepEqual(miss(SEO_LAST), [[]], 'SEO 마지막 답');
   assert.equal(S.stepsGap(SEO_LAST, { cond: true, kind: '답' }), '');
   assert.deepEqual(miss(AHREFS_FIRST), [['전체 그림', '위치']], 'Ahrefs 첫 답: 「계정 설정의 API keys 화면」은 열 주소 · 단추가 아님');
   const g = S.stepsGap(AHREFS_FIRST, { cond: true, kind: '답' });
   assert.match(g, /「Ahrefs 에 로그인해서 계정 설정의[^」]*…」부터 3단계/);
-  assert.match(g, /전체 그림 줄.*첫 단계의 위치\(https 주소 · 코드 칸 · 「단추 · 메뉴 이름」 · 「위치: …」 중 하나\)이 없어요/);
+  // 돌려주는 글은 빠진 것 한 줄 + 고친 예 한 줄
+  assert.match(g, /^사용자 할 일 안내\(.*\)에 전체 그림 줄 · 1단계 위치가 빠져 안 올렸어요\. 헛걸림이면 --steps-ok "<까닭>"\n고친 예: 단계 앞에 「전체 그림: <1단계 이름> → <2단계 이름> → <3단계 이름>」, 1단계 아래 「- 위치: <https 주소 · 앱 화면>에서 「<단추 이름>」」$/);
+  assert.equal(g.split('\n').length, 2);
   assert.match(g, /--steps-ok "<까닭>"/);
-  assert.ok(!/\n/.test(g), '한 줄');
   assert.deepEqual(miss(SEO_ORDER), [['전체 그림', '끝나면 남길 말']], 'SEO 처리 순서: 「세 가지가 최종이고,」는 전체 그림이 아님');
   // 둘째 단계 뒤를 다 자세히 써도 막지 않음(다 한꺼번에 달라는 때), 첫 단계 왜만 봄
   assert.deepEqual(miss(AHREFS_SECOND), [['왜']]);
@@ -209,8 +210,9 @@ test('sc: 지휘자 답 · 결과 · 메모 · pass --as · 승인 설명은 꼴
   // 지휘자 답(알림판)
   const bad = await sc(['notify', '답', '--thread', m.ts, '--text', AHREFS_FIRST], CONDUCTOR.handle);
   assert.notEqual(bad.code, 0);
-  assert.match(bad.err, /전체 그림 줄.*첫 단계의 위치/);
-  assert.match(bad.err, /전체 그림 → 한 단계씩 꼴/);
+  assert.match(bad.err, /전체 그림 줄 · 1단계 위치가 빠져/);
+  assert.match(bad.err, /빠져 안 올렸어요[^\n]*\n고친 예: /);
+  assert.ok(bad.err.trim().split('\n').length <= 3, bad.err);
   assert.equal(said(/Ahrefs 에 로그인해서/).length, 0, '슬랙에 안 올라감');
   const good = await sc(['notify', '답', '--thread', m.ts, '--text', SEO_LAST], CONDUCTOR.handle);
   assert.equal(good.code, 0, good.err);
@@ -221,7 +223,7 @@ test('sc: 지휘자 답 · 결과 · 메모 · pass --as · 승인 설명은 꼴
   assert.match(r.err, /전체 그림 줄.*끝나면 남길 말/);
   const n = await sc(['say', m.ts, '--note', AHREFS_FIRST], CONDUCTOR.handle);
   assert.notEqual(n.code, 0);
-  assert.match(n.err, /첫 단계의 위치/);
+  assert.match(n.err, /1단계 위치가 빠져/);
   // 우회: 까닭 없음 · 긴 까닭은 실패, 까닭이 있으면 올리고 봇 기록 · 올린 글 파일에 남김
   assert.match((await sc(['notify', '답', '--thread', m.ts, '--text', AHREFS_FIRST, '--steps-ok', ' '], CONDUCTOR.handle)).err, /까닭을 한 줄로/);
   assert.match((await sc(['notify', '답', '--thread', m.ts, '--text', AHREFS_FIRST, '--steps-ok', '가'.repeat(120)], CONDUCTOR.handle)).err, /100자 안 한 줄/);
@@ -238,14 +240,14 @@ test('sc: 지휘자 답 · 결과 · 메모 · pass --as · 승인 설명은 꼴
   assert.ok(rid, held.out);
   const pb = await sc(['pass', m.ts, rid, '--as', file('as1', AHREFS_FIRST)], CONDUCTOR.handle);
   assert.notEqual(pb.code, 0);
-  assert.match(pb.err, /지휘자 글: 사용자가 직접 할 일 안내/);
+  assert.match(pb.err, /지휘자 글: 사용자 할 일 안내/);
   const pg = await sc(['pass', m.ts, rid, '--as', file('as2', SEO_LAST)], CONDUCTOR.handle);
   assert.equal(pg.code, 0, pg.err);
   // 승인 설명(카드 단추가 끝나면 남길 말을 대신)
   const steps = '**승인 전에 해 주실 것**\n\n1. 금고에 키를 넣어 주세요.\n2. 베타 서버에 적용해 주세요.\n';
   const ab = await sc(['ask', m.ts, '--what', '베타에 Ahrefs 연결 켜기', '--detail', file('d1', steps)]);
   assert.notEqual(ab.code, 0);
-  assert.match(ab.err, /승인 설명: 사용자가 직접 할 일 안내/);
+  assert.match(ab.err, /승인 설명: 사용자 할 일 안내/);
   assert.doesNotMatch(ab.err, /끝나면 남길 말\(/, '카드 단추가 대신');
   const ao = await sc(['ask', m.ts, '--what', '베타에 Ahrefs 연결 켜기', '--detail', file('d2', steps), '--steps-ok', '단계는 참고로만 적음']);
   assert.equal(ao.code, 0, ao.err);
@@ -265,7 +267,7 @@ test('봇도 다시 봄: sc 를 거치지 않은 지휘자 답 · 결과 파일�
     await W.deliverOnce();
     clock += 61000;
   }
-  assert.match(readJson(join(P.outboxFailed(), 'bbbbbbbb01.json')).error, /전체 그림 줄.*첫 단계의 위치[\s\S]*전체 그림 → 한 단계씩 꼴/);
+  assert.match(readJson(join(P.outboxFailed(), 'bbbbbbbb01.json')).error, /전체 그림 줄 · 1단계 위치가 빠져[^\n]*\n\s*고친 예: 단계 앞에 「전체 그림:/);
   assert.match(readJson(join(P.outboxFailed(), 'bbbbbbbb02.json')).error, /끝나면 남길 말/);
   const done = readJson(join(P.outboxDone(), 'bbbbbbbb03.json'));
   assert.ok(done && !done.error, JSON.stringify(done));
@@ -302,7 +304,7 @@ test('작업 끝 검토: 워커는 승인 요청 · 목표 첫 글 파일도 다
   const steps = '**승인 전에 해 주실 것**\n\n1. 금고에 키를 넣어 주세요.\n2. 베타 서버에 적용해 주세요.';
   writeFileSync(join(P.requests(), 'cccccccc01.json'), JSON.stringify({ id: 'cccccccc01', status: 'pending', thread: m.ts, tab: WORKER.handle, what: '베타에 Ahrefs 연결 켜기', cmd: '', created: t0, expires: t0 + 3600000, detail: steps }));
   writeFileSync(join(P.outbox(), `${t0}-cccccccc02.json`), JSON.stringify({ id: 'cccccccc02', kind: 'notice', notice: '답', thread: m.ts, text: AHREFS_FIRST.replace('결제는 돼 있어요', '결제는 늘 돼 있어요'), stepsOk: '기록 없이 넘기기', stepsOkLogged: true, tab: CONDUCTOR.handle, cwd: CONDUCTOR.worktreePath, created: t0 }));
-  writeFileSync(join(P.outbox(), `${t0 + 1}-cccccccc03.json`), JSON.stringify({ id: 'cccccccc03', kind: 'notice', notice: '답', thread: m.ts, text: AHREFS_FIRST, stepsOk: `xoxb-${'1'.repeat(12)}-${'2'.repeat(12)}-abcdefghijklmnopqrstuvwx`, tab: CONDUCTOR.handle, cwd: CONDUCTOR.worktreePath, created: t0 }));
+  writeFileSync(join(P.outbox(), `${t0 + 1}-cccccccc03.json`), JSON.stringify({ id: 'cccccccc03', kind: 'notice', notice: '답', thread: m.ts, text: AHREFS_FIRST, stepsOk: ['xox', 'b-111111111111-222222222222-abcdefghijklmnopqrstuvwx'].join(''), tab: CONDUCTOR.handle, cwd: CONDUCTOR.worktreePath, created: t0 }));
   writeFileSync(join(P.outbox(), `${t0 + 2}-cccccccc04.json`), JSON.stringify({ id: 'cccccccc04', kind: 'goal', op: 'new', topic: 'Ahrefs 연결', text: AHREFS_FIRST, tab: CONDUCTOR.handle, cwd: CONDUCTOR.worktreePath, created: t0 }));
   for (let i = 0; i < 4; i++) {
     await W.processRequests();
@@ -312,7 +314,7 @@ test('작업 끝 검토: 워커는 승인 요청 · 목표 첫 글 파일도 다
   }
   assert.match(readJson(join(P.requestsDone(), 'cccccccc01.json')).error, /전체 그림 줄/);
   assert.match(logText(), /할 일 안내 꼴 검사 넘김\(--steps-ok\) cccccccc02 답: 기록 없이 넘기기/, '파일의 stepsOkLogged 는 믿지 않음');
-  assert.match(readJson(join(P.outboxFailed(), 'cccccccc03.json')).error, /첫 단계의 위치/, '비밀값 꼴 까닭은 넘김이 아님');
+  assert.match(readJson(join(P.outboxFailed(), 'cccccccc03.json')).error, /1단계 위치가 빠져/, '비밀값 꼴 까닭은 넘김이 아님');
   assert.doesNotMatch(logText(), /xoxb-/, '까닭의 토큰이 기록에 안 남음');
   assert.match(readJson(join(P.outboxFailed(), 'cccccccc04.json')).error, /전체 그림 줄/, '목표 첫 글');
   assert.equal(said(/Ahrefs 연결/).length, 0, '목표 스레드도 안 열림');
@@ -365,5 +367,5 @@ test('윈도우: CRLF 글 · 한글 경로 글 파일도 LF 글과 같은 판정
   const steps = '**승인 전에 해 주실 것**\n\n1. 금고에 키를 넣어 주세요.\n2. 베타 서버에 적용해 주세요.\n';
   const ab = await sc(['ask', m.ts, '--what', '베타에 Ahrefs 연결 켜기', '--detail', kfile('승인 설명', steps)]);
   assert.notEqual(ab.code, 0);
-  assert.match(ab.err, /승인 설명: 사용자가 직접 할 일 안내/);
+  assert.match(ab.err, /승인 설명: 사용자 할 일 안내/);
 });

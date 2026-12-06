@@ -30,7 +30,7 @@ import { P, KEY_FILE, STATE, ensureDirs, writeJson, writeBytes, readJson, jsonFi
 import { checkRequest, cmdHash, decisionOk, readKey, saidOf, showHidden, signed, startsWithAbsCd, textOk } from '../bot/lib/approve.mjs';
 import { addSecret, findSecret, findPii, MAX_NOTICE, MAX_DETAIL } from '../bot/lib/text.mjs';
 import { todoGaps, sendAwayOf, TODO_SHAPE, userOnlyGap, pastBtn } from '../bot/lib/todo.mjs';
-import { stepsGap, stepsOkProblem, STEPS_SHAPE } from '../bot/lib/steps.mjs';
+import { stepsGap, stepsOkProblem } from '../bot/lib/steps.mjs';
 import { checkImage, imageType, sha256, MAX_IMAGE, MAX_IMAGES } from '../bot/lib/image.mjs';
 import { allowOf, checkChoices, checkVoice, guideFor, jargonOf, missingTargets, needsAnswer, slackSendOf, SLACK_SEND_ERR, splitDetail, targetsOf, userShareOf } from '../bot/lib/voice.mjs';
 import { LONG_SENTENCE, longSentences } from '../bot/lib/tidy.mjs';
@@ -189,7 +189,7 @@ function followGate(text, kind, what, { buttons = true, choices = [], stepsOk = 
   }
   if (kind === '할 일') {
     const gaps = todoGaps(text, { cond: COND, buttons, stepsOk: !!stepsOk });
-    if (gaps.length) fail(`${what}이 받는 그대로 따라 할 수 있는 꼴이 아니라 올리지 않았어요. 고쳐서 다시 내 주세요.\n${gaps.map((g) => `- ${g}`).join('\n')}\n\n할 일 꼴(코드 칸은 할 일에서만 「붙여 넣을 명령」 칸, 봇이 바로 아래에 명령만 든 글로 한 번 더 올려요):\n${TODO_SHAPE}`);
+    if (gaps.length) fail(`${what}이 받는 그대로 따라 할 수 있는 꼴이 아니라 올리지 않았어요. 고쳐서 다시 내 주세요.\n${gaps.map((g) => `- ${g.replace(/\n/gu, '\n  ')}`).join('\n')}\n\n할 일 꼴(코드 칸은 할 일에서만 「붙여 넣을 명령」 칸, 봇이 바로 아래에 명령만 든 글로 한 번 더 올려요):\n${TODO_SHAPE}`);
     return;
   }
   const away = sendAwayOf(text, { cond: COND });
@@ -204,7 +204,7 @@ const stepsOkSaid = (what, stepsOk, where = '봇 기록') => {
 function stepsGate(text, what, opts) {
   if (process.env.SC_FOLLOW_CHECK === '0') return;
   const g = stepsGap(text, opts);
-  if (g) fail(`${what}: ${g}. 아무것도 올리지 않았어요\n\n전체 그림 → 한 단계씩 꼴(첫 단계만 자세히, 뒤 단계는 이름만 써도 되고 자세히 써도 돼요):\n${STEPS_SHAPE}`);
+  if (g) fail(`${what}: ${g}`);
 }
 // --steps-ok "<까닭>": 100자 안 한 줄, 비밀값 · 개인정보 꼴 없이
 function stepsOkOf(args) {
