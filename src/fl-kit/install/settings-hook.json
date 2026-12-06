@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$HOME/Agents/feedback-loop/tools/record-hook.mjs\"; [ -f \"$f\" ] && node \"$f\" || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

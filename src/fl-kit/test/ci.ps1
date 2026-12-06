@@ -1,0 +1,602 @@
+﻿# 피드백 루프 윈도우 시험(2026-12-02): GitHub Actions(windows-latest)에서 Windows PowerShell 5.1 과 PowerShell 7 둘 다로 돈다(세팅 키트 wintest).
+#   powershell.exe -NoProfile -ExecutionPolicy Bypass -File test\ci.ps1 -OutDir <결과 폴더>
+#   pwsh -NoProfile -File test\ci.ps1 -OutDir <결과 폴더>
+# 줄마다 "통과 | 이름 | 까닭", "실패 | …", "못 봄 | …"(이 환경에서 확인 못 함, 실패로 안 셈). 실패가 하나라도 있으면 끝 코드 1.
+# 안전: 임시 폴더 하나(<임시>\fl-ci-<번호>)에 가짜 홈 · 설치 폴더를 두고, claude 는 가짜(test\fake-claude.cmd), Orca 는 없는 경로(ORCA_BIN)로 바꿔
+#   실제 홈 · 대화 기록 · Orca 탭을 건드리지 않고 인터넷 · 로그인 없이 돈다. 작업 이름은 실제와 같은 \feedback-loop\nightly 라
+#   CI 가 아닌 PC 에 이미 그 작업이 있으면 덮어쓰지 않게 멈춘다(먼저 install.ps1 -Uninstall).
+# 맥에서 문법 · 흐름만 미리 볼 때: FL_CI_ANYOS=1 pwsh -NoProfile -File test/ci.ps1 (작업 스케줄러 시험은 못 봄으로 남음)
+# 한글이 든 파일이라 BOM 있는 UTF-8 로 저장한다. 5.1 에 없는 문법(?: ?? && ||)은 쓰지 않는다.
+param([string]$OutDir = '')
+$ErrorActionPreference = 'Continue'
+
+$Here = $PSScriptRoot
+$Src = Split-Path -Parent $Here
+. (Join-Path (Join-Path $Src 'win') 'wincommon.ps1')
+Initialize-Encoding
+
+$OnWin = ($env:OS -eq 'Windows_NT')
+if (-not $OnWin -and -not $env:FL_CI_ANYOS) { Write-Output '이 시험은 윈도우에서만 돕니다(맥에서 미리 볼 때는 FL_CI_ANYOS=1).'; exit 2 }
+$HasTasks = [bool](Get-Command Register-ScheduledTask -ErrorAction SilentlyContinue)
+$TaskPath = '\feedback-loop\'
+$TaskName = 'nightly'
+if ($HasTasks -and -not $env:GITHUB_ACTIONS) {
+    $existing = @(Get-ScheduledTask -TaskPath $TaskPath -ErrorAction SilentlyContinue)
+    if ($existing.Count -gt 0) { Write-Output '이 PC 에 이미 \feedback-loop\ 작업이 있어 멈춤(시험이 그 작업을 덮어쓰고 끝에 지움). 시험하려면 먼저 install.ps1 -Uninstall 로 빼세요'; exit 2 }
+}
+$ShellExe = (Get-Process -Id $PID).Path
+$ShellName = $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh ' + $PSVersionTable.PSVersion } else { 'powershell ' + $PSVersionTable.PSVersion })
+Write-Output ('시험 시작: ' + $ShellName)
+
+$Results = New-Object System.Collections.ArrayList
+$script:Cur = $null
+function Pass { param([string]$Why = '') $script:Cur = @('통과', $Why) }
+function Fail { param([string]$Why = '') $script:Cur = @('실패', $Why) }
+function Skip { param([string]$Why = '') $script:Cur = @('못 봄', $Why) }
+function Check {
+    param([string]$Name, [scriptblock]$Body)
+    $script:Cur = $null
+    try { & $Body | Out-Null } catch { Fail ('시험 코드 오류: ' + $_.Exception.Message) }
+    if (-not $script:Cur) { Fail '결과를 정하지 못함' }
+    $line = ('{0} | {1} | {2}' -f $script:Cur[0], $Name, (($script:Cur[1] -replace '\s+', ' ').Trim()))
+    Write-Output $line
+    [void]$Results.Add($line)
+}
+
+# ── 시험 환경 ────────────────────────────────────────────────────────────
+$Id8 = [guid]::NewGuid().ToString('N').Substring(0, 8)
+$Base = $(if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() })
+$Root = Join-Path $Base ('fl-ci-' + $Id8)
+New-Item -ItemType Directory -Path $Root -Force | Out-Null
+$FakeHome = Join-Path $Root 'home'
+$AgentDir = Join-Path $Root 'agent'
+$FakeDir = Join-Path $Root 'fake'
+$St = Join-Path $AgentDir 'state'
+$RunLog = Join-Path $St 'run.log'
+$Day = '2026-11-30'
+$Bom = New-Object System.Text.UTF8Encoding($true)
+Write-Output ('시험 폴더: ' + $Root)
+
+$EnvNames = @('USERPROFILE', 'HOME', 'APPDATA', 'CLAUDE_CONFIG_DIR', 'AGENT_HOME', 'CLAUDECODE', 'ORCA_BIN', 'WINCOMMON_NO_NOTIFY', 'FEEDBACK_LOOP_CLAUDE', 'FEEDBACK_LOOP_PYTHON', 'FEEDBACK_LOOP_FAKE_DIR', 'FEEDBACK_LOOP_FAKE_PY')
+$SavedEnv = @{}
+foreach ($n in $EnvNames) { $SavedEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
+function Set-Env {
+    param([string]$Name, [string]$Value)
+    if ($Value) { Set-Item -LiteralPath ('Env:' + $Name) -Value $Value } else { Remove-Item -LiteralPath ('Env:' + $Name) -ErrorAction SilentlyContinue }
+}
+
+# 파이썬: 윈도우는 실행기와 같은 Find-Python(py -3 → python, WindowsApps 제외), 맥 미리 보기는 python3
+if (-not $OnWin -and -not $env:FEEDBACK_LOOP_PYTHON) {
+    $c = Get-Command python3 -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($c) { $env:FEEDBACK_LOOP_PYTHON = $c.Source }
+}
+$Py = Find-Python -Override ([string]$env:FEEDBACK_LOOP_PYTHON)
+$PyReal = ''
+if ($Py) {
+    $r = Invoke-Native $Py.Exe (@($Py.Pre) + @('-c', 'import sys;print(sys.executable)')) 30
+    if ($r.Code -eq 0) { $PyReal = ([string]$r.Out).Trim() }
+}
+
+# 가짜 claude: 윈도우는 test\fake-claude.cmd(ASCII, nightly 가 FEEDBACK_LOOP_CLAUDE 로 부름).
+# 맥 미리 보기는 맥 갈래가 PATH 의 claude 를 부르므로, 같은 일을 하는 sh 를 run.ps1 이 PATH 앞에 붙이는 가짜 홈의 .local/bin/claude 에 둔다
+if ($OnWin) {
+    $FakeClaude = Join-Path $Here 'fake-claude.cmd'
+} else {
+    $fb = Join-Path (Join-Path $FakeHome '.local') 'bin'
+    New-Item -ItemType Directory -Path $fb -Force | Out-Null
+    $FakeClaude = Join-Path $fb 'claude'
+    [System.IO.File]::WriteAllText($FakeClaude, ("#!/bin/sh`nexec `"`$FEEDBACK_LOOP_FAKE_PY`" -X utf8 -I `"" + (Join-Path $Here 'fake_claude.py') + "`" `"`$@`"`n"))
+    & chmod +x $FakeClaude
+}
+$env:WINCOMMON_NO_NOTIFY = '1'
+# Orca 계정 탭에서 돌리면 CLAUDE_CONFIG_DIR 가 그 프로필을 가리켜 밤 실행이 실제 대화 기록을 읽는다(12-06 맥 미리 보기에서 봄). 시험 동안 뺌
+Set-Env 'CLAUDE_CONFIG_DIR' ''
+$env:ORCA_BIN = Join-Path (Join-Path $Root 'no-orca') 'orca.exe'   # 없는 경로: 알림판 보내기는 바로 못 보냄으로 끝남(실제 Orca 탭에 안 감)
+$env:FEEDBACK_LOOP_FAKE_DIR = $FakeDir
+$env:FEEDBACK_LOOP_FAKE_PY = $PyReal
+$env:FEEDBACK_LOOP_CLAUDE = $FakeClaude
+Set-Env 'AGENT_HOME' ''
+Set-Env 'CLAUDECODE' ''
+
+function Invoke-Child {
+    # 지금 셸(powershell.exe 또는 pwsh)로 스크립트를 따로 돌린다. 출력은 파일로 받아 UTF-8 로 읽는다
+    param([string]$File, [string[]]$ScriptArgs = @(), [int]$TimeoutSec = 120)
+    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $File + '"')) + $ScriptArgs
+    $so = Join-Path $Root ('child-' + [guid]::NewGuid().ToString('N').Substring(0, 6) + '.out')
+    $se = $so + '.err'
+    $p = Start-Process -FilePath $ShellExe -ArgumentList ($a -join ' ') -NoNewWindow -PassThru -RedirectStandardOutput $so -RedirectStandardError $se
+    $null = $p.Handle
+    $done = $p.WaitForExit($TimeoutSec * 1000)
+    if (-not $done) { try { $p.Kill() } catch { } }
+    $code = $null; if ($done) { $code = $p.ExitCode }
+    [pscustomobject]@{ Code = $code; TimedOut = (-not $done); Out = (Read-Utf8 $so); Err = (Read-Utf8 $se) }
+}
+
+# 설치한 run.ps1 을 가짜 홈(USERPROFILE · HOME)으로 돌린다. 시험 셸의 홈은 끝나면 되돌린다
+function Invoke-Run {
+    param([string[]]$RunArgs, [int]$TimeoutSec = 600)
+    # APPDATA 도 가짜 홈으로: 밤 실행이 Orca 프로필(%APPDATA%\orca\claude-profiles)의 대화 기록도 읽어서(12-06 F1), 이 PC 의 실제 기록이 섞이지 않게
+    $oldU = $env:USERPROFILE; $oldH = $env:HOME; $oldA = $env:APPDATA
+    $env:USERPROFILE = $FakeHome; $env:HOME = $FakeHome; $env:APPDATA = (Join-Path (Join-Path $FakeHome 'AppData') 'Roaming')
+    try { return (Invoke-Child (Join-Path $AgentDir 'run.ps1') $RunArgs $TimeoutSec) }
+    finally { Set-Env 'USERPROFILE' $oldU; Set-Env 'HOME' $oldH; Set-Env 'APPDATA' $oldA }
+}
+
+function Invoke-Py {
+    param([string[]]$PyArgs, [int]$TimeoutSec = 120, [switch]$NoUtf8, [switch]$Bare)
+    if ($Bare) { $pre = @($Py.Pre) } elseif ($NoUtf8) { $pre = @($Py.Pre) + @('-I') } else { $pre = @($Py.Pre) + @('-X', 'utf8', '-I') }
+    Invoke-Native $Py.Exe ($pre + $PyArgs) $TimeoutSec
+}
+
+function Read-Text { param([string]$Path) if (Test-Path -LiteralPath $Path) { return (Read-Utf8 $Path) } return '' }
+function Get-Lines { param([string]$Path) @((Read-Text $Path) -split "`r?`n" | Where-Object { $_.Trim() }) }
+function Get-Tail {
+    param([string]$Text, [int]$N = 3)
+    $l = @($Text -split "`r?`n" | Where-Object { $_.Trim() })
+    if ($l.Count -eq 0) { return '(비어 있음)' }
+    $t = ($l[([Math]::Max(0, $l.Count - $N))..($l.Count - 1)] -join ' / ')
+    if ($t.Length -gt 300) { $t = $t.Substring($t.Length - 300) }
+    return $t
+}
+
+$script:Installed = $false
+try {
+    # ── 파일 ────────────────────────────────────────────────────────────
+    Check '파일: .ps1 은 BOM 있는 UTF-8, .cmd 는 ASCII, 긴 줄표 · 엔 대시 없음' {
+        $ps = @((Join-Path $Src 'run.ps1'), (Join-Path $Src 'install.ps1'), (Join-Path (Join-Path $Src 'win') 'wincommon.ps1'), (Join-Path $Here 'ci.ps1'))
+        $nob = @(Get-NoBomFile $ps)
+        if ($nob.Count -gt 0) { Fail ('BOM 없음: ' + ($nob -join ', ')); return }
+        $cmdb = [System.IO.File]::ReadAllBytes((Join-Path $Here 'fake-claude.cmd'))
+        $hi = @($cmdb | Where-Object { $_ -ge 128 }).Count
+        if ($hi -gt 0) { Fail ('fake-claude.cmd 에 ASCII 밖 바이트 ' + $hi + '개'); return }
+        $files = @()
+        foreach ($f in @('run.ps1', 'install.ps1', 'README.md')) { $files += Get-Item -LiteralPath (Join-Path $Src $f) }
+        foreach ($d in @('win', 'test', 'tools', 'prompts')) {
+            $files += @(Get-ChildItem -LiteralPath (Join-Path $Src $d) -File | Where-Object { @('.ps1', '.py', '.md', '.cmd', '.mjs', '.html') -contains $_.Extension })
+        }
+        $dash = @()
+        foreach ($f in $files) {
+            $t = Read-Utf8 $f.FullName
+            if ($t.IndexOf([char]0x2014) -ge 0 -or $t.IndexOf([char]0x2013) -ge 0) { $dash += $f.Name }
+        }
+        if ($dash.Count -gt 0) { Fail ('긴 줄표 · 엔 대시: ' + ($dash -join ', ')) } else { Pass ('.ps1 ' + $ps.Count + '개 BOM, 본 파일 ' + $files.Count + '개') }
+    }
+
+    Check '파이썬: 3.9 이상을 찾음(py -3 → python, 스토어 가짜 WindowsApps 제외)' {
+        if (-not $Py) { Fail '못 찾음'; return }
+        $r = Invoke-Py @('-c', 'import sys;print(sys.version_info>=(3,9))') 30
+        if (([string]$r.Out).Trim() -ne 'True') { Fail ('3.9 밑: ' + $r.Out + $r.Err); return }
+        Pass ($Py.Exe + ' ' + ($Py.Pre -join ' ') + ' → ' + $PyReal)
+    }
+
+    Check '잠금: 맥 · 윈도우 공용 file_lock(다른 프로세스가 쥔 동안 기다림, 네 프로세스 80줄 그대로)' {
+        $r = Invoke-Py @((Join-Path (Join-Path $Src 'tools') 'lock_test.py')) 180
+        if ($r.Code -ne 0) { Fail ('끝 코드 ' + $r.Code + ': ' + (Get-Tail ($r.Out + $r.Err) 4)) } else { Pass (Get-Tail $r.Out 3) }
+    }
+
+    Check 'claude 명령: 윈도우 갈래는 시스템 글을 파일로(--system-prompt-file), 명령줄 32,767자 밑' {
+        $unit = Join-Path $Root 'unit_cmd.py'
+        Write-Utf8 $unit (@'
+import os, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import common as C
+C.WIN = True
+s = '가' * 40000 + '\n끝'
+a = C.claude_cmd(s, 'opus', 'high')
+b = C.claude_cmd(s, 'sonnet')
+p = a[a.index('--system-prompt-file') + 1]
+n = len(subprocess.list2cmdline(a))
+ok = ('--system-prompt' not in a and open(p, encoding='utf-8').read() == s and b[b.index('--system-prompt-file') + 1] == p
+      and a[0] == os.environ['FEEDBACK_LOOP_CLAUDE'] and a[-2:] == ['--effort', 'high'] and n < 32767)
+print(('ok' if ok else 'bad') + ' ' + str(n) + ' ' + os.path.basename(p))
+'@)
+        $env:AGENT_HOME = Join-Path $Root 'unit'
+        try { $r = Invoke-Py @($unit, (Join-Path $Src 'tools')) 60 } finally { Set-Env 'AGENT_HOME' '' }
+        $o = ([string]$r.Out).Trim()
+        if ($r.Code -ne 0 -or $o -notmatch '^ok ') { Fail ($o + ' ' + (Get-Tail $r.Err 3)) } else { Pass ('명령줄 ' + $o.Split(' ')[1] + '자, ' + $o.Split(' ')[2]) }
+    }
+
+    Check '경로: git 의 C:/ 꼴과 기록의 C:\ 꼴을 맞춤(CLAUDE.md 한 번), 주인 있는 파일 · 같은 파일을 / · \ 섞여도 알아봄' {
+        if (-not $OnWin) { Skip '윈도우에서만(맥 갈래는 예전 비교 그대로)'; return }
+        if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Skip 'git 없음'; return }
+        $unit = Join-Path $Root 'unit_paths.py'
+        Write-Utf8 $unit (@'
+import os, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import common as C
+import nightly
+import pipeline
+repo = sys.argv[2]
+os.makedirs(repo, exist_ok=True)
+subprocess.run(['git', 'init', '-q', repo], check=True)
+open(os.path.join(repo, 'CLAUDE.md'), 'w', encoding='utf-8').write('# 시험\n')
+fs = pipeline.project_rule_files(repo)
+own = bool(nightly.owner('~\\.claude\\docs\\planning-docs.md')) and bool(nightly.owner('~/.claude/docs/messages.md'))
+same = nightly._same_file('~/.claude/CLAUDE.md', '~\\.claude\\CLAUDE.md')
+print(('ok' if len(fs) == 1 and own and same else 'bad') + ' 파일 ' + str(len(fs)) + ' 주인 ' + str(own) + ' 같은 파일 ' + str(same))
+'@)
+        $env:AGENT_HOME = Join-Path $Root 'unit'
+        try { $r = Invoke-Py @($unit, (Join-Path $Src 'tools'), (Join-Path $Root 'repo')) 60 } finally { Set-Env 'AGENT_HOME' '' }
+        $o = ([string]$r.Out).Trim()
+        if ($r.Code -ne 0 -or $o -notmatch '^ok ') { Fail ($o + ' ' + (Get-Tail $r.Err 3)) } else { Pass $o }
+    }
+
+    Check 'Orca 찾기(윈도우 갈래): ORCA_BIN → PATH 의 orca.exe → 공식 설치본 orca.exe(orca.cmd 는 안 씀) → 없으면 실행 못 함' {
+        $unit = Join-Path $Root 'unit_orca.py'
+        Write-Utf8 $unit (@'
+import importlib.util, os, sys
+sys.path.insert(0, sys.argv[1])
+import common as C
+C.WIN = True
+spec = importlib.util.spec_from_file_location('board_send', os.path.join(sys.argv[1], 'board-send.py'))
+bs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bs)
+root = sys.argv[2]
+loc, pathd = os.path.join(root, 'lad'), os.path.join(root, 'pathbin')
+inst = os.path.join(loc, 'Programs', 'orca', 'resources', 'bin')
+os.makedirs(inst, exist_ok=True)
+os.makedirs(pathd, exist_ok=True)
+def touch(p):
+    open(p, 'w').close()
+    os.chmod(p, 0o755)
+os.environ.pop('ORCA_BIN', None)
+os.environ['LOCALAPPDATA'] = loc
+os.environ['PATH'] = pathd
+r = []
+b = bs.orca_bin()
+ok, msg = bs.orca('terminal', 'list')
+r.append(b == os.path.join(inst, 'orca.exe') and not ok and '실행 못 함' in msg)
+touch(os.path.join(inst, 'orca.cmd'))
+touch(os.path.join(inst, 'orca.exe'))
+r.append(bs.orca_bin() == os.path.join(inst, 'orca.exe'))
+touch(os.path.join(pathd, 'orca.cmd'))
+r.append(bs.orca_bin() == os.path.join(inst, 'orca.exe'))
+touch(os.path.join(pathd, 'orca.exe'))
+r.append(os.path.normcase(bs.orca_bin()) == os.path.normcase(os.path.join(pathd, 'orca.exe')))
+os.environ['ORCA_BIN'] = os.path.join(root, 'x.exe')
+r.append(bs.orca_bin() == os.environ['ORCA_BIN'])
+print(('ok' if all(r) else 'bad') + ' 없음 · 설치본 · PATH 의 cmd 무시 · PATH 의 exe · ORCA_BIN = ' + ' '.join('1' if x else '0' for x in r))
+'@)
+        $env:AGENT_HOME = Join-Path $Root 'unit'
+        try { $r = Invoke-Py @($unit, (Join-Path $Src 'tools'), (Join-Path $Root 'orca-find')) 60 } finally { Set-Env 'AGENT_HOME' '' }
+        $o = ([string]$r.Out).Trim()
+        if ($r.Code -ne 0 -or $o -notmatch '^ok ') { Fail ($o + ' ' + (Get-Tail $r.Err 3)) } else { Pass $o }
+    }
+
+    Check '대화 기록 자리: ~/.claude/projects 와 Orca 프로필 home/projects 를 같이 읽고, 이어 둔 폴더는 한 번만(12-06 F1)' {
+        $unit = Join-Path $Root 'unit_roots.py'
+        Write-Utf8 $unit (@'
+import json, os, shutil, subprocess, sys
+root = sys.argv[2]
+home = os.path.join(root, 'home')
+os.makedirs(home, exist_ok=True)
+os.environ['HOME'] = os.environ['USERPROFILE'] = home
+os.environ['APPDATA'] = os.path.join(home, 'AppData', 'Roaming')
+os.environ.pop('CLAUDE_CONFIG_DIR', None)
+sys.path.insert(0, sys.argv[1])
+import common as C
+def session(projdir, sid, text):
+    os.makedirs(projdir, exist_ok=True)
+    row = {'type': 'user', 'message': {'role': 'user', 'content': text}, 'timestamp': '2026-12-05T02:00:00.000Z',
+           'cwd': os.path.join(home, 'work'), 'sessionId': sid, 'origin': {'kind': 'human'}, 'promptSource': 'typed', 'entrypoint': 'cli'}
+    with open(os.path.join(projdir, sid + '.jsonl'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write(json.dumps(row, ensure_ascii=False, separators=(',', ':')) + '\n')
+def link(target, path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if C.WIN:  # 정션은 관리자 권한 없이 만들어짐(Orca 키트 묶음도 정션)
+        subprocess.run(['cmd', '/c', 'mklink', '/J', path, target], check=True, capture_output=True)
+    else:
+        os.symlink(target, path)
+base = os.path.join(home, '.claude', 'projects')
+prof = C.orca_profiles_dir()
+session(os.path.join(base, '-w-a'), '11111111-1111-1111-1111-111111111111', '그게 아니라 표로 해 줘')
+session(os.path.join(prof, 'pA', 'home', 'projects', '-w-b'), '22222222-2222-2222-2222-222222222222', '왜 또 안 보여줘')
+session(os.path.join(prof, 'pA', 'home', 'projects', '-w-c'), '11111111-1111-1111-1111-111111111111', '그게 아니라 표로 해 줘')
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(text)
+# 기억 파일은 이름이 같아도 실제 파일이 다르면 따로 센다(세션 파일과 달리 이름으로 거르지 않음): 실제 경로로 한 번만 세는지 여기서 가림
+write(os.path.join(base, '-w-a', 'memory', 'm1.md'), 'a')
+write(os.path.join(prof, 'pA', 'home', 'projects', '-w-b', 'memory', 'm1.md'), 'b')
+write(os.path.join(prof, 'pA', 'home', 'CLAUDE.md'), 'pA rules')
+write(os.path.join(prof, 'pB', 'home', 'CLAUDE.md'), 'pB rules')
+link(base, os.path.join(prof, 'pB', 'home', 'projects'))
+link(os.path.join(base, '-w-a'), os.path.join(prof, 'pC', 'home', 'projects', '-w-a'))
+import pipeline as P
+roots = C.project_roots()
+files = C.session_files()
+msgs = C.messages_for(files)
+mems = C.memory_files()
+rules = [os.path.basename(os.path.dirname(os.path.dirname(f))) for f in P.global_rule_files() if 'claude-profiles' in f]
+ok = len(roots) == 3 and len(files) == 2 and len(msgs) == 2 and len(mems) == 2 and rules == ['pA']
+print(('ok' if ok else 'bad') + ' 기록 폴더 ' + str(len(roots)) + '(3이어야: 홈 · 프로필 A · 프로필 C, 이어 둔 B 는 한 번) · 세션 ' + str(len(files)) + '(2) · 사람 메시지 ' + str(len(msgs))
+      + '(2) · 기억 파일 ' + str(len(mems)) + '(2: 링크로 세 번 보이는 것 한 번 + A) · 프로필 전역 규칙 ' + ','.join(rules) + '(pA 만: B 는 이어 둔 프로필)')
+'@)
+        $env:AGENT_HOME = Join-Path $Root 'unit'
+        try { $r = Invoke-Py @($unit, (Join-Path $Src 'tools'), (Join-Path $Root 'roots')) 60 } finally { Set-Env 'AGENT_HOME' '' }
+        $o = ([string]$r.Out).Trim()
+        if ($r.Code -ne 0 -or $o -notmatch '^ok ') { Fail ($o + ' ' + (Get-Tail $r.Err 3)) } else { Pass $o }
+    }
+
+    Check '윈도우 알림: BurntToast 없으면 WinRT 토스트(5.1), 둘 다 안 되면 기록만(12-06 F3)' {
+        if (-not $OnWin) { Skip '윈도우에서만(맥 알림은 그대로)'; return }
+        $unit = Join-Path $Root 'unit_notify.py'
+        Write-Utf8 $unit (@'
+import importlib.util, os, sys
+sys.path.insert(0, sys.argv[1])
+os.environ.pop('WINCOMMON_NO_NOTIFY', None)
+spec = importlib.util.spec_from_file_location('board_send', os.path.join(sys.argv[1], 'board-send.py'))
+bs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bs)
+os.environ.pop('FL_NOTE_NO_WINRT', None)
+a = bs.win_notify('피드백 루프 시험', '한글 본문 알림 시험')
+os.environ['FL_NOTE_NO_WINRT'] = '1'
+b = bs.win_notify('피드백 루프 시험', '둘 다 못 쓰는 길')
+print('A=' + a)
+print('B=' + b)
+'@)
+        $env:AGENT_HOME = Join-Path $Root 'unit'
+        try { $r = Invoke-Py @($unit, (Join-Path $Src 'tools')) 120 } finally { Set-Env 'AGENT_HOME' '' }
+        $o = [string]$r.Out
+        $a = ''; $b = ''
+        foreach ($l in ($o -split "`r?`n")) { if ($l.StartsWith('A=')) { $a = $l.Substring(2) } elseif ($l.StartsWith('B=')) { $b = $l.Substring(2) } }
+        # 띄우기(Show) 앞까지 같은 길을 다 만들어 봄: 글 넣기 · 토스트 만들기 · 앱 ID 로 알림기 만들기. 러너가 서비스 세션이라 Show 만 못 하는 경우와 코드 오류를 가림(12-06 작업 끝 검토)
+        $probe = "`$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]; " +
+            "`$x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); " +
+            "`$n = `$x.GetElementsByTagName('text'); `$null = `$n.Item(0).AppendChild(`$x.CreateTextNode('t')); `$null = `$n.Item(1).AppendChild(`$x.CreateTextNode('b')); " +
+            "`$t = [Windows.UI.Notifications.ToastNotification]::new(`$x); " +
+            "`$m = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'); " +
+            "if (`$t -and `$m) { 'ready ' + `$n.Count } else { 'none' }"
+        $load = Invoke-Native 'powershell.exe' @('-NoProfile', '-NonInteractive', '-Command', $probe) 60
+        $cnt = ([string]$load.Out).Trim()
+        if ($r.Code -ne 0) { Fail ('끝 코드 ' + $r.Code + ' ' + (Get-Tail $r.Err 3)) }
+        elseif ($cnt -ne 'ready 2') { Fail ('5.1 에서 WinRT 토스트를 Show 앞까지 못 만듦: ' + $cnt + ' ' + (Get-Tail ([string]$load.Err) 2)) }
+        elseif ($b -notmatch '둘 다 못 씀|띄움\(BurntToast\)') { Fail ('둘 다 못 쓰는 길: ' + $b) }
+        elseif ($a -match '띄움\((WinRT 토스트|BurntToast)\)') { Pass ('Show 앞까지 만듦(글 칸 2) · ' + $a + ' · 끈 길: ' + $b) }
+        elseif ($a -match '못 띄움 rc 5') { Skip ('Show 앞까지는 만듦(글 칸 2), 이 환경에서 띄우기(Show)만 못 함: ' + $a + ' · 끈 길: ' + $b) }
+        else { Fail ('WinRT 길: ' + $a) }
+    }
+
+    Check 'claude 부르기: 시간이 넘으면 .cmd 아래 손자 프로세스까지 끄고 멈추지 않음' {
+        if (-not $OnWin) { Skip '윈도우에서만(맥 갈래는 subprocess.run 그대로)'; return }
+        $slow = Join-Path $Root 'slow-claude.cmd'
+        [System.IO.File]::WriteAllText($slow, ("@echo off`r`n`"%FEEDBACK_LOOP_FAKE_PY%`" -c `"import time; time.sleep(90)`"`r`n"), (New-Object System.Text.ASCIIEncoding))
+        $unit = Join-Path $Root 'unit_timeout.py'
+        Write-Utf8 $unit (@'
+import subprocess, sys, time
+sys.path.insert(0, sys.argv[1])
+import common as C
+t = time.time()
+try:
+    C.run_capture([sys.argv[2]], 'x', 3)
+    print('bad 시간 초과가 안 남')
+except subprocess.TimeoutExpired:
+    print('ok %.1f' % (time.time() - t))
+'@)
+        $env:AGENT_HOME = Join-Path $Root 'unit'
+        try { $r = Invoke-Py @($unit, (Join-Path $Src 'tools'), $slow) 120 } finally { Set-Env 'AGENT_HOME' '' }
+        $o = ([string]$r.Out).Trim()
+        if ($r.TimedOut) { Fail '파이썬이 멈춤(손자 프로세스가 파이프를 쥠)'; return }
+        if ($o -notmatch '^ok ') { Fail ($o + ' ' + (Get-Tail $r.Err 3)); return }
+        $sec = [double]($o.Split(' ')[1])
+        if ($sec -gt 40) { Fail ('끝내는 데 ' + $sec + '초') } else { Pass ('3초 상한, ' + $sec + '초에 끝남') }
+    }
+
+    # ── 설치 ────────────────────────────────────────────────────────────
+    $Inst = Join-Path $Src 'install.ps1'
+    if ($HasTasks) {
+        Check 'install -n: 무엇을 할지만 보이고 아무것도 안 바꿈' {
+            $r = Invoke-Child $Inst @('-n', '-AgentDir', ('"' + $AgentDir + '"'))
+            $t = @(Get-ScheduledTask -TaskPath $TaskPath -ErrorAction SilentlyContinue)
+            if ($r.Code -ne 0) { Fail ('끝 코드 ' + $r.Code + ': ' + (Get-Tail ($r.Out + $r.Err))) }
+            elseif (Test-Path -LiteralPath $AgentDir) { Fail '설치 폴더를 만듦' }
+            elseif ($t.Count -gt 0) { Fail '작업을 등록함' }
+            elseif ($r.Out -notmatch '등록 예정') { Fail ('출력: ' + (Get-Tail $r.Out)) }
+            else { Pass }
+        }
+
+        Check 'install: .ps1 에 BOM 이 빠졌으면 복사 전에 멈춤' {
+            $nb = Join-Path $Root 'nobom'
+            New-Item -ItemType Directory -Path $nb -Force | Out-Null
+            foreach ($d in @('win', 'tools', 'prompts')) { Copy-Item -LiteralPath (Join-Path $Src $d) -Destination $nb -Recurse -Force }
+            foreach ($f in @('install.ps1', 'README.md')) { Copy-Item -LiteralPath (Join-Path $Src $f) -Destination $nb -Force }
+            $b = [System.IO.File]::ReadAllBytes((Join-Path $Src 'run.ps1'))
+            [System.IO.File]::WriteAllBytes((Join-Path $nb 'run.ps1'), $b[3..($b.Length - 1)])
+            $dest = Join-Path $Root 'nobom-agent'
+            $r = Invoke-Child (Join-Path $nb 'install.ps1') @('-AgentDir', ('"' + $dest + '"'))
+            if ($r.Code -ne 1) { Fail ('끝 코드 ' + $r.Code) }
+            elseif ($r.Out -notmatch 'BOM') { Fail ('출력: ' + (Get-Tail $r.Out)) }
+            elseif (Test-Path -LiteralPath (Join-Path $dest 'run.ps1')) { Fail '멈추지 않고 복사함' }
+            else { Pass }
+        }
+
+        Check 'install: 파일 복사 · 작업 등록(매일 22:30, 현재 사용자, 3시간, 겹치면 건너뜀, 놓치면 켜진 뒤)' {
+            $r = Invoke-Child $Inst @('-AgentDir', ('"' + $AgentDir + '"'))
+            if ($r.Code -ne 0) { Fail ('끝 코드 ' + $r.Code + ': ' + (Get-Tail ($r.Out + $r.Err) 4)); return }
+            $script:Installed = $true
+            $t = Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction SilentlyContinue
+            if (-not $t) { Fail '작업 없음'; return }
+            $s = $t.Settings
+            $act = $t.Actions[0]
+            $want = '-File "' + (Join-Path $AgentDir 'run.ps1') + '"'
+            if ($t.Triggers[0].StartBoundary -notmatch 'T22:30:00') { Fail ('시각: ' + $t.Triggers[0].StartBoundary) }
+            elseif ([string]$t.Principal.LogonType -ne 'Interactive') { Fail ('로그인 방식: ' + $t.Principal.LogonType) }
+            elseif ([string]$s.ExecutionTimeLimit -ne 'PT3H') { Fail ('시간 제한: ' + $s.ExecutionTimeLimit) }
+            elseif (@('IgnoreNew', '2') -notcontains [string]$s.MultipleInstances) { Fail ('겹침: ' + $s.MultipleInstances) }
+            elseif (-not $s.StartWhenAvailable) { Fail '놓친 실행을 켜진 뒤 돌리지 않음' }
+            elseif ($act.Execute -ne 'powershell.exe' -or $act.Arguments.IndexOf($want) -lt 0 -or $act.Arguments -notmatch '-ExecutionPolicy Bypass') { Fail ('실행: ' + $act.Execute + ' ' + $act.Arguments) }
+            elseif (-not (Test-Path -LiteralPath (Join-Path (Join-Path $AgentDir 'win') 'wincommon.ps1')) -or -not (Test-Path -LiteralPath (Join-Path (Join-Path $AgentDir 'tools') 'nightly.py'))) { Fail '실행 파일이 안 복사됨' }
+            elseif ((Test-Path -LiteralPath (Join-Path $AgentDir 'test')) -or (Test-Path -LiteralPath (Join-Path $AgentDir 'run.sh'))) { Fail '시험 · 맥 전용 파일까지 복사함' }
+            else { Pass ((Get-Tail $r.Out 2)) }
+        }
+
+        Check 'install 두 번: 바뀐 파일 0개, 작업은 하나' {
+            $r = Invoke-Child $Inst @('-AgentDir', ('"' + $AgentDir + '"'))
+            $n = @(Get-ScheduledTask -TaskPath $TaskPath -ErrorAction SilentlyContinue).Count
+            if ($r.Code -ne 0) { Fail ('끝 코드 ' + $r.Code) }
+            elseif ($r.Out -notmatch '복사함: 0개') { Fail ('출력: ' + (Get-Tail $r.Out)) }
+            elseif ($n -ne 1) { Fail ('작업 ' + $n + '개') }
+            else { Pass }
+        }
+    } else {
+        # 작업 스케줄러가 없는 곳(맥 미리 보기): 설치가 복사할 것만 손으로 옮겨 흐름 시험을 이어 감
+        New-Item -ItemType Directory -Path $AgentDir -Force | Out-Null
+        foreach ($d in @('win', 'tools', 'prompts')) { Copy-Item -LiteralPath (Join-Path $Src $d) -Destination $AgentDir -Recurse -Force }
+        foreach ($f in @('run.ps1', 'install.ps1', 'README.md')) { Copy-Item -LiteralPath (Join-Path $Src $f) -Destination $AgentDir -Force }
+        Check 'install: 작업 스케줄러 등록 · 두 번 설치 · BOM 검사' { Skip '작업 스케줄러 없음(윈도우가 아님), 파일만 손으로 옮김' }
+    }
+
+    # ── 한 바퀴 ─────────────────────────────────────────────────────────
+    $fx = Invoke-Py @((Join-Path $Here 'make_fixture.py'), $FakeHome, $Day) 60
+    Check '한 바퀴(가짜 claude): run.ps1 → nightly → 보고서 · 밤 결과 · 결정 요청 줄 · 알림판 남은 줄' {
+        if ($fx.Code -ne 0) { Fail ('시험 기록을 못 만듦: ' + (Get-Tail $fx.Err)); return }
+        if (-not (Test-Path -LiteralPath $AgentDir)) { Fail '설치 폴더 없음(설치 실패)'; return }
+        # 한국어 윈도우처럼 UTF-8 모드를 끄고 입출력을 cp949 로 둔 채 돌림(12-02 지휘자 윈도우 공통 규칙: PYTHONUTF8=1 판만 보면 깨짐이 가려짐)
+        $oU = $env:PYTHONUTF8; $oE = $env:PYTHONIOENCODING
+        $env:PYTHONUTF8 = '0'; $env:PYTHONIOENCODING = 'cp949'
+        try { $r = Invoke-Run @('--date', $Day) } finally { Set-Env 'PYTHONUTF8' $oU; Set-Env 'PYTHONIOENCODING' $oE }
+        $log = Read-Text $RunLog
+        if ($r.Code -ne 0) { Fail ('끝 코드 ' + $r.Code + ': ' + (Get-Tail ($log + "`n" + $r.Err) 4)); return }
+        $rep = Join-Path (Join-Path $AgentDir 'reports') ($Day + '.md')
+        if ((Read-Text $rep) -notmatch '정리 형식') { Fail '보고서가 없거나 한글이 깨짐'; return }
+        $d = (Read-Text (Join-Path (Join-Path $St 'nightly') ($Day + '.json'))) | ConvertFrom-Json
+        $pids = @($d.classify.proposals | ForEach-Object { $_.pid })
+        if (($pids -join ',') -ne 'P1,P2') { Fail ('밤 결과의 안: ' + ($pids -join ',')); return }
+        $ask = Read-Text (Join-Path $St 'ask-line.txt')
+        $want = $(if ($OnWin) { '-X utf8 -I "' } else { 'python3 -I ' })
+        if ($ask -notmatch '^\[결정 요청\]' -or $ask.IndexOf($want) -lt 0 -or $ask -notmatch 'decide\.py') { Fail ('결정 요청 줄: ' + $ask.Substring(0, [Math]::Min(240, $ask.Length))); return }
+        $calls = @(Get-ChildItem -LiteralPath $FakeDir -Filter 'call-*.json' -ErrorAction SilentlyContinue | ForEach-Object { (Read-Utf8 $_.FullName) | ConvertFrom-Json })
+        $phases = @($calls | ForEach-Object { [string]$_.phase } | Sort-Object -Unique)
+        if (($phases -join ' ') -ne 'classify scan useful verify') { Fail ('가짜 claude 가 받은 단계: ' + ($phases -join ' ')); return }
+        if ($OnWin -and @($calls | Where-Object { -not $_.sysfile }).Count -gt 0) { Fail '시스템 글을 명령줄로 넘긴 호출이 있음'; return }
+        $left = @(Get-ChildItem -LiteralPath (Join-Path $St 'work') -Filter 'sys-*' -ErrorAction SilentlyContinue)
+        if ($left.Count -gt 0) { Fail ('시스템 글 파일이 안 지워짐 ' + $left.Count + '개'); return }
+        $pAsk = Read-Text (Join-Path $St 'board-pending-지휘자.txt')
+        $pBoard = Read-Text (Join-Path $St 'board-pending.txt')
+        if ($pAsk -notmatch '\[결정 요청\]') { Fail '지휘자 탭에 못 보낸 결정 요청이 남은 줄에 없음'; return }
+        if ($pBoard -notmatch '결정 요청을 지휘자 탭에 못 보냄') { Fail '알림판 남은 줄에 위험 한 줄이 없음'; return }
+        Pass ('가짜 claude ' + $calls.Count + '번(' + ($phases -join ' ') + '), 안 P1 · P2, Orca 없음 → 남은 줄 2곳')
+    }
+
+    $Dec = Join-Path (Join-Path $AgentDir 'tools') 'decide.py'
+    $Rej = Join-Path $St 'rejected.jsonl'
+    Check 'decide: 아니오 둘을 동시에 → 거절 보관 두 줄 그대로, 한글 그대로(공용 잠금)' {
+        if (-not (Test-Path -LiteralPath (Join-Path (Join-Path $St 'nightly') ($Day + '.json')))) { Fail '밤 결과 없음(한 바퀴 실패)'; return }
+        $why = @{ 'P1' = '첫째 거절 사유'; 'P2' = '둘째 거절 사유' }
+        $procs = @()
+        foreach ($k in @('P1', 'P2')) {
+            $so = Join-Path $Root ('dec-' + $k + '.out')
+            $a = @($Py.Pre) + @('-X', 'utf8', '-I', ('"' + $Dec + '"'), $Day, $k, 'no', ('"' + $why[$k] + '"'))
+            $p = Start-Process -FilePath $Py.Exe -ArgumentList ($a -join ' ') -NoNewWindow -PassThru -RedirectStandardOutput $so -RedirectStandardError ($so + '.err')
+            $null = $p.Handle
+            $procs += $p
+        }
+        $codes = @()
+        foreach ($p in $procs) { if ($p.WaitForExit(60000)) { $codes += $p.ExitCode } else { $codes += '시간 넘김' } }
+        $rows = @(Get-Lines $Rej)
+        $t = $rows -join "`n"
+        if (($codes -join ',') -ne '0,0') { Fail ('끝 코드 ' + ($codes -join ',') + ': ' + (Read-Text (Join-Path $Root 'dec-P1.out.err')) + (Read-Text (Join-Path $Root 'dec-P2.out.err'))) }
+        elseif ($rows.Count -ne 2) { Fail ('거절 보관 ' + $rows.Count + '줄') }
+        elseif ($t -notmatch '첫째 거절 사유' -or $t -notmatch '둘째 거절 사유') { Fail ('사유가 없거나 깨짐: ' + $t.Substring(0, [Math]::Min(200, $t.Length))) }
+        elseif (@(Get-Lines (Join-Path $St 'decisions.jsonl')).Count -ne 2) { Fail ('답 기록 ' + @(Get-Lines (Join-Path $St 'decisions.jsonl')).Count + '줄(2줄이어야)') }
+        else { Pass '거절 보관 두 줄 · 답 기록 두 줄, 사유 둘 다 그대로' }
+    }
+
+    Check 'decide: -X utf8 없이 불러도 UTF-8 로 다시 돌아 한글 기록, 같은 안은 한 줄로 바꿔 씀' {
+        $r = Invoke-Py -NoUtf8 @($Dec, $Day, 'P1', 'no', '다시 쓴 한글 사유') 60
+        $rows = @(Get-Lines $Rej)
+        $t = $rows -join "`n"
+        $n = @(Get-Lines (Join-Path $St 'decisions.jsonl')).Count
+        if ($r.Code -ne 0) { Fail ('끝 코드 ' + $r.Code + ': ' + (Get-Tail $r.Err)) }
+        elseif ($rows.Count -ne 2) { Fail ('거절 보관 ' + $rows.Count + '줄') }
+        elseif ($t -notmatch '다시 쓴 한글 사유' -or $t -match '첫째 거절 사유') { Fail ('바꿔 쓰지 않았거나 깨짐: ' + $t.Substring(0, [Math]::Min(200, $t.Length))) }
+        elseif ($n -ne 3) { Fail ('답 기록 ' + $n + '줄') }
+        else { Pass ((([string]$r.Out).Trim())) }
+    }
+
+    Check '인코딩: PYTHONUTF8=0 · PYTHONIOENCODING=cp949 에서 -I · -X utf8 없이 불러도 화면 출력 · 기록이 UTF-8 한글 그대로' {
+        if (-not $OnWin) { Skip '윈도우에서만(맥 갈래는 그대로)'; return }
+        $oU = $env:PYTHONUTF8; $oE = $env:PYTHONIOENCODING
+        $env:PYTHONUTF8 = '0'; $env:PYTHONIOENCODING = 'cp949'
+        try { $r = Invoke-Py -Bare @($Dec, $Day, 'P2', 'no', '셋째 한글 사유') 60 } finally { Set-Env 'PYTHONUTF8' $oU; Set-Env 'PYTHONIOENCODING' $oE }
+        $o = ([string]$r.Out).Trim()
+        $t = (@(Get-Lines $Rej)) -join "`n"
+        $n = @(Get-Lines (Join-Path $St 'decisions.jsonl')).Count
+        if ($r.Code -ne 0) { Fail ('끝 코드 ' + $r.Code + ': ' + (Get-Tail $r.Err)) }
+        elseif ($o -notmatch '^기록: .*P2 no .*거절 보관에도') { Fail ('화면 출력이 깨지거나 없음: ' + $o) }
+        elseif ($t -notmatch '셋째 한글 사유') { Fail ('거절 보관에 한글 사유 없음: ' + $t.Substring(0, [Math]::Min(200, $t.Length))) }
+        elseif ($n -ne 4) { Fail ('답 기록 ' + $n + '줄(4줄이어야)') }
+        else { Pass $o }
+    }
+
+    Check 'run.ps1: 다른 실행이 잠금을 쥐고 있으면 기다리지 않고 건너뜀(끝 코드 0)' {
+        $h = Enter-Lock (Join-Path $St 'run.lock')
+        if (-not $h) { Fail '시험이 잠금을 못 잡음'; return }
+        try { $r = Invoke-Run @('--dry', '--date', $Day) 120 } finally { Exit-Lock $h }
+        $log = Read-Text $RunLog
+        if ($r.Code -ne 0) { Fail ('끝 코드 ' + $r.Code) }
+        elseif ((Get-Tail $log 1) -notmatch '이미 실행 중') { Fail ('기록: ' + (Get-Tail $log 2)) }
+        else { Pass (Get-Tail $log 1) }
+    }
+
+    Check 'claude 없음: 끝 코드 1, 기록, 알림판 위험 줄은 남은 줄로' {
+        $env:FEEDBACK_LOOP_CLAUDE = Join-Path $Root 'no-claude.exe'
+        try { $r = Invoke-Run @('--date', $Day) 300 } finally { $env:FEEDBACK_LOOP_CLAUDE = $FakeClaude }
+        $log = Read-Text $RunLog
+        $pb = Read-Text (Join-Path $St 'board-pending.txt')
+        if ($r.Code -ne 1) { Fail ('끝 코드 ' + $r.Code + ': ' + (Get-Tail $log 3)) }
+        elseif ($log -notmatch 'claude 를 못 찾음') { Fail ('기록: ' + (Get-Tail $log 3)) }
+        elseif ($pb -notmatch '저녁 일괄 실패\(claude 를 못 찾음\)') { Fail ('남은 줄: ' + (Get-Tail $pb 2)) }
+        else { Pass (Get-Tail $log 1) }
+    }
+
+    # ── 작업 스케줄러로 실제 실행 ───────────────────────────────────────
+    Check '작업 스케줄러: 설치한 작업을 지금 돌려 run.ps1 이 끝까지 돌고 끝 코드가 기록과 같음' {
+        if (-not $HasTasks) { Skip '작업 스케줄러 없음(윈도우가 아님)'; return }
+        if (-not $script:Installed) { Fail '설치 실패로 작업 없음'; return }
+        if (-not $env:GITHUB_ACTIONS) { Skip 'CI 에서만 돌림(작업은 실제 홈 · claude 로 돌아 이 PC 에서는 비용 · 기록이 생길 수 있음)'; return }
+        if (Find-Claude) { Skip '이 환경에 실제 claude 가 있어 건너뜀(실제 호출 비용)'; return }
+        $n0 = [regex]::Matches((Read-Text $RunLog), '끝 rc=').Count
+        $w = Start-UserTaskAndWait $TaskPath $TaskName 300
+        if (-not $w.Done) { Skip ('작업이 끝나지 않음 ' + $w.Sec + '초(로그인한 사용자 세션이 없는 환경으로 추정)'); return }
+        $log = Read-Text $RunLog
+        $ms = [regex]::Matches($log, '끝 rc=(\d+)')
+        if ($ms.Count -le $n0) { Fail ('run.log 에 새 끝 줄 없음(실행기가 못 돎), 작업 끝 코드 ' + $w.Result + ', 기록: ' + (Get-Tail $log 2)); return }
+        $rc = [int]$ms[$ms.Count - 1].Groups[1].Value
+        if ($rc -ne [int]$w.Result) { Fail ('기록 rc ' + $rc + ' · 작업 끝 코드 ' + $w.Result); return }
+        Pass ('작업 끝 코드 ' + $w.Result + ', ' + $w.Sec + '초, 기록: ' + (Get-Tail $log 2))
+    }
+
+    Check 'install -Uninstall: 작업만 빼고 설치 폴더 · 보고서는 남김' {
+        if (-not $HasTasks) { Skip '작업 스케줄러 없음(윈도우가 아님)'; return }
+        $r = Invoke-Child $Inst @('-Uninstall', '-AgentDir', ('"' + $AgentDir + '"'))
+        $t = @(Get-ScheduledTask -TaskPath $TaskPath -ErrorAction SilentlyContinue)
+        if ($r.Code -ne 0) { Fail ('끝 코드 ' + $r.Code + ': ' + (Get-Tail $r.Out)) }
+        elseif ($t.Count -gt 0) { Fail '작업이 남음' }
+        elseif (-not (Test-Path -LiteralPath (Join-Path (Join-Path $AgentDir 'reports') ($Day + '.md')))) { Fail '보고서까지 지움' }
+        else { Pass }
+    }
+} finally {
+    # ── 정리 ────────────────────────────────────────────────────────────
+    if ($HasTasks -and $script:Installed) {
+        foreach ($t in @(Get-ScheduledTask -TaskPath $TaskPath -ErrorAction SilentlyContinue)) {
+            try { Unregister-ScheduledTask -TaskPath $TaskPath -TaskName $t.TaskName -Confirm:$false -ErrorAction Stop } catch { }
+        }
+        try { $sched = New-Object -ComObject 'Schedule.Service'; $sched.Connect(); $sched.GetFolder('\').DeleteFolder($TaskPath.Trim('\'), 0) } catch { }
+    }
+    foreach ($n in $EnvNames) { Set-Env $n $SavedEnv[$n] }
+}
+
+$fail = @($Results | Where-Object { $_ -like '실패 |*' }).Count
+$pass = @($Results | Where-Object { $_ -like '통과 |*' }).Count
+$skip = @($Results | Where-Object { $_ -like '못 봄 |*' }).Count
+$sum = ('끝: {0} | 통과 {1}, 실패 {2}, 못 봄 {3}' -f $ShellName, $pass, $fail, $skip)
+Write-Output $sum
+if ($OutDir) {
+    New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+    Write-Utf8 (Join-Path $OutDir 'result.txt') ((@($Results) + @($sum)) -join "`n")
+}
+if ($fail -gt 0 -and $env:FL_CI_KEEP) { Write-Output ('시험 폴더를 남김: ' + $Root) } else { Remove-Item -LiteralPath $Root -Recurse -Force -ErrorAction SilentlyContinue }
+if ($fail -gt 0) { exit 1 }
+exit 0

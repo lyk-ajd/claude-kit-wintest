@@ -1,0 +1,61 @@
+"""시험용 가짜 claude -p(모델을 부르지 않음, 2026-12-02). 윈도우 시험(test/ci.ps1)은 test/fake-claude.cmd 로, 맥 시험은 PATH 앞의 claude 로 부른다.
+
+- 받은 것을 FEEDBACK_LOOP_FAKE_DIR/call-*.json 에 호출마다 남긴다(단계 · 인자 · 시스템 글을 파일로 받았는지 · 받은 id 수).
+- 지시문 첫머리로 단계를 알아보고, 받은 id 마다 정해 둔 답을 --output-format json 꼴로 낸다.
+  1차 거름: 모두 후보 / 확정: 모두 정정 / 원인 · 안: 안 둘(P1 · P2) / 쓸모 판정: 모두 쓸모 있음.
+"""
+import json
+import os
+import re
+import sys
+import time
+
+
+def arg(name):
+    a = sys.argv
+    return a[a.index(name) + 1] if name in a and a.index(name) + 1 < len(a) else None
+
+
+def main():
+    sf = arg('--system-prompt-file')
+    system = open(sf, encoding='utf-8').read() if sf else (arg('--system-prompt') or '')
+    user = sys.stdin.read()
+    ids = list(dict.fromkeys(re.findall(r'^### 메시지 (\S+) \(', user, re.M)))
+    if '**후보**를 넓게 골라내는 1차 거름' in system:
+        phase, out = 'scan', [{'id': i, 'c': 1} for i in ids]
+    elif '**확정**하는 판정자' in system:
+        phase, out = 'verify', [{'id': i, 'label': 'Y', 'kind': '정정', 'evidence': '표로 하라고 했잖아',
+                                 'claude_did': '표 대신 글로 정리함', 'lesson': '정리 형식을 사용자가 말한 대로 따른다'} for i in ids]
+    elif '**원인**을 가리고' in system:
+        first, last = (ids[0], ids[-1]) if ids else ('', '')
+        phase, out = 'classify', {
+            'items': [{'id': i, 'cause': '규칙없음', 'rule_ref': '', 'why': '시험'} for i in ids],
+            'proposals': [
+                {'pid': 'P1', 'ids': [first], 'cause': '규칙없음', 'action': '줄더함', 'file': '~/.claude/CLAUDE.md', 'line': 2,
+                 'old': '', 'new': '- 정리 형식은 사용자가 말한 대로 따른다(시험 안 1)', 'why': '시험 1번', 'directive': '', 'trim': {}},
+                {'pid': 'P2', 'ids': [last], 'cause': '규칙없음', 'action': '줄더함', 'file': '~/.claude/CLAUDE.md', 'line': 60,
+                 'old': '', 'new': '- 고친 뒤에는 바뀐 줄을 먼저 보여 준다(시험 안 2)', 'why': '시험 1번', 'directive': '', 'trim': {}}],
+            'observe': [], 'direction': [], 'again': [], 'memory_done': []}
+    elif '규칙 파일 개선 안을 채점' in system:
+        pids = re.findall(r'^## 안 (\S+)', user, re.M)
+        phase, out = 'useful', [{'pid': p, 'verdict': 'useful', 'why': '시험'} for p in pids]
+    else:
+        phase, out = 'other', []
+    d = os.environ.get('FEEDBACK_LOOP_FAKE_DIR')
+    if d:
+        os.makedirs(d, exist_ok=True)
+        argv = list(sys.argv[1:])
+        k = argv.index('--system-prompt') if '--system-prompt' in argv else -1
+        if k >= 0:
+            argv[k + 1] = f'<{len(argv[k + 1])}자>'
+        # 병렬 호출이 한 파일에 덧붙이면 윈도우에서 줄이 겹칠 수 있어 호출마다 한 파일
+        with open(os.path.join(d, f'call-{time.time_ns()}-{os.getpid()}.json'), 'w', encoding='utf-8') as f:
+            json.dump({'phase': phase, 'ids': len(ids), 'sysfile': bool(sf), 'syslen': len(system), 'argv': argv}, f, ensure_ascii=False)
+    model = arg('--model') or 'opus'
+    print(json.dumps({'type': 'result', 'is_error': False, 'result': json.dumps(out, ensure_ascii=False),
+                      'modelUsage': {model: {'inputTokens': 100, 'outputTokens': 10, 'cacheReadInputTokens': 0,
+                                             'cacheCreationInputTokens': 0}}}, ensure_ascii=False))
+
+
+if __name__ == '__main__':
+    main()
