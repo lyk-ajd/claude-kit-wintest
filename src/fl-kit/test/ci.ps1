@@ -491,7 +491,7 @@ lastok = (len(last) == 4 and bool(re.match(r'1\. 마지막 대화 ' + t + r'  \(
 rcs = [r.returncode for r in (r1, r2, r3, r4)]
 ok = (rcs == [0, 0, 0, 0] and listing == want and winpath and 'me@' not in r1.stdout and 'Kim' not in r1.stdout
       and before == (3, 3) and mid == (1, 1) and pend == ['pA', 'pD', 'pP', 'pQ'] and after == (2, 2) and skip == ['pD']
-      and lastok and '건너뜀 1(프로필 pD)' in line)
+      and lastok and '안 읽은 계정 1(pD)' in line)
 print(('ok' if ok else 'bad') + ' 계정 목록 ' + ' / '.join(listing) + ' · claude 가 받은 경로 윈도우 꼴 ' + str(winpath)
       + ' · 세션 · 사람 메시지 처음 ' + str(before) + ' → 임시 목록 뒤 ' + str(mid) + '(1,1 이어야, 임시 ' + ','.join(pend) + ')'
       + ' → 답(pD) 뒤 ' + str(after) + '(2,2 이어야, 목록 ' + ','.join(skip) + ') · 마지막 대화 ' + ' / '.join(last)
