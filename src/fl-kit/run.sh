@@ -5,6 +5,8 @@
 #   run.sh --date 2026-11-20 --max-weight 6000000
 AGENT_HOME=${0:A:h}
 export AGENT_HOME
+# 이 실행의 번호: Orca 없는 PC 화면 알림은 실행 한 번에 하나(달력 날짜로 세면 낮에 손으로 돌린 날 밤 새 줄 알림이 사라짐)
+export FEEDBACK_LOOP_RUN_ID="$(date '+%Y%m%d-%H%M%S')-$$"
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 ST=$AGENT_HOME/state
 mkdir -p "$AGENT_HOME/reports" "$ST"
@@ -97,6 +99,6 @@ for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
     with open(p, 'w') as f:
         json.dump(j, f, ensure_ascii=False, indent=1)
 PY
-# Orca 없는 PC: 이 밤에 파일에만 남긴 줄을 쉬운 말 화면 알림 하나로(하루 한 번). Orca 있는 PC 는 남긴 줄이 없어 아무것도 안 함
+# Orca 없는 PC: 이 밤에 파일에만 남긴 줄을 쉬운 말 화면 알림 하나로(실행 한 번에 하나). Orca 있는 PC 는 남긴 줄이 없어 아무것도 안 함
 (( ${@[(I)--dry]} || ${@[(I)--plan]} )) || python3 -I "$AGENT_HOME/tools/board-send.py" --notify >> "$LOG" 2>&1
 exit $rc

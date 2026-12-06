@@ -20,10 +20,13 @@
   다음 실행이 그 줄부터 보낸다. 끝 코드: 다 보냄 0, 하나라도 못 보냄 1, Orca 없는 PC 라 파일에만 남김 4.
 - Orca 없는 PC(회사 PC 처럼 Orca CLI 가 아예 없음, 키트 Orca 없는 맥 시험):
   보내려 하지 않고 줄을 남은 줄 파일에만 둔다(위험으로 올리지 않음, 남은 줄도 다시 보내지 않음). 그 밤에 새로 남긴 줄은
-  run.sh · run.ps1 끝의 --notify 가 쉬운 말 화면 알림 하나로 모아 하루 한 번만 띄운다. 기술 글은 board-send.log 에만.
+  run.sh · run.ps1 끝의 --notify 가 쉬운 말 화면 알림 하나로 모아 실행 한 번에 하나만 띄운다(FEEDBACK_LOOP_RUN_ID). 기술 글은 board-send.log 에만.
   남은 줄 파일 첫 줄(# 로 시작, 보내지 않음)에 비우는 명령을 적어 두고, 아침 지휘자가 사용자에게 알린 뒤 --done 으로 비운다.
+- 옛 줄: 탭으로 보낼 때 줄마다 만든 때(board-pending-at.json)를 봐서 STALE_H 시간 넘은 줄은 보내지 않고
+  그 밤 보고서에 「못 보낸 옛 줄 N개」로만 묶는다(결정 요청이면 「다시 확인 필요」). 며칠 지난 결정 요청이 지금 일처럼 들어가
+  받은 세션이 끝난 일을 다시 하거나 낡은 결정대로 움직이고, 한꺼번에 쉬던 세션을 깨우지 않게. 남은 줄 파일 꼴은 그대로(키트 지휘자가 한 줄씩 읽음).
 
-  python3 -I tools/board-send.py --notify        이번 실행에 새로 남긴 줄을 화면 알림 하나로(Orca 없는 PC 만, 하루 한 번)
+  python3 -I tools/board-send.py --notify        이번 실행에 새로 남긴 줄을 화면 알림 하나로(Orca 없는 PC 만, 실행 한 번에 하나)
   python3 -I tools/board-send.py --done          남은 줄(board-pending*.txt)을 사용자에게 알렸으면 비움(board-pending-handled.log 로 옮김)
 """
 import argparse
@@ -46,23 +49,49 @@ PENDING = os.path.join(C.STATE, 'board-pending.txt')
 LOG = os.path.join(C.STATE, 'board-send.log')
 KEEP = 14  # 남은 줄은 두 주치까지만
 NEW = os.path.join(C.STATE, 'board-new.txt')  # Orca 없는 PC: 이번 실행에 새로 남긴 줄(탭\t줄), --notify 가 알림 하나로 모으고 지움
-NOTIFIED = os.path.join(C.STATE, 'board-notify-day.txt')  # Orca 없는 PC: 화면 알림을 띄운 날(하루 한 번)
+NOTIFIED = os.path.join(C.STATE, 'board-notify-run.txt')  # Orca 없는 PC: 화면 알림을 띄운 실행 번호(실행 한 번에 하나)
 HANDLED = os.path.join(C.STATE, 'board-pending-handled.log')  # --done 이 옮긴 줄
+AT = os.path.join(C.STATE, 'board-pending-at.json')  # 남은 줄마다 만든 때 {탭: {줄: epoch 또는 null(모름)}}
+STALE_LOG = os.path.join(C.STATE, 'board-pending-stale.log')  # 옛 줄이라 보내지 않고 보고서로 돌린 줄
+REPORT_RUN = os.path.join(C.STATE, 'report-run.txt')  # nightly 가 적는 「실행 번호 \t 이 실행 보고서」
+# 옛 줄 기준: 지휘자는 24시간을 말했지만 밤 실행은 22:30 에 시작해 끝나는 때가 매번 달라(최대 2시간) 어젯밤 못 보낸 줄을
+# 오늘 밤 다시 보낼 때 나이가 24시간 앞뒤 몇 분으로 갈림. 원래 흐름(못 보내면 다음 밤에 다시)을 한 번은 살리고 이틀 지난 줄은 자르게 30시간
+STALE_H = 30
 # 허용 · 선택 창(duty-watch PROMPT 와 같은 꼴에 질문 창 하나 더)
 PROMPT = re.compile(r'Do you want to (proceed|make this edit|create|allow)|❯ 1\. Yes|Esc to cancel · Tab to amend'
                     r'|Would you like to proceed|Is this a project you created or one you trust|Enter to select')
 
 
+def orca_candidates():
+    """앱 안 orca 자리 후보(있든 없든 순서대로). 지휘자 공용 lib/orca_paths.py · 봇 orca.mjs 와 같은 순서(키트 작업 끝 검토):
+    맥 /Applications → ~/Applications, 윈도우 %LOCALAPPDATA%\\Programs\\orca(사용자 범위, 기본) → %ProgramFiles%\\Orca →
+    %ProgramFiles(x86)%\\Orca(모든 사용자 설치), 각각 resources\\bin\\orca.exe. run.sh 가 PATH 를 새로 정해 앱 안 bin 이 PATH 에 없으니
+    여기서 못 찾으면 ~/Applications 에 깐 맥 · 모든 사용자 설치 윈도우가 「Orca 없는 PC」로 잡혀 줄이 탭에 안 감.
+    32비트 파이썬에서는 %ProgramFiles% 가 x86 폴더라 64비트 Program Files 는 %ProgramW6432% 로 먼저 봄(64비트에서는 같은 폴더라 한 번만).
+    FEEDBACK_LOOP_SYS_APPS 는 시험용(기본 /Applications): 진짜 Orca 가 깔린 맥에서 가짜 홈 시험이 진짜 /Applications 를 안 보게."""
+    if C.WIN:
+        local = os.environ.get('LOCALAPPDATA') or os.path.join(C.HOME, 'AppData', 'Local')
+        dirs = [os.path.join(local, 'Programs', 'orca')]
+        for k in ('ProgramW6432', 'ProgramFiles', 'ProgramFiles(x86)'):
+            d = os.environ.get(k) and os.path.join(os.environ[k], 'Orca')
+            if d and os.path.normcase(d) not in map(os.path.normcase, dirs):
+                dirs.append(d)
+        return [os.path.join(d, 'resources', 'bin', 'orca.exe') for d in dirs]
+    apps = [os.environ.get('FEEDBACK_LOOP_SYS_APPS') or '/Applications', os.path.join(C.HOME, 'Applications')]
+    return [os.path.join(d, 'Orca.app', 'Contents', 'Resources', 'bin', 'orca') for d in apps]
+
+
 def orca_bin():
-    """orca 명령. 맥: PATH 의 orca → 앱 안 orca. 윈도우: PATH 의 orca.exe → 공식 설치본
-    %LOCALAPPDATA%\\Programs\\orca\\resources\\bin\\orca.exe(PATH 에 안 들어감). 같은 폴더 orca.cmd 는
+    """orca 명령: ORCA_BIN → PATH 의 orca(윈도우는 orca.exe) → 앱 안 자리 후보 중 있는 것. 윈도우 같은 폴더 orca.cmd 는
     orchestration send/reply 를 거부해서 쓰지 않는다(세팅 키트가 Actions 에서 v1.4.286 을 깔아 봄, 12-02 지휘자).
-    없으면 없는 경로를 돌려 orca() 가 「orca 실행 못 함」으로 끝나고 줄은 남은 줄로 간다."""
+    없으면 첫 후보(없는 경로)를 돌려 orca() 가 「orca 실행 못 함」으로 끝나고 줄은 남은 줄로 간다."""
     if os.environ.get('ORCA_BIN'):
         return os.environ['ORCA_BIN']
-    if C.WIN:
-        return shutil.which('orca.exe') or os.path.join(os.environ.get('LOCALAPPDATA') or C.HOME, 'Programs', 'orca', 'resources', 'bin', 'orca.exe')
-    return shutil.which('orca') or '/Applications/Orca.app/Contents/Resources/bin/orca'
+    w = shutil.which('orca.exe' if C.WIN else 'orca')
+    if w:
+        return w
+    cands = orca_candidates()
+    return next((p for p in cands if os.path.isfile(p)), cands[0])
 
 
 def orca_missing():
@@ -231,6 +260,82 @@ def write_pending(lines, path=PENDING, header=False):
     os.replace(tmp, path)
 
 
+def load_at():
+    try:
+        with open(AT, encoding='utf-8') as f:
+            d = json.load(f)
+        return {t: v for t, v in d.items() if isinstance(v, dict)} if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_at(d):
+    d = {t: v for t, v in d.items() if v}
+    if not d:
+        if os.path.exists(AT):
+            os.remove(AT)
+        return
+    with open(AT + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    os.replace(AT + '.tmp', AT)
+
+
+def keep_at(tab, lines, tat):
+    """남은 줄 파일에 실제로 남은 줄(뒤 KEEP 줄)만 만든 때를 남긴다."""
+    d = load_at()
+    d[tab] = {x: tat.get(x) for x in lines[-KEEP:]}
+    save_at(d)
+
+
+def legacy_at(line):
+    """이 판 전에 남은 줄(만든 때 기록 없음): 줄 안 날짜로 짐작. YYYY-MM-DD 는 그날 밤 끝(23:59), MM-DD HH:MM 은 그때
+    (올해, 앞날이면 작년). 날짜가 없으면 None(만든 때 모름 → 옛 줄로 봄)."""
+    m = re.search(r'(?<!\d)(20\d\d)-(\d\d)-(\d\d)(?!\d)', line)
+    try:
+        if m:
+            return time.mktime((int(m[1]), int(m[2]), int(m[3]), 23, 59, 59, 0, 0, -1))
+        m = re.search(r'(?<![\d-])(\d\d)-(\d\d) (\d\d):(\d\d)(?!\d)', line)
+        if m:
+            y = time.localtime().tm_year
+            t = time.mktime((y, int(m[1]), int(m[2]), int(m[3]), int(m[4]), 0, 0, 0, -1))
+            return t if t <= time.time() + 3600 else time.mktime((y - 1, int(m[1]), int(m[2]), int(m[3]), int(m[4]), 0, 0, 0, -1))
+    except (OverflowError, ValueError):
+        pass
+    return None
+
+
+def report_target():
+    """이 실행 보고서(nightly 가 같은 실행 번호로 적은 것). 없으면(밤 실행 실패 · 손으로 부름) reports/<오늘>-old-lines.md."""
+    run = os.environ.get('FEEDBACK_LOOP_RUN_ID') or ''
+    try:
+        with open(REPORT_RUN, encoding='utf-8') as f:
+            rid, path = (f.read().strip().split('\t', 1) + [''])[:2]
+        if run and rid == run and os.path.isfile(path):
+            return path
+    except OSError:
+        pass
+    return os.path.join(C.REPORTS, time.strftime('%F') + '-old-lines.md')
+
+
+def put_stale(tab, lines, tat):
+    """옛 줄을 보내지 않고 그 밤 보고서에 묶고 board-pending-stale.log 에 남긴다."""
+    when = lambda x: time.strftime('%m-%d %H:%M', time.localtime(tat[x])) if tat.get(x) else '만든 때 모름'
+    asks = [x for x in lines if x.startswith('[결정 요청]')]
+    path = report_target()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    head = '' if os.path.exists(path) else '# 못 보낸 옛 줄\n'
+    body = (f'\n## 못 보낸 옛 줄 {len(lines)}개({tab} 탭, 만든 지 {STALE_H}시간 넘어 탭으로 보내지 않음)\n\n'
+            + (f'결정 요청 {len(asks)}개는 다시 확인 필요: 그 안이 아직 안 정해졌을 수 있으니 보고서 · 결정 기록을 보고 정할 것.\n\n' if asks else '')
+            + ''.join(f'- {when(x)} · ' + ('다시 확인 필요 · ' if x in asks else '') + x + '\n' for x in lines))
+    with open(path, 'a', encoding='utf-8') as f:
+        f.write(head + C.strip_dashes(body))
+    stamp = time.strftime('%F %T')
+    with open(STALE_LOG, 'a', encoding='utf-8') as f:
+        f.writelines(f'{stamp} {tab} | {when(x)} | {x}\n' for x in lines)
+    log(f'옛 줄 {len(lines)}개(만든 지 {STALE_H}시간 넘음, 결정 요청 {len(asks)}) 보내지 않고 {os.path.basename(path)} 에 묶음')
+    return path
+
+
 def done(tab=None):
     """사용자에게 알린 남은 줄을 board-pending-handled.log 로 옮기고 남은 줄 파일을 지운다."""
     paths = [pending_path(tab)] if tab else sorted(glob.glob(os.path.join(C.STATE, 'board-pending*.txt')))
@@ -245,6 +350,8 @@ def done(tab=None):
             os.remove(p)
     if not tab and os.path.exists(NEW):
         os.remove(NEW)
+    d = load_at()
+    save_at({t: v for t, v in d.items() if tab and pending_path(t) not in paths})
     log(f'처리한 남은 줄 {n}줄 비움 → {os.path.basename(HANDLED)}')
     print(f'비움 {n}줄')
     return 0
@@ -296,7 +403,9 @@ def notice_body(asks, risks):
 
 
 def notify_new():
-    """Orca 없는 PC: 이번 실행에 새로 남긴 줄을 화면 알림 하나로(하루 한 번). 남긴 줄이 없으면 아무것도 안 함(기록도 안 남김)."""
+    """Orca 없는 PC: 이번 실행에 새로 남긴 줄을 화면 알림 하나로(실행 한 번에 하나). 남긴 줄이 없으면 아무것도 안 함(기록도 안 남김).
+    실행 번호는 run.sh · run.ps1 이 FEEDBACK_LOOP_RUN_ID 로 준다. 예전에는 달력 날짜로 세어 낮에 손으로 돌린 날은 그날 밤
+    새 줄 알림이 「오늘은 이미 띄움」으로 사라졌다(키트 작업 끝 검토). 번호 없이 손으로 부른 --notify 는 늘 띄운다."""
     try:
         with open(NEW) as f:
             rows = [x.rstrip('\n').split('\t', 1) for x in f if '\t' in x]
@@ -308,19 +417,19 @@ def notify_new():
     asks = [x for _, x in rows if x.startswith('[결정 요청]')]
     risks = [x for _, x in rows if not x.startswith('[결정 요청]')]
     body = notice_body(asks, risks)
-    today = time.strftime('%F')
+    run = os.environ.get('FEEDBACK_LOOP_RUN_ID') or ''
     try:
         with open(NOTIFIED) as f:
             last = f.read().strip()
     except FileNotFoundError:
         last = ''
-    if last == today:
-        log(f'Orca 없음: 오늘 화면 알림은 이미 띄움, 이번 것은 남은 줄에만({body})')
-        print('Orca 없음: 오늘 알림은 이미 띄움')
+    if run and last == run:
+        log(f'Orca 없음: 이번 실행 화면 알림은 이미 띄움, 이번 것은 남은 줄에만({body})')
+        print('Orca 없음: 이번 실행 알림은 이미 띄움')
         return 0
     note = notify('피드백 루프', body)
     with open(NOTIFIED, 'w') as f:
-        f.write(today + '\n')
+        f.write((run or '손 실행 ' + time.strftime('%F %T')) + '\n')
     log(f'Orca 없음: 화면 알림 하나(새 줄 {len(rows)}): {body} · {note}')
     print(f'Orca 없음: 화면 알림 하나(새 줄 {len(rows)})')
     return 0
@@ -395,7 +504,7 @@ def main():
     ap.add_argument('--pending-only', action='store_true')
     ap.add_argument('--retries', type=int, default=3, help='창 열림 · 입력 중처럼 화면 사정이면 1분 간격으로 다시 볼 횟수')
     ap.add_argument('--done', action='store_true', help='남은 줄을 사용자에게 알렸으면 비움(--tab 이 없으면 모든 탭 몫)')
-    ap.add_argument('--notify', action='store_true', help='Orca 없는 PC: 이번 실행에 새로 남긴 줄을 화면 알림 하나로(하루 한 번)')
+    ap.add_argument('--notify', action='store_true', help='Orca 없는 PC: 이번 실행에 새로 남긴 줄을 화면 알림 하나로(실행 한 번에 하나)')
     a = ap.parse_args()
     if a.done:
         return done(a.tab)
@@ -406,21 +515,38 @@ def main():
     old = read_lines(pend)
     queue = list(old)
     new = [] if a.pending_only else ([a.line] if a.line else read_lines(a.src)[:1])
-    queue += [C.strip_dashes(' '.join(x.split())) for x in new]
-    queue = list(dict.fromkeys(queue))  # 같은 줄은 한 번만
+    new = [C.strip_dashes(' '.join(x.split())) for x in new]
+    queue = list(dict.fromkeys(queue + new))  # 같은 줄은 한 번만
     if not queue:
         log('보낼 줄 없음')
         return 0
+    now = time.time()
+    tat = {k: (v if isinstance(v, (int, float)) else None) for k, v in load_at().get(a.tab, {}).items()}  # 깨진 값은 모름
+    for x in old:
+        if x not in tat:
+            tat[x] = legacy_at(x)
+    for x in new:
+        tat[x] = now  # 같은 줄이 오늘 다시 나왔으면 지금 일
     if orca_missing():
         # 보낼 수 없는 PC: 다시 보내지 않고 파일에만. 새 줄은 --notify 가 알림 하나로 모은다
         fresh = [x for x in queue if x not in old]
         write_pending(queue, pend, header=True)
+        keep_at(a.tab, queue, tat)  # 보내지 않는 PC 도 만든 때는 남김(뒤에 Orca 를 깔면 옛 줄을 가리게)
         if fresh:
             with open(NEW, 'a') as f:
                 f.writelines(f'{a.tab}\t{x}\n' for x in fresh)
         log(f'Orca 없음({orca_bin()}): 보내지 않고 {os.path.basename(pend)} 에 남김(새 줄 {len(fresh)} · 모두 {min(len(queue), KEEP)}줄)')
         print(f'Orca 없음: {os.path.basename(pend)} 에 남김(새 줄 {len(fresh)})')
         return 4
+    stale = [x for x in queue if tat.get(x) is None or now - tat[x] > STALE_H * 3600]
+    if stale:
+        put_stale(a.tab, stale, tat)
+        queue = [x for x in queue if x not in stale]
+        write_pending(queue, pend)
+        keep_at(a.tab, queue, tat)
+        if not queue:
+            print(f'옛 줄 {len(stale)}개는 보고서로, 보낼 줄 없음')
+            return 0
     h, why, again = find_tab(a.tab)
     for k in range(a.retries):
         if h or not again:
@@ -442,6 +568,7 @@ def main():
             time.sleep(3)  # 받는 세션이 앞 줄을 받아 차례에 넣을 틈
     left = queue[sent:]
     write_pending(left, pend)
+    keep_at(a.tab, left, tat)
     if left:
         note = notify(f'피드백 루프 ({a.tab} 탭에 못 보냄)', f'{why}. {left[-1]}')
         log(f'못 보냄 {len(left)}줄 → {os.path.basename(pend)} ({why}) · {note}')

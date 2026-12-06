@@ -862,6 +862,9 @@ def main():
     report, ask = (x.replace(REPORT_AT, rshow).replace(NIGHT_AT, f'{day}{suffix}') for x in (report, ask))
     with open(rpath, 'w') as f:
         f.write(report)
+    if not a.dry:  # board-send 가 못 보낸 옛 줄을 이 실행 보고서에 묶게
+        with open(os.path.join(C.STATE, 'report-run.txt'), 'w', encoding='utf-8') as f:
+            f.write(f"{os.environ.get('FEEDBACK_LOOP_RUN_ID') or ''}\t{rpath}\n")
     machine = {'day': day, 'dry': a.dry, 'cost': cost, 'board': board, 'ask': ask,
                'confirmed': [{'id': m['id'], 'sid': m['sid'], 'line': m['line'], 'proj': m['proj'], 'kind': v.get('kind'),
                               'cause': next((i.get('cause') for i in cls.get('items', []) if i.get('id') == m['id']), '')}

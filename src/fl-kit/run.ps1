@@ -13,6 +13,8 @@ $AgentHome = $PSScriptRoot
 Initialize-Encoding
 $NightArgs = @($args | ForEach-Object { [string]$_ })
 $env:AGENT_HOME = $AgentHome
+# 이 실행의 번호: Orca 없는 PC 화면 알림은 실행 한 번에 하나(run.sh 와 같음)
+$env:FEEDBACK_LOOP_RUN_ID = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + $PID
 if ($env:USERPROFILE) { $env:PATH = (Join-Path (Join-Path $env:USERPROFILE '.local') 'bin') + [System.IO.Path]::PathSeparator + $env:PATH }
 Remove-Item Env:CLAUDECODE -ErrorAction SilentlyContinue   # Claude Code 안에서 손으로 돌려도 헤드리스 claude 가 안쪽 실행으로 막히지 않게
 $Tools = Join-Path $AgentHome 'tools'
@@ -100,7 +102,7 @@ function Invoke-Night {
         $r2 = Send-Board -BArgs @('--tab', '지휘자', '--pending-only')
         if ($r2 -ne 0 -and $r2 -ne 4) { Send-AskFail }
     }
-    # Orca 없는 PC: 이 밤에 파일에만 남긴 줄을 쉬운 말 화면 알림 하나로(하루 한 번). Orca 있는 PC 는 아무것도 안 함
+    # Orca 없는 PC: 이 밤에 파일에만 남긴 줄을 쉬운 말 화면 알림 하나로(실행 한 번에 하나). Orca 있는 PC 는 아무것도 안 함
     if (-not $isTest) { $null = Send-Board -BArgs @('--notify') }
     # 명령줄 한도 때문에 파일로 넘긴 시스템 글(tools\common.py _win_cmd)은 밤마다 지운다
     $work = Join-Path $St 'work'

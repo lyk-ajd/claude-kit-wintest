@@ -57,12 +57,16 @@ def profile_skip():
     빈 줄 · # 줄은 빼고, 줄 끝 「# 회사」 같은 주석과 띄어 쓴 뒤 글도 뗀다. 줄이 프로필 id 와 같거나,
     8자 이상 앞부분이 프로필 하나와만 맞으면 그 id 로 친다(보고서 이름표가 앞 8자라 사람이 8자만 적어도 먹게).
     둘 이상과 맞거나 하나도 안 맞으면 조용히 버리지 않고 「맞는 계정 없음」으로 돌려 보고서 · 위험 줄에 낸다.
-    윈도우 PowerShell 5.1 의 >> 는 UTF-16 으로 써서 BOM 을 보고 풂. 파일이 없으면 둘 다 빈 것."""
+    다만 id 전체(uuid 꼴)로 적었는데 맞는 계정이 없으면 Orca 에서 지운 계정으로 보고 「없는 계정」으로 따로 돌려 보고서 줄에만 낸다:
+    지운 계정 줄이 남아 있으면 밤마다 같은 위험 줄이 올라오기 때문(키트 작업 끝 검토). 있는 계정 id 와 두 글자 이하만
+    다르면 오타로 보고 예전처럼 위험으로(오타 난 계정은 빠지지 않고 읽히고 있음). 찾은 계정이 하나도 없으면(Orca 가 프로필 자리를
+    옮겼거나 APPDATA 가 다름) 지운 계정으로 치지 않고 예전처럼 위험으로(따로 둔 계정 대화가 읽히는데 조용해지지 않게, 작업 끝 검토).
+    윈도우 PowerShell 5.1 의 >> 는 UTF-16 으로 써서 BOM 을 보고 풂. 파일이 없으면 셋 다 빈 것. 돌려주는 것: (맞춘 id 집합, 맞는 계정 없는 줄, 없는 계정 줄)."""
     try:
         with open(PROFILE_SKIP, 'rb') as f:
             raw = f.read()
     except OSError:
-        return set(), []
+        return set(), [], []
     if raw[:2] in (b'\xff\xfe', b'\xfe\xff'):
         text = raw.decode('utf-16', errors='replace')
     else:
@@ -74,14 +78,21 @@ def profile_skip():
         if l and l[0].lower() not in toks:
             toks.append(l[0].lower())
     ids = [_pid(h).lower() for h in profile_homes()]
-    got, bad = set(), []
+    got, bad, gone = set(), [], []
     for t in toks:
         m = [t] if t in ids else [i for i in ids if i.startswith(t)] if len(t) >= 8 else []
         if len(m) == 1:
             got.add(m[0])
+        elif not m and ids and UUID.fullmatch(t):
+            # 있는 계정과 두 글자 이하만 다르면 오타(앞 8자가 그 계정과 같아 보여 「오타 같음」을 붙임), 아니면 지운 계정
+            near = any(len(i) == len(t) and sum(a != b for a, b in zip(i, t)) <= 2 for i in ids)
+            (bad if near else gone).append(t[:8] + (' 오타 같음' if near else ''))
         else:  # 사람에게 보이는 줄이라 id 꼴이면 앞 8자만, 아니면 내용 없이(메일 주소 등이 알림판에 나가지 않게, 작업 끝 검토)
             bad.append(t[:8] if re.fullmatch(r'[0-9a-f-]+', t) else 'id 꼴 아닌 줄')
-    return got, bad
+    return got, bad, gone
+
+
+UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 
 
 def profile_skip_ids():
@@ -110,7 +121,7 @@ def _roots_info():
     다른 프로필이 따로 둔 폴더로 이어져 있으면 그것도 뺀다. 따로 둔 프로필이 ~/.claude/projects 로 이어져 있으면
     대화가 이미 섞여 있어 뺄 수 없으니 「못 뺌」으로 따로 알린다(작업 끝 검토).
     따로 둔 계정 폴더 안의 프로젝트 하나만 다른 계정 쪽으로 이어 둔 것은 프로젝트 · 기억 폴더 · 파일 실제 경로로 뺀다(skip_out, 작업 끝 검토)."""
-    skip, bad = profile_skip()
+    skip, bad, gone = profile_skip()
     homes = profile_homes()
     profs = [os.path.join(h, 'projects') for h in homes if os.path.isdir(os.path.join(h, 'projects'))]
     pid = lambda c: _pid(os.path.dirname(c))
@@ -156,7 +167,7 @@ def _roots_info():
         if i:
             kept.add(short)
     return {'roots': roots, 'labels': labels, 'linked': sorted(linked - kept), 'skipped': sorted(skipped),
-            'notsep': sorted(notsep - skipped), 'bad': bad, 'skip_real': skip_real, 'skip_out': skip_out}
+            'notsep': sorted(notsep - skipped), 'bad': bad, 'gone': gone, 'skip_real': skip_real, 'skip_out': skip_out}
 
 
 def _cut(path, info):
@@ -219,6 +230,8 @@ def accounts():
         s += f' · 따로 두기 계정과 같은 곳에 저장돼 안 읽은 프로젝트 · 기억 · 대화 {cut}곳'
     if info['notsep']:
         s += f' · **따로 두기로 했지만 평소 쓰는 계정과 대화를 같은 곳에 저장해 못 뺀 계정 {len(info["notsep"])}({", ".join(info["notsep"])})**'
+    if info['gone']:  # 지운 계정 줄: 위험이 아니라 알림만(목록에서 지워도 됨)
+        s += f' · 따로 두기 목록에 있으나 이 PC 에 없는 계정 {len(info["gone"])}({", ".join(info["gone"])}, 지운 계정으로 봄)'
     if info['bad']:
         s += f' · **따로 두기 목록에 있으나 맞는 계정 없음 {len(info["bad"])}({", ".join(info["bad"])})**'
     return {'line': s, 'notsep': info['notsep'], 'bad': info['bad']}

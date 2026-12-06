@@ -57,7 +57,7 @@ $Day = '2026-11-30'
 $Bom = New-Object System.Text.UTF8Encoding($true)
 Write-Output ('시험 폴더: ' + $Root)
 
-$EnvNames = @('USERPROFILE', 'HOME', 'APPDATA', 'CLAUDE_CONFIG_DIR', 'AGENT_HOME', 'CLAUDECODE', 'ORCA_BIN', 'WINCOMMON_NO_NOTIFY', 'FEEDBACK_LOOP_CLAUDE', 'FEEDBACK_LOOP_PYTHON', 'FEEDBACK_LOOP_FAKE_DIR', 'FEEDBACK_LOOP_FAKE_PY')
+$EnvNames = @('USERPROFILE', 'HOME', 'APPDATA', 'CLAUDE_CONFIG_DIR', 'AGENT_HOME', 'CLAUDECODE', 'ORCA_BIN', 'WINCOMMON_NO_NOTIFY', 'FEEDBACK_LOOP_CLAUDE', 'FEEDBACK_LOOP_RUN_ID', 'FEEDBACK_LOOP_PYTHON', 'FEEDBACK_LOOP_FAKE_DIR', 'FEEDBACK_LOOP_FAKE_PY')
 $SavedEnv = @{}
 foreach ($n in $EnvNames) { $SavedEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
 function Set-Env {
@@ -248,6 +248,8 @@ def touch(p):
 os.environ.pop('ORCA_BIN', None)
 os.environ['LOCALAPPDATA'] = loc
 os.environ['PATH'] = pathd
+for k in ('ProgramW6432', 'ProgramFiles', 'ProgramFiles(x86)'):  # 모든 사용자 설치 자리도 빈 곳으로(진짜 C:\Program Files\Orca 를 안 보게)
+    os.environ[k] = os.path.join(root, 'nopf')
 r = []
 b = bs.orca_bin()
 ok, msg = bs.orca('terminal', 'list')
@@ -265,6 +267,69 @@ print(('ok' if all(r) else 'bad') + ' 없음 · 설치본 · PATH 의 cmd 무시
 '@)
         $env:AGENT_HOME = Join-Path $Root 'unit'
         try { $r = Invoke-Py @($unit, (Join-Path $Src 'tools'), (Join-Path $Root 'orca-find')) 60 } finally { Set-Env 'AGENT_HOME' '' }
+        $o = ([string]$r.Out).Trim()
+        if ($r.Code -ne 0 -or $o -notmatch '^ok ') { Fail ($o + ' ' + (Get-Tail $r.Err 3)) } else { Pass $o }
+    }
+
+    Check 'Orca 찾기(모든 사용자 설치 · 맥 ~/Applications): LOCALAPPDATA → ProgramW6432 · ProgramFiles → ProgramFiles(x86), 맥 /Applications → ~/Applications(12-06 지휘자, 지휘자 orca_paths 와 같은 순서)' {
+        # 예전에는 LOCALAPPDATA · /Applications 만 봐서 모든 사용자 설치 윈도우 · ~/Applications 맥이 「Orca 없는 PC」로 잡혀 줄이 탭에 안 갔음
+        $unit = Join-Path $Root 'unit_orca_all.py'
+        Write-Utf8 $unit (@'
+# Orca 찾기 칸(실행 없이 경로만): 윈도우 모든 사용자 설치 · 맥 ~/Applications. 인자: <tools 폴더> <빈 임시 폴더>
+import importlib.util, os, sys
+sys.path.insert(0, sys.argv[1])
+import common as C
+spec = importlib.util.spec_from_file_location('board_send', os.path.join(sys.argv[1], 'board-send.py'))
+bs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bs)
+root = sys.argv[2]
+def touch(p):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    open(p, 'w').close()
+    os.chmod(p, 0o755)
+def rm(p):
+    os.remove(p)
+empty = os.path.join(root, 'emptypath')
+os.makedirs(empty, exist_ok=True)
+os.environ.pop('ORCA_BIN', None)
+os.environ['PATH'] = empty
+r = {}
+# 윈도우: %LOCALAPPDATA% 에 없고 %ProgramFiles% · %ProgramFiles(x86)% 에 깐 Orca(모든 사용자 설치)
+C.WIN = True
+loc, pf, pf86 = (os.path.join(root, x) for x in ('lad', 'pf', 'pf86'))
+os.environ.update({'LOCALAPPDATA': loc, 'ProgramW6432': pf, 'ProgramFiles': pf, 'ProgramFiles(x86)': pf86})
+exe = lambda d: os.path.join(d, 'resources', 'bin', 'orca.exe')
+r['윈도우 없음'] = bs.orca_missing() and bs.orca_bin() == exe(os.path.join(loc, 'Programs', 'orca'))
+touch(os.path.join(pf, 'Orca', 'resources', 'bin', 'orca.cmd'))
+r['ProgramFiles 의 orca.cmd 만'] = bs.orca_missing()
+touch(exe(os.path.join(pf, 'Orca')))
+r['ProgramFiles'] = bs.orca_bin() == exe(os.path.join(pf, 'Orca')) and not bs.orca_missing()
+touch(exe(os.path.join(pf86, 'Orca')))
+r['ProgramFiles 가 x86 보다 먼저'] = bs.orca_bin() == exe(os.path.join(pf, 'Orca'))
+rm(exe(os.path.join(pf, 'Orca')))
+r['ProgramFiles(x86)'] = bs.orca_bin() == exe(os.path.join(pf86, 'Orca')) and not bs.orca_missing()
+# 32비트 파이썬: %ProgramFiles% 가 x86 폴더, 64비트 Program Files 는 %ProgramW6432% 에만
+rm(exe(os.path.join(pf86, 'Orca')))
+touch(exe(os.path.join(pf, 'Orca')))
+os.environ['ProgramFiles'] = pf86
+r['32비트 파이썬(ProgramW6432)'] = bs.orca_bin() == exe(os.path.join(pf, 'Orca')) and not bs.orca_missing()
+touch(exe(os.path.join(loc, 'Programs', 'orca')))
+r['LOCALAPPDATA 가 먼저'] = bs.orca_bin() == exe(os.path.join(loc, 'Programs', 'orca'))
+# 맥: /Applications 에 없고 ~/Applications 에 깐 Orca(시스템 앱 폴더는 FEEDBACK_LOOP_SYS_APPS 로 빈 곳을 가리킴, 진짜 /Applications 를 안 보게)
+C.WIN = False
+C.HOME = os.path.join(root, 'home')
+sysapps = os.path.join(root, 'sysapps')
+os.environ['FEEDBACK_LOOP_SYS_APPS'] = sysapps
+app = lambda d: os.path.join(d, 'Orca.app', 'Contents', 'Resources', 'bin', 'orca')
+r['맥 없음'] = bs.orca_missing() and bs.orca_bin() == app(sysapps)
+touch(app(os.path.join(C.HOME, 'Applications')))
+r['맥 ~/Applications'] = bs.orca_bin() == app(os.path.join(C.HOME, 'Applications')) and not bs.orca_missing()
+touch(app(sysapps))
+r['맥 /Applications 가 먼저'] = bs.orca_bin() == app(sysapps)
+print(('ok' if all(r.values()) else 'bad') + ' ' + ' · '.join(k + ' ' + ('1' if v else '0') for k, v in r.items()))
+'@)
+        $env:AGENT_HOME = Join-Path $Root 'unit'
+        try { $r = Invoke-Py @($unit, (Join-Path $Src 'tools'), (Join-Path $Root 'orca-find-all')) 60 } finally { Set-Env 'AGENT_HOME' '' }
         $o = ([string]$r.Out).Trim()
         if ($r.Code -ne 0 -or $o -notmatch '^ok ') { Fail ($o + ' ' + (Get-Tail $r.Err 3)) } else { Pass $o }
     }
@@ -349,6 +414,20 @@ with open(C.PROFILE_SKIP, 'w', encoding='utf-8', newline='\n') as f:
     f.write('pD\n' + E3[:8] + '\ne1e1e1e1 # 둘과 맞음\n0badbad0-0000\n')
 fg2 = count()[:3]
 fg2_acc = C.accounts()
+# 지운 계정: id 전체로 적었는데 맞는 계정이 없으면 보고서 줄에만(위험 아님). 있는 id 와 두 글자 이하만 다르면 오타로 보고 위험(12-06 지휘자)
+with open(C.PROFILE_SKIP, 'w', encoding='utf-8', newline='\n') as f:
+    f.write('pD\n' + E3[:8] + '\ndead0000-1111-4222-8333-444455556666\n' + E1[:-1] + '9\n')
+fgone = C.accounts()
+fgone_ok = (fgone['bad'] == ['e1e1e1e1 오타 같음'] and '이 PC 에 없는 계정 1(dead0000, 지운 계정으로 봄)' in fgone['line']
+            and '**따로 두기 목록에 있으나 맞는 계정 없음 1(e1e1e1e1 오타 같음)**' in fgone['line'] and count()[:3] == (5, 4, 4))
+# 찾은 계정이 하나도 없으면(Orca 가 프로필 자리를 옮김) id 전체 줄도 지운 계정으로 치지 않고 위험(작업 끝 검토)
+_ph = C.profile_homes
+C.profile_homes = lambda: []
+try:
+    fnone = C.profile_skip()
+finally:
+    C.profile_homes = _ph
+fgone_ok = fgone_ok and fnone[2] == [] and 'dead0000' in fnone[1]
 # 12-06 F-h: 따로 둔 계정 E3 폴더 안 프로젝트 하나만 평소 계정 쪽(-w-a)으로 이어 둠 → 그 프로젝트도 안 읽음
 with open(C.PROFILE_SKIP, 'w', encoding='utf-8', newline='\n') as f:
     f.write('pD\n' + E3 + '\n')
@@ -380,7 +459,7 @@ os.environ['CLAUDE_CONFIG_DIR'] = os.path.join(prof, E4, 'home')
 fi_cut = C.claude_env() is not None and 'CLAUDE_CONFIG_DIR' not in C.claude_env()
 fi_line = C.accounts_line()
 os.environ.pop('CLAUDE_CONFIG_DIR')
-fgh = (fg1 == (5, 4, 4) and fg1_bad == [] and fg2 == (5, 4, 4) and fg2_acc['bad'] == ['e1e1e1e1', '0badbad0']
+fgh = (fgone_ok and fg1 == (5, 4, 4) and fg1_bad == [] and fg2 == (5, 4, 4) and fg2_acc['bad'] == ['e1e1e1e1', '0badbad0']
        and '맞는 계정 없음 2(e1e1e1e1, 0badbad0)' in fg2_acc['line'] and fh0 == (5, 5, 5) and fh == (5, 4, 4)
        and '안 읽은 프로젝트 · 기억 · 대화 1곳' in fh_line and fh2 == (5, 4, 4, 2) and fcase == (True, (5, 4, 4))
        and fi_cut and '안 읽은 계정 3(' in fi_line)
@@ -393,7 +472,7 @@ print(('ok' if ok else 'bad') + ' 목록 없음 ' + str(before) + ' → 따로 �
       + ' / F-g 주석 · 앞 8자 (기록 폴더 · 세션 · 메시지) ' + str(fg1) + ' 못 맞춤 ' + str(fg1_bad) + ' → 둘과 맞는 앞부분 · 없는 계정 ' + str(fg2) + ' 못 맞춤 ' + str(fg2_acc['bad'])
       + ' / F-h 프로젝트 하나만 이어 둠 ' + str(fh0) + ' → ' + str(fh) + ' · 다른 계정에서 따로 둔 계정 안으로 · 기억 폴더 · 대화 파일 이음 (기록 폴더 · 세션 · 메시지 · 기억) ' + str(fh2)
       + ' · 대소문자만 다른 계정 탭 ' + str(fcase) + ' / F-i 대화 없는 계정 탭 claude 환경 뺌 ' + str(fi_cut)
-      + ' / 계정 줄: ' + fg2_acc['line'] + ' / ' + fh2_line)
+      + ' / 지운 계정 · 오타 줄 ' + str(fgone_ok) + ': ' + fgone['line'] + ' / 계정 줄: ' + fg2_acc['line'] + ' / ' + fh2_line)
 '@)
         $env:AGENT_HOME = Join-Path $Root 'unit'
         try { $r = Invoke-Py @($unit, (Join-Path $Src 'tools'), (Join-Path $Root 'roots')) 60 } finally { Set-Env 'AGENT_HOME' '' }
@@ -790,8 +869,97 @@ print(('ok' if not bad else 'bad') + ' 실패 까닭 ' + str(len(why)) + '꼴 ·
         if ($r.Code -ne 0 -or $o -notmatch '^ok ') { Fail ($o + ' ' + (Get-Tail $r.Err 3)) } else { Pass $o }
     }
 
-    Check 'Orca 없는 PC: 로그인 없음 → 끝 코드 3 · 요약에 판정 못 함 까닭, 알림은 쉬운 말 하나(하루 한 번), --done 으로 비움(12-06 F-a~F-c)' {
-        foreach ($f in @('done-ids.txt', 'board-notify-day.txt')) { Remove-Item -LiteralPath (Join-Path $St $f) -Force -ErrorAction SilentlyContinue }
+    Check '옛 줄은 탭 대신 보고서로: 만든 지 30시간 넘은 남은 줄은 보내지 않고 그 밤 보고서에 「못 보낸 옛 줄 N개」(결정 요청은 다시 확인 필요), 같은 날 다시 0 · 0(12-06 지휘자)' {
+        # 고친 뒤 첫 밤에 며칠 묵은 결정 요청이 한꺼번에 지금 일처럼 들어가 쉬던 세션을 깨우던 것
+        $unit = Join-Path $Root 'unit_stale.py'
+        Write-Utf8 $unit (@'
+import contextlib, importlib.util, io, json, os, sys, time
+tools, root = sys.argv[1], sys.argv[2]
+os.environ['AGENT_HOME'] = root
+sys.path.insert(0, tools)
+spec = importlib.util.spec_from_file_location('bs', os.path.join(tools, 'board-send.py'))
+bs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bs)
+C = bs.C
+os.makedirs(C.STATE, exist_ok=True)
+os.makedirs(C.REPORTS, exist_ok=True)
+sent = []
+bs.find_tab = lambda name: ('h1', '', False)
+bs.send = lambda h, line: (sent.append(line) or (True, 'ok'))
+bs.orca_missing = lambda: False
+bs.time.sleep = lambda s: None
+pend = bs.pending_path('지휘자')
+def setp(lines, ages):
+    now = time.time()
+    with open(pend, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines) + '\n')
+    bs.save_at({'지휘자': {x: (now - a * 3600 if a is not None else None) for x, a in zip(lines, ages)}})
+def run(*args):
+    sys.argv = ['board-send.py', '--tab', '지휘자', *args]
+    with contextlib.redirect_stdout(io.StringIO()):  # main 의 「보냄 N줄」 은 결과 줄에 섞지 않음
+        return bs.main()
+r = {}
+# 옛 줄 14개(이틀 전, 결정 요청 10) + 새 줄 2개(3시간 전 남은 줄 1 · 이번 줄 1) → 탭에 2개, 보고서에 옛 줄 14
+old = [f'[결정 요청] 피드백 루프 옛 안 {i}' for i in range(10)] + [f'[알림판] 위험 | 피드백 루프 | 옛 위험 {i}' for i in range(4)]
+setp(old + ['[결정 요청] 피드백 루프 3시간 전 안'], [48] * 14 + [3])
+rpath = os.path.join(C.REPORTS, 'night.md')
+with open(rpath, 'w', encoding='utf-8') as f:
+    f.write('# 보고서\n')
+with open(bs.REPORT_RUN, 'w', encoding='utf-8') as f:
+    f.write('RUN-A\t' + rpath + '\n')
+os.environ['FEEDBACK_LOOP_RUN_ID'] = 'RUN-A'
+rc = run('--line', '[결정 요청] 피드백 루프 오늘 새 안')
+rep = open(rpath, encoding='utf-8').read()
+r['옛 14 + 새 2 → 탭 2 · 보고서 옛 줄 14'] = (rc == 0 and sent == ['[결정 요청] 피드백 루프 3시간 전 안', '[결정 요청] 피드백 루프 오늘 새 안']
+    and '못 보낸 옛 줄 14개' in rep and rep.count('· 다시 확인 필요 ·') == 10 and not os.path.exists(pend))
+# 같은 날 다시 돌리면 0 · 0
+os.environ['FEEDBACK_LOOP_RUN_ID'] = 'RUN-B'
+n0 = len(sent)
+rc = run('--pending-only')
+r['같은 날 다시 0 · 0'] = (rc == 0 and len(sent) == n0 and open(rpath, encoding='utf-8').read() == rep
+    and not [x for x in os.listdir(C.REPORTS) if x != 'night.md'])
+# 경계: 어젯밤 못 보낸 줄(25시간)은 다시 보냄, 31시간 · 만든 때 모름은 이 실행 보고서가 없어 reports/<오늘>-old-lines.md 로
+sent.clear()
+setp(['어젯밤 줄', '31시간 줄', '모르는 줄'], [25, 31, None])
+rc = run('--pending-only')
+fb = os.path.join(C.REPORTS, time.strftime('%F') + '-old-lines.md')
+fbt = open(fb, encoding='utf-8').read() if os.path.exists(fb) else ''
+r['25시간 보냄 · 31시간 · 모름 보고서'] = rc == 0 and sent == ['어젯밤 줄'] and '못 보낸 옛 줄 2개' in fbt and '만든 때 모름' in fbt
+# 이 판 전 줄(만든 때 기록 없음)은 줄 안 날짜로: 이틀 전 날짜는 옛 줄, 오늘 날짜는 보냄
+sent.clear()
+d2 = time.strftime('%F', time.localtime(time.time() - 2 * 86400))
+with open(pend, 'w', encoding='utf-8') as f:
+    f.write(f'[결정 요청] 피드백 루프 {d2} 안 1개\n[결정 요청] 피드백 루프 {time.strftime("%F")} 안 1개\n')
+bs.save_at({})
+rc = run('--pending-only')
+r['기록 없는 줄은 줄 안 날짜로'] = rc == 0 and sent == [f'[결정 요청] 피드백 루프 {time.strftime("%F")} 안 1개']
+# 못 보낸 줄은 만든 때를 그대로 둠(다음 밤에 나이가 이어짐)
+sent.clear()
+bs.send = lambda h, line: (False, '받지 않음')
+setp(['10시간 줄'], [10])
+before = bs.load_at()['지휘자']['10시간 줄']
+rc = run('--pending-only')
+r['못 보낸 줄 만든 때 유지'] = rc == 1 and bs.load_at().get('지휘자', {}).get('10시간 줄') == before
+# Orca 없는 PC: 거르지 않고 파일에만(키트 아침 지휘자가 다 알림), 만든 때는 남김. --done 은 만든 때도 비움
+bs.orca_missing = lambda: True
+setp(['이틀 전 줄'], [48])
+rc = run('--line', '새 줄')
+lines = [x for x in bs.read_lines(pend)]
+at = bs.load_at().get('지휘자', {})
+r['Orca 없는 PC 는 거르지 않음'] = rc == 4 and lines == ['이틀 전 줄', '새 줄'] and set(at) == {'이틀 전 줄', '새 줄'}
+sys.argv = ['board-send.py', '--done']
+with contextlib.redirect_stdout(io.StringIO()):
+    bs.main()
+r['--done 은 만든 때도 비움'] = not os.path.exists(bs.AT) and not os.path.exists(pend)
+print(('ok' if all(r.values()) else 'bad') + ' ' + ' · '.join(k + ' ' + ('1' if v else '0') for k, v in r.items()))
+'@)
+        try { $r = Invoke-Py @($unit, (Join-Path $Src 'tools'), (Join-Path $Root 'stale-home')) 60 } finally { Set-Env 'AGENT_HOME' ''; Set-Env 'FEEDBACK_LOOP_RUN_ID' '' }
+        $o = ([string]$r.Out).Trim()
+        if ($r.Code -ne 0 -or $o -notmatch '^ok ') { Fail ($o + ' ' + (Get-Tail $r.Err 3)) } else { Pass $o }
+    }
+
+    Check 'Orca 없는 PC: 로그인 없음 → 끝 코드 3 · 요약에 판정 못 함 까닭, 알림은 쉬운 말 하나(실행 한 번에 하나, 12-06 지휘자), --done 으로 비움(12-06 F-a~F-c)' {
+        foreach ($f in @('done-ids.txt', 'board-notify-run.txt')) { Remove-Item -LiteralPath (Join-Path $St $f) -Force -ErrorAction SilentlyContinue }
         $bsLog = Join-Path $St 'board-send.log'
         $n0 = @(Get-Lines $bsLog).Count
         $env:FEEDBACK_LOOP_FAKE_FAIL = 'login'
@@ -806,16 +974,28 @@ print(('ok' if not bad else 'bad') + ' 실패 까닭 ' + str(len(why)) + '꼴 ·
         if ($pend.Count -lt 2 -or $pend[0] -notmatch '^# .*--done') { Fail ('알림판 남은 줄: ' + ($pend -join ' / ')); return }
         if ((Read-Text (Join-Path $St 'board-pending.txt')) -match '결정 요청을 지휘자 탭에 못 보냄') { Fail '거짓 위험 줄'; return }
         $bs = Join-Path (Join-Path $AgentDir 'tools') 'board-send.py'
-        $null = Invoke-Py @($bs, '--line', '[알림판] 위험 | 피드백 루프 | 같은 날 둘째 줄 | 추천: 없음 | 답 전할 곳: 지휘자')
-        $null = Invoke-Py @($bs, '--notify')
-        if ((Get-Tail (Read-Text $bsLog) 1) -notmatch '오늘 화면 알림은 이미 띄움') { Fail ('같은 날 두 번째 알림: ' + (Get-Tail (Read-Text $bsLog) 1)); return }
+        # 알림은 실행 한 번에 하나(달력 날짜 아님, 12-06 지휘자): 같은 실행 번호로 또 부르면 안 띄우고, 낮에 손으로 돌린 뒤 밤 실행(다른 번호)은 띄움
+        $runId = (Read-Text (Join-Path $St 'board-notify-run.txt')).Trim()
+        if ($runId -notmatch '^\d{8}-\d{6}-\d+$') { Fail ('실행 번호가 안 남음: ' + $runId); return }
+        try {
+            $env:FEEDBACK_LOOP_RUN_ID = $runId
+            $null = Invoke-Py @($bs, '--line', '[알림판] 위험 | 피드백 루프 | 같은 실행 둘째 줄 | 추천: 없음 | 답 전할 곳: 지휘자')
+            $null = Invoke-Py @($bs, '--notify')
+            $same = Get-Tail (Read-Text $bsLog) 1
+            $env:FEEDBACK_LOOP_RUN_ID = '20991231-223000-1'
+            $null = Invoke-Py @($bs, '--line', '[알림판] 위험 | 피드백 루프 | 그날 밤 실행 새 줄 | 추천: 없음 | 답 전할 곳: 지휘자')
+            $null = Invoke-Py @($bs, '--notify')
+            $next = Get-Tail (Read-Text $bsLog) 1
+        } finally { Set-Env 'FEEDBACK_LOOP_RUN_ID' '' }
+        if ($same -notmatch '이번 실행 화면 알림은 이미 띄움') { Fail ('같은 실행 두 번째 알림: ' + $same); return }
+        if ($next -notmatch '화면 알림 하나\(새 줄 1\)') { Fail ('다른 실행(같은 날) 알림이 사라짐: ' + $next); return }
         $h0 = @(Get-Lines (Join-Path $St 'board-pending-handled.log')).Count
         $want = @(Get-Lines (Join-Path $St 'board-pending.txt')).Count - 1 + [Math]::Max(0, @(Get-Lines (Join-Path $St 'board-pending-지휘자.txt')).Count - 1)
         $d = Invoke-Py @($bs, '--done')
         $left = @(Get-ChildItem -LiteralPath $St -Filter 'board-pending*.txt' -ErrorAction SilentlyContinue).Count
         $moved = @(Get-Lines (Join-Path $St 'board-pending-handled.log')).Count - $h0
         if ($d.Code -ne 0 -or $left -ne 0 -or $moved -ne $want) { Fail ('--done: 끝 코드 ' + $d.Code + ', 남은 파일 ' + $left + ', 옮긴 줄 ' + $moved + '/' + $want); return }
-        Pass ('끝 코드 3, 알림 하나(' + ($notes[0] -replace '^.*화면 알림 하나\(새 줄 \d+\): ', '').Substring(0, 20) + '…), 같은 날 둘째 알림 안 띄움, --done 으로 ' + $moved + '줄 옮김')
+        Pass ('끝 코드 3, 알림 하나(' + ($notes[0] -replace '^.*화면 알림 하나\(새 줄 \d+\): ', '').Substring(0, 20) + '…), 같은 실행 둘째 알림 안 띄움 · 같은 날 다른 실행은 띄움, --done 으로 ' + $moved + '줄 옮김')
     }
 
     # ── 작업 스케줄러로 실제 실행 ───────────────────────────────────────
