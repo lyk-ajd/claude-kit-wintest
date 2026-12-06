@@ -347,7 +347,7 @@ print(('ok' if ok else 'bad') + ' 목록 없음 ' + str(before) + ' → 따로 �
 
     Check '키트 설치 꼴(윈도우): Git Bash 로 계정 목록을 보이고, 「넣지 않음」으로 고른 계정을 echo >> 로 적으면 밤 실행이 그 계정 대화를 안 읽음' {
         $gb = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
-        if (-not $IsWin) { Skip '윈도우가 아님' }
+        if (-not $OnWin) { Skip '윈도우가 아님' }
         elseif (-not (Test-Path $gb)) { Skip ('Git Bash 없음: ' + $gb) }
         else {
             $unit = Join-Path $Root 'unit_kitskip.py'
