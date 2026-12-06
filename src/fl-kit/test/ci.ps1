@@ -664,7 +664,7 @@ except subprocess.TimeoutExpired:
         if ($pBoard -match '결정 요청을 지휘자 탭에 못 보냄') { Fail 'Orca 없는 PC 인데 거짓 위험 줄이 알림판 남은 줄에 생김'; return }
         if ((@(Get-Lines (Join-Path $St 'board-pending-지휘자.txt')))[0] -notmatch '^# .*--done') { Fail '남은 줄 첫 줄에 비우는 안내(--done)가 없음'; return }
         $bs = @(Get-Lines (Join-Path $St 'board-send.log') | Where-Object { $_ -match '화면 알림 하나' })
-        if ($bs.Count -ne 1 -or $bs[0] -notmatch '고칠 안 2개, 지휘자 탭에서 물어볼게요') { Fail ('화면 알림: ' + ($bs -join ' / ')); return }
+        if ($bs.Count -ne 1 -or $bs[0] -notmatch '고칠 안 2개, 일을 맡기는 폴더에서 Claude 를 열고 첫 말을 하면 물어볼게요') { Fail ('화면 알림: ' + ($bs -join ' / ')); return }
         Pass ('가짜 claude ' + $calls.Count + '번(' + ($phases -join ' ') + '), 안 P1 · P2, Orca 없음 → 결정 요청은 남은 줄에만 · 거짓 위험 0 · 알림 하나')
     }
 
@@ -760,12 +760,30 @@ want = {R('11-30 정정 · 불만 3건, 규칙 고칠 안 0개(지켜지지않�
         R('11-30 따로 두기로 하신 계정(1a2b3c4d, 5e6f7a8b)이 평소 쓰는 계정과 대화를 같은 곳에 저장하고 있어서, 밤 되짚기가 그 대화도 읽고 있어요'): '따로 두기로 하신 계정의 대화를 밤 되짚기가 읽고 있어요',
         R('11-30 따로 두기로 적어 두신 줄 중 맞는 계정이 없는 줄이 있어요(deadbeef). 빼려던 계정 대화가 지금 읽히고 있을 수 있어요'): '따로 두기 목록에 맞는 계정이 없는 줄이 있어요',
         R('11-30 판정 못 함 3건(모델 부르기 실패: 로그인 필요), 정정 · 불만 · 고칠 안은 다음 밤에 다시 봄. 따로 두기로 하신 계정(1a2b3c4d)이 평소 쓰는 계정과 대화를 같은 곳에 저장하고 있어서, 밤 되짚기가 그 대화도 읽고 있어요'):
-            '판정 못 함 3건(모델 부르기 실패: 로그인 필요), 따로 두기로 하신 계정의 대화를 밤 되짚기가 읽고 있어요'}
+            '판정 못 함 3건(모델 부르기 실패: 로그인 필요), 따로 두기로 하신 계정의 대화를 밤 되짚기가 읽고 있어요',
+        R('12-10 판정 못 함 지침 기억 1개(모델 부르기 실패: 로그인 필요), 정정 · 불만 · 고칠 안은 다음 밤에 다시 봄'): '판정 못 함 지침 기억 1개(모델 부르기 실패: 로그인 필요)',
+        R('12-06 22:41 규칙 고칠 안 결정 요청을 지휘자 탭에 못 보냄(state/board-pending-지휘자.txt 에 남아 다음 밤에 다시 보냄)'): '고칠 안을 전하지 못했어요',
+        R('같은 날 둘째 줄, 지휘자가 state/board-send.log 확인'): '어젯밤 되짚기에서 살펴볼 일이 생겼어요',
+        R('12-06 새 꼴 위험. 둘째 문장'): '새 꼴 위험'}
 bad += [l for l, w in want.items() if bs.plain(l) != w]
 both = bs.notice_body(['[결정 요청] 피드백 루프 11-30 규칙 고칠 안 1개'], [list(want)[0]])
 if not both.startswith('고칠 안 1개가 있고, 어젯밤 되짚기가'):
     bad.append(both)
-print(('ok' if not bad else 'bad') + ' 실패 까닭 ' + str(len(why)) + '꼴 · 알림 문구 ' + str(len(want) + 1) + '꼴' + ('' if not bad else ': ' + ' / '.join(bad)))
+# Orca 없는 PC 사람에게는 지휘자 탭 · 알림판 · Orca 가 없다: 알림 세 꼴 어디에도 그 낱말 없이, 일을 맡기는 폴더로 안내(12-06 지휘자, 키트 합치기)
+asks = ['[결정 요청] 피드백 루프 11-30 규칙 고칠 안 2개']
+forms = [bs.notice_body(asks, []), both, bs.notice_body([], list(want)[:2])]
+bad += [f for f in forms if any(w in f for w in ('Orca', '지휘자', '알림판')) or '일을 맡기는 폴더에서 Claude 를 열고 첫 말을 하면' not in f]
+# 모델 부르기가 모두 실패했는데 failed · undecided 가 0 인 밤(대화 없이 지침 기억만 본 밤 등)도 위험 줄을 낸다(12-06 지휘자)
+spec = importlib.util.spec_from_file_location('nightly', os.path.join(sys.argv[1], 'nightly.py'))
+N = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(N)
+mf_ctx = {'msgs': [], 'res': {}, 'cls': {}, 'cost': {'w': 0, 'cap': 1e6, 'n': 1, 'secs': 1, 'stopped': False},
+          'extra': {'failed': 0, 'undecided': 0, 'model_fail': {'n': 0, 'mems': 2, 'why': '로그인 필요'}}}
+mrep, mboard, _ = N.render_report('2026-12-10', mf_ctx, False)
+if '판정 못 함 지침 기억 2개(모델 부르기 실패: 로그인 필요)' not in mboard or '판정 못 함 0건' in mrep:
+    bad.append('기억만 본 밤 위험 줄: ' + (mboard[:80] or '없음'))
+print(('ok' if not bad else 'bad') + ' 실패 까닭 ' + str(len(why)) + '꼴 · 위험 줄 쉬운 말 ' + str(len(want)) + '꼴 · 알림 ' + str(len(forms)) + '꼴(지휘자 · 알림판 · Orca 낱말 0) · 기억만 본 밤 위험 줄 있음'
+      + ('' if not bad else ': ' + ' / '.join(bad)))
 '@)
         $r = Invoke-Py @($unit, (Join-Path $Src 'tools')) 60
         $o = ([string]$r.Out).Trim()
@@ -784,7 +802,7 @@ print(('ok' if not bad else 'bad') + ' 실패 까닭 ' + str(len(why)) + '꼴 ·
         $notes = @(Get-Lines $bsLog | Select-Object -Skip $n0 | Where-Object { $_ -match '화면 알림 하나' })
         if ($r.Code -ne 3) { Fail ('끝 코드 ' + $r.Code + ': ' + (Get-Tail $log 3)); return }
         if ($board -notmatch '판정 못 함 \d+건\(모델 부르기 실패: 로그인 필요\)') { Fail ('알림판 줄: ' + $board); return }
-        if ($notes.Count -ne 1 -or $notes[0] -notmatch '판정 못 함 \d+건\(모델 부르기 실패: 로그인 필요\)\. Orca 가 없어 알림판에 못 보냈어요' -or $notes[0] -match 'Errno|orca 실행|\[알림판\]') { Fail ('화면 알림: ' + ($notes -join ' / ')); return }
+        if ($notes.Count -ne 1 -or $notes[0] -notmatch '판정 못 함 \d+건\(모델 부르기 실패: 로그인 필요\)\. 일을 맡기는 폴더에서 Claude 를 열고 첫 말을 하면 자세히 알려 드려요' -or $notes[0] -match 'Errno|orca 실행|\[알림판\]' -or ($notes[0] -replace '^.*화면 알림 하나\(새 줄 \d+\): ', '' -replace ' · 맥 알림 rc \d+$', '') -match 'Orca|지휘자|알림판') { Fail ('화면 알림: ' + ($notes -join ' / ')); return }
         if ($pend.Count -lt 2 -or $pend[0] -notmatch '^# .*--done') { Fail ('알림판 남은 줄: ' + ($pend -join ' / ')); return }
         if ((Read-Text (Join-Path $St 'board-pending.txt')) -match '결정 요청을 지휘자 탭에 못 보냄') { Fail '거짓 위험 줄'; return }
         $bs = Join-Path (Join-Path $AgentDir 'tools') 'board-send.py'

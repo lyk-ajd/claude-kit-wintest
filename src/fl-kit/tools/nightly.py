@@ -561,10 +561,13 @@ def render_report(day, ctx, dry):
     rate = f'{len(conf) / len(msgs) * 100:.0f}%' if msgs else '0%'
     # 알림판 종류(지휘자 docs/inbox.md 2절): 이 에이전트는 위험만 보낸다(안은 지휘자 탭, 안 0 밤은 run.log 에만).
     # 판정 · 원인 단계 실패 · 미판정 · 상한이면 위험(로그인 만료처럼 모두 실패해도 rc 0 이라 여기서 드러내야 함, 11-21 작업 끝 검토)
-    trouble = extra.get('classify_failed') or extra.get('failed') or extra.get('undecided') or cost.get('stopped')
-    fix = '지휘자가 state/nightly.log 확인. 못 본 것은 다음 밤에 다시 봄'
-    # 모델 부르기가 모두 실패한 밤(로그인 만료 등)은 「0건 · 0개」만 보면 왜 위험인지 몰라 까닭을 요약에 넣는다(키트 Orca 없는 맥 시험)
+    # 모델 부르기가 모두 실패한 밤(로그인 만료 등)은 「0건 · 0개」만 보면 왜 위험인지 몰라 까닭을 요약에 넣는다(키트 Orca 없는 맥 시험).
+    # 대화 없이 지침 기억만 본 밤도 위험으로 올린다: 지금은 원인 단계 실패가 failed 로 잡히지만, 거기 안 잡히는 길이 생겨도 알림판 줄이 비지 않게
     mf = extra.get('model_fail')
+    trouble = extra.get('classify_failed') or extra.get('failed') or extra.get('undecided') or cost.get('stopped') or mf
+    fix = '지휘자가 state/nightly.log 확인. 못 본 것은 다음 밤에 다시 봄'
+    # 무엇을 못 봤는지: 메시지 N건, 없으면 지침 기억 N개(괄호를 겹치지 않게, 보고서 줄이 「0건」이 되지 않게)
+    mf_what = (f' {mf["n"]}건' if mf['n'] else f' 지침 기억 {mf["mems"]}개' if mf['mems'] else '') if mf else ''
     if mf:
         fix = ('지휘자가 사용자에게 Claude 다시 로그인을 부탁(터미널에서 claude 를 열고 /login). 못 본 메시지는 다음 밤에 다시 봄'
                if mf['why'] == '로그인 필요' else fix)
@@ -589,8 +592,7 @@ def render_report(day, ctx, dry):
     summary = (f'{day} 정정 · 불만 {len(conf)}건, 규칙 고칠 안 {len(props)}개'
                f'(지켜지지않음 {kinds.get("지켜지지않음", 0)} · 규칙없음 {kinds.get("규칙없음", 0)})')
     if mf:
-        summary = (f'{day} 판정 못 함 ' + (f'{mf["n"]}건' if mf['n'] else f'(지침 기억 {mf["mems"]}개)')
-                   + f'(모델 부르기 실패: {mf["why"]}), 정정 · 불만 · 고칠 안은 다음 밤에 다시 봄')
+        summary = f'{day} 판정 못 함{mf_what}(모델 부르기 실패: {mf["why"]}), 정정 · 불만 · 고칠 안은 다음 밤에 다시 봄'
     # 따로 두기로 한 계정이 평소 계정과 대화를 같은 곳에 저장하면 그 대화를 못 빼고 밤 실행 계정으로 넘긴다: 사용자가 고른 경계라 위험으로 올림.
     # 따로 두기 목록 줄이 어느 계정과도 안 맞으면(오타 · 둘 이상과 맞는 짧은 앞부분) 빼려던 계정이 읽히고 있을 수 있어 같이 올림.
     # 사람이 읽는 줄이라 경로 · 링크 · 키트 결정 번호 없이 쉬운 말로, 추천은 예 · 아니오로 답할 물음. 예일 때 할 일은 키트 global.md (차)
@@ -612,7 +614,7 @@ def render_report(day, ctx, dry):
          f'- 원인: 지켜지지않음 {causes.get("지켜지지않음", 0)} · 규칙없음 {causes.get("규칙없음", 0)} · 방향틀림 {causes.get("방향틀림", 0)}',
          f'- 비용: 가중 {cost["w"] / 1e6:.2f}M (상한 {cost["cap"] / 1e6:.1f}M) · 호출 {cost["n"]}번 · {cost["secs"] / 60:.0f}분' +
          (' · **상한에 걸려 남은 메시지는 다음 밤으로**' if cost.get('stopped') else ''),
-         *([f'- **판정 못 함 {mf["n"]}건: 모델 부르기가 모두 실패({mf["why"]}), 다음 밤에 다시 봄**'] if mf else
+         *([f'- **판정 못 함{mf_what}: 모델 부르기가 모두 실패({mf["why"]}), 다음 밤에 다시 봄**'] if mf else
            [f'- 판정 못 한 메시지 {extra["undecided"]}건: 다음 밤에 다시 봄'] if extra.get('undecided') else []),
          *([f'- 버린 안 {extra["dropped"]}개: 규칙 파일(CLAUDE.md · ~/.claude/docs/*.md)이 아닌 곳을 고치자는 안(state/nightly.log)'] if extra.get('dropped') else []),
          *([f'- 버린 안 {extra["loosen"]}개: 권한 · 승인 · 비밀값을 느슨하게 하는 안(이 루프로 내지 않음, 필요하면 사람이 직접 씀, state/nightly.log)'] if extra.get('loosen') else []),

@@ -258,7 +258,7 @@ def plain(line):
     t = parts[2] if len(parts) > 2 else line
     t = re.sub(r'^(\d{4}-)?\d{2}-\d{2}( \d{2}:\d{2})? ', '', t)
     out = []
-    m = re.search(r'판정 못 함 .*?\(모델 부르기 실패: [^)]*\)', t)
+    m = re.search(r'판정 못 함.*?\(모델 부르기 실패: [^)]*\)', t)
     w = re.search(r'저녁 일괄 실패\(([^)]*)\)', t)
     if m:
         out.append(m.group(0))
@@ -271,15 +271,19 @@ def plain(line):
     if '맞는 계정이 없는 줄' in t:
         out.append('따로 두기 목록에 맞는 계정이 없는 줄이 있어요')
     if '결정 요청을 지휘자 탭에 못 보냄' in t:
-        out.append('고칠 안을 지휘자 탭에 못 보냈어요')
-    return ', '.join(out) if out else t.split('. ')[0][:80]
+        out.append('고칠 안을 전하지 못했어요')
+    if out:
+        return ', '.join(out)
+    first = t.split('. ')[0][:80]  # 모르는 꼴: 그 사람에게 없는 낱말 · 파일 이름이 섞였으면 일반 말로(작업 끝 검토)
+    return '어젯밤 되짚기에서 살펴볼 일이 생겼어요' if re.search(r'지휘자|알림판|Orca|orca|state/|\.txt|\.log|rc \d', first) else first
 
 
 def notice_body(asks, risks):
-    """Orca 없는 PC 의 화면 알림 한 줄(기술 글 없이)."""
+    """Orca 없는 PC 의 화면 알림 한 줄(기술 글 없이). 그 사람에게는 지휘자 탭 · 알림판 · Orca 가 없고
+    키트 마무리 보고가 「데스크톱 앱 Code 탭에서 지휘자 폴더(일을 맡기는 폴더)를 골라 시작」으로 안내하니 그 말로."""
     n = sum(int(m) for x in asks for m in re.findall(r'(?:고칠 안|아니오였던 안) (\d+)개', x))
     if asks and not risks:
-        return f'고칠 안 {n}개, 지휘자 탭에서 물어볼게요'
+        return f'고칠 안 {n}개, 일을 맡기는 폴더에서 Claude 를 열고 첫 말을 하면 물어볼게요'  # 지휘자는 하루 첫 메시지 때 묻는다(키트 지휘자 절)
     gs = []
     for r in risks:
         g = plain(r)
@@ -287,8 +291,8 @@ def notice_body(asks, risks):
             gs.append(g)
     g = ', '.join(gs)
     if asks:
-        return f'고칠 안 {n}개가 있고, {g}. 지휘자 탭에 첫 말을 하면 알려 드려요'
-    return g + '. Orca 가 없어 알림판에 못 보냈어요. 지휘자 탭에 첫 말을 하면 알려 드려요'
+        return f'고칠 안 {n}개가 있고, {g}. 일을 맡기는 폴더에서 Claude 를 열고 첫 말을 하면 자세히 알려 드려요'
+    return g + '. 일을 맡기는 폴더에서 Claude 를 열고 첫 말을 하면 자세히 알려 드려요'
 
 
 def notify_new():
