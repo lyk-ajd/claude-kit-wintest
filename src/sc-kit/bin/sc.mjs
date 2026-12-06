@@ -29,7 +29,8 @@ import { basename, join, resolve } from 'node:path';
 import { P, KEY_FILE, STATE, ensureDirs, writeJson, writeBytes, readJson, jsonFiles, newId, stateRel, ID_RE, TS_RE } from '../bot/lib/store.mjs';
 import { checkRequest, cmdHash, decisionOk, readKey, saidOf, showHidden, signed, startsWithAbsCd, textOk } from '../bot/lib/approve.mjs';
 import { addSecret, findSecret, findPii, MAX_NOTICE, MAX_DETAIL } from '../bot/lib/text.mjs';
-import { todoGaps, sendAwayOf, TODO_SHAPE, userOnlyGap } from '../bot/lib/todo.mjs';
+import { todoGaps, sendAwayOf, TODO_SHAPE, userOnlyGap, pastBtn } from '../bot/lib/todo.mjs';
+import { stepsGap, stepsOkProblem, STEPS_SHAPE } from '../bot/lib/steps.mjs';
 import { checkImage, imageType, sha256, MAX_IMAGE, MAX_IMAGES } from '../bot/lib/image.mjs';
 import { allowOf, checkChoices, checkVoice, guideFor, jargonOf, missingTargets, needsAnswer, slackSendOf, SLACK_SEND_ERR, splitDetail, targetsOf, userShareOf } from '../bot/lib/voice.mjs';
 import { LONG_SENTENCE, longSentences } from '../bot/lib/tidy.mjs';
@@ -50,6 +51,10 @@ const USAGE = `쓰는 법:
   sc show <스레드>
   sc verify <승인 번호 | 받은 글 파일>          (「맞음」일 때만 따름. 승인 번호는 승인 줄이 이 탭에 온 뒤 한 번만 「맞음」, 출력은 자르지 말고 그대로 보기)
   (say · ask · notify · take · pass · goal new) --topic "<목표 이름, 30자 안>"   스레드 이름 「종류 · 목표」. 한 목표 동안 같은 말(세부 단계마다 바꾸지 않음)
+  (say · ask · notify · pass · goal new) --steps-ok "<까닭>"   사용자 할 일 안내 꼴 검사가 헛걸렸을 때만 넘김(까닭은 봇 기록에 남음)
+사용자가 직접 할 일을 번호 단계로 쓰면: 단계가 둘 이상이면 단계보다 앞에 전체 그림 줄(「전체 그림: A → B → C」), 첫 단계에 위치(https 주소 · 코드 칸 ·
+  「단추 · 메뉴 이름」 · 「위치: …」) · 왜(「왜: 안 하면 어떻게 되는지」), 글 어딘가에 끝나면 남길 말(「끝나면 여기에 「했어」라고만 남겨 주세요」).
+  빠지면 sc · 봇이 올리지 않고 빠진 것을 돌려줘요. 둘째 단계 뒤는 이름만 써도, 자세히 써도 돼요
 슬랙은 사용자와 지휘자의 1:1 대화: 사용자에게 새 글을 낼 수 있는 탭은 지휘자 탭 · 지휘자 - 알림 탭뿐이에요.
   일 하나 = 스레드 하나: 같은 목표의 글은 처음 연 스레드에 이어 달려요(--thread · --topic · --from 이 같으면). 새 글은 --new 로 새 목표일 때만.
   슬랙에 묻는 것은 사용자 몫만(운영 반영(main · 운영 브랜치 머지, 운영 배포, 운영 DB) · 강제 push · 브랜치 지우기 · 태그 · 남이 연 PR · 돈 · 남에게 나감(슬랙 메시지는 빼고, 그건 묻지도 않음) · 되돌릴 수 없는 삭제 · 규칙 · 설정 · 로그인 · 비밀값 · 기기 조작).
@@ -175,7 +180,7 @@ function form(text, what) {
 // 받는 그대로 따라 할 수 있는 꼴(todo.mjs).
 //   할 일은 어디서 · 무엇을 · 「제가 대신 못 하는 까닭」 · 명령 칸까지, 다른 글은 「지휘자 탭에서 찾아」 꼴만 막음. 지휘자 탭 글도 봄. 봇도 알림판 글을 다시 봄
 //   SC_FOLLOW_CHECK=0 은 시험 전용(옛 꼴 할 일로 다른 기능을 보는 시험)
-function followGate(text, kind, what, { buttons = true, choices = [] } = {}) {
+function followGate(text, kind, what, { buttons = true, choices = [], stepsOk = '' } = {}) {
   if (process.env.SC_FOLLOW_CHECK === '0') return;
   // 지휘자가 사용자에게 무엇을 해 달라는 질문(다시 쓴 질문 포함)은 「사용자만: <까닭>」 줄이 있어야. 다른 탭 질문은 지휘자가 다시 쓸 때 봄
   if (kind === 'question' && COND) {
@@ -183,12 +188,32 @@ function followGate(text, kind, what, { buttons = true, choices = [] } = {}) {
     if (g) fail(`${what}: ${g}. 아무것도 올리지 않았어요`);
   }
   if (kind === '할 일') {
-    const gaps = todoGaps(text, { cond: COND, buttons });
+    const gaps = todoGaps(text, { cond: COND, buttons, stepsOk: !!stepsOk });
     if (gaps.length) fail(`${what}이 받는 그대로 따라 할 수 있는 꼴이 아니라 올리지 않았어요. 고쳐서 다시 내 주세요.\n${gaps.map((g) => `- ${g}`).join('\n')}\n\n할 일 꼴(코드 칸은 할 일에서만 「붙여 넣을 명령」 칸, 봇이 바로 아래에 명령만 든 글로 한 번 더 올려요):\n${TODO_SHAPE}`);
     return;
   }
   const away = sendAwayOf(text, { cond: COND });
   if (away) fail(`${what}에 「${away}」: 다른 곳에서 찾게 하는 말이에요. 사용자는 슬랙만 보고 해요. 할 일과 붙여 넣을 명령은 글 안에 다 넣어 주세요(명령이 필요한 사용자 일은 「할 일」 알림으로, 코드 칸에 명령)`);
+  if (!stepsOk) stepsGate(text, what, { kind, cond: COND, doneButton: (choices || []).some(pastBtn), buttons: choices || [] });
+}
+const stepsOkSaid = (what, stepsOk, where = '봇 기록') => {
+  if (stepsOk && process.env.SC_FOLLOW_CHECK !== '0') console.error(`알림: ${what}의 할 일 안내 꼴 검사(전체 그림 → 한 단계씩)를 넘겼어요(--steps-ok 「${stepsOk}」). ${where}에 남아요`);
+};
+// 사용자가 직접 할 일 안내 꼴(쓰는 쪽 기억에만 맡기지 않고 봇이 잡음,
+//   steps.mjs): 글 속 사용자 할 일 번호 단계에 전체 그림 · 첫 단계 위치 · 왜 · 끝나면 남길 말이 있어야 올림. 헛걸림이면 --steps-ok "<까닭>"(봇 기록에 남음)
+function stepsGate(text, what, opts) {
+  if (process.env.SC_FOLLOW_CHECK === '0') return;
+  const g = stepsGap(text, opts);
+  if (g) fail(`${what}: ${g}. 아무것도 올리지 않았어요\n\n전체 그림 → 한 단계씩 꼴(첫 단계만 자세히, 뒤 단계는 이름만 써도 되고 자세히 써도 돼요):\n${STEPS_SHAPE}`);
+}
+// --steps-ok "<까닭>": 100자 안 한 줄, 비밀값 · 개인정보 꼴 없이
+function stepsOkOf(args) {
+  const v = opt(args, '--steps-ok');
+  if (v === undefined) return '';
+  const p = stepsOkProblem(v);
+  if (p) fail(p);
+  if (findSecret(v) || findPii(v)) fail('--steps-ok 까닭에 비밀값 · 개인정보 꼴이 있어 올리지 않음');
+  return v.trim();
 }
 
 // 봇이 도는지: 워커가 나가는 칸을 볼 때마다(3초) state/beat 를 고쳐 쓴다. 1분 넘게 그대로면 꺼졌거나 켜졌다 죽기를 되풀이하는 것으로 보고
@@ -280,7 +305,10 @@ async function say(ts, args) {
   form(body, sort === 'result' ? '결과 글' : sort === 'question' ? '질문' : '글');
   const topic = topicOf(args);
   if (sort === 'result' && !COND) for (const w of resultGaps(body)) console.error(`알림: 결과 글에 ${w}`);
-  if (sort === 'result' || sort === 'question') followGate(body, sort, sort === 'result' ? '결과 글' : '질문', { choices: choicesOf(args, sort === 'question') || [] });
+  const stepsOk = stepsOkOf(args);
+  if (sort === 'result' || sort === 'question') followGate(body, sort, sort === 'result' ? '결과 글' : '질문', { choices: choicesOf(args, sort === 'question') || [], stepsOk });
+  // 지휘자 탭 메모는 슬랙에 올라감: 할 일 안내 꼴도 봄
+  if (sort === 'note' && COND && !stepsOk) stepsGate(body, '글', { kind: 'note', cond: COND });
   if (sort === 'result') voice(body, '끝', '결과 글');
   else if (sort === 'question') voice(body, '질문', '질문');
   else voice(body, '진행', sort === 'progress' ? '진행 글' : '글', { warnOnly: true });
@@ -288,7 +316,8 @@ async function say(ts, args) {
   const images = await takeImages(id, opts(args, '--image'), sort);
   ensureDirs();
   const file = join(P.outbox(), `${Date.now()}-${id}.json`);
-  writeJson(file, { id, kind: 'say', sort, thread: ts, body, ...(images ? { images } : {}), ...(args.includes('--no-buttons') ? { buttons: false } : {}), ...(choices ? { choices } : {}), ...(sort === 'question' && args.includes('--user-share') ? { userShare: true } : {}), ...topic, ...sidOf(), tab: process.env.ORCA_TERMINAL_HANDLE || '', cwd: process.cwd(), created: Date.now() });
+  if (sort !== 'progress' && sort !== 'note' || COND) stepsOkSaid(sort === 'result' ? '결과 글' : sort === 'question' ? '질문' : '글', stepsOk);
+  writeJson(file, { id, kind: 'say', sort, thread: ts, body, ...(images ? { images } : {}), ...(args.includes('--no-buttons') ? { buttons: false } : {}), ...(choices ? { choices } : {}), ...(sort === 'question' && args.includes('--user-share') ? { userShare: true } : {}), ...(stepsOk ? { stepsOk } : {}), ...topic, ...sidOf(), tab: process.env.ORCA_TERMINAL_HANDLE || '', cwd: process.cwd(), created: Date.now() });
   const r = await waitItem(id, () => readJson(join(P.outboxDone(), `${id}.json`)) || readJson(join(P.outboxFailed(), `${id}.json`)) || (readJson(file)?.held ? { held: true } : null));
   const word = sort === 'result' ? '결과' : '질문';
   if (!r && (sort === 'result' || sort === 'question')) return console.log(`대기열에 둠(${waitWhy}): ${id}. 지휘자 탭이 아닌 곳의 ${word} 글은 봇이 받아 두고 지휘자 탭에 알려요(지휘자는 sc show ${ts} 로 보고 지휘자 말로 다시 써서 sc pass ${ts} ${id} --as <글> 로 올림)`);
@@ -356,7 +385,9 @@ async function notify(kindArg, args) {
     slackGate({ text, ask: true }, true); // 말투 안내보다 먼저(할 것 줄을 붙인 뒤에도 한 번 더 봄)
     voice(text, kind, '알림판 글');
     form(text, '알림판 글');
-    followGate(text, kind, '알림판 글', { buttons: !args.includes('--no-buttons') });
+    const stepsOk = stepsOkOf(args);
+    if (stepsOk) o.stepsOk = stepsOk;
+    followGate(text, kind, '알림판 글', { buttons: !args.includes('--no-buttons'), stepsOk });
     for (const k of ['--from', '--to']) {
       const v = opt(args, k);
       if (v === undefined) continue;
@@ -418,6 +449,7 @@ async function notify(kindArg, args) {
     }
   }
   ensureDirs();
+  stepsOkSaid('알림판 글', o.stepsOk || '');
   writeJson(join(P.outbox(), `${Date.now()}-${o.id}.json`), o);
   const r = await waitItem(o.id, () => readJson(join(P.outboxDone(), `${o.id}.json`)) || readJson(join(P.outboxFailed(), `${o.id}.json`)));
   if (!r) return console.log(`대기열에 둠(${waitWhy}, 봇이 다시 돌면 올림): ${o.id}`);
@@ -506,6 +538,9 @@ async function ask(ts, args) {
   const miss = cmd !== undefined ? missingTargets(cmd, `${what || ''}\n${splitDetail(detail).main}`, { cwd: process.cwd() }) : [];
   form(what, '--what');
   form(detail, '설명');
+  // 카드 설명 속 사용자 할 일 단계도 전체 그림 → 한 단계씩. 끝나면 남길 말은 카드 단추가 대신
+  const stepsOk = stepsOkOf(args);
+  if (!stepsOk) stepsGate(`${what || ''}\n${detail}`, '승인 설명', { kind: 'ask', doneButton: true });
   if (miss.length) fail(`명령이 닿는 곳 「${miss.join(' · ')}」이 --what · 설명에 없어요. 사용자가 어디에 하는 일인지 알고 누를 수 있게 쉬운 말 부분에 그 이름을 적어 주세요(예: 「개인 GitHub 계정 gagye-team 의 저장소 shop-app」)`);
   if (VOICE) {
     const allow = allowOf(targets);
@@ -513,8 +548,9 @@ async function ask(ts, args) {
     if (j.length) fail(`--what 에 ${j[0].what} 「${j[0].hit}」이 있어요. 무엇을 승인하는지 쉬운 말 한 줄로 쓰고, 명령 · 경로는 --cmd · 설명의 「## 자세한 내용」 아래로 옮겨 주세요`);
     if (detail) voice(detail, '승인', '설명', { first: false, allow });
   }
+  stepsOkSaid('승인 설명', stepsOk, '승인 요청 기록 · 봇 기록');
   const now = Date.now();
-  const q = { id: newId(), status: 'pending', thread: fresh ? '' : ts, ...(fresh ? { newThread: true } : {}), tab, what: what || '', created: now, expires: now + ttl * 60000, detail, ...topicOf(args), ...sidOf(), ...(replaces ? { replaces } : {}) };
+  const q = { id: newId(), status: 'pending', thread: fresh ? '' : ts, ...(fresh ? { newThread: true } : {}), tab, what: what || '', created: now, expires: now + ttl * 60000, detail, ...topicOf(args), ...sidOf(), ...(replaces ? { replaces } : {}), ...(stepsOk ? { stepsOk } : {}) };
   // 명령 앞에 지금 폴더로 가는 cd 를 붙여 승인한다(세션이 다른 폴더에서 실행해도 같은 글자면 맞음, 운영 검토)
   let run = cmd;
   if (cmd !== undefined && !startsWithAbsCd(cmd)) {
@@ -672,14 +708,16 @@ async function pass(ts, rid, args = []) {
   checkBody(body, '지휘자 글');
   form(body, '지휘자 글');
   voice(body, r0.sort === 'question' ? '질문' : '끝', r0.sort === 'question' ? '질문' : '결과 글');
-  followGate(body, r0.sort, '지휘자 글', { choices: choicesOf(args, r0.sort === 'question') || [] });
+  const stepsOk = stepsOkOf(args);
+  followGate(body, r0.sort, '지휘자 글', { choices: choicesOf(args, r0.sort === 'question') || [], stepsOk });
   const choices = choicesOf(args, r0.sort === 'question');
   slackGate({ text: body, ask: true, choices: choices || [] });
   if (r0.sort === 'question') shareGate(body, args);
   ensureDirs();
   const id = newId();
   const imgs = Array.isArray(r0.images) && r0.images.length ? { images: r0.images } : {};
-  writeJson(join(P.outbox(), `${Date.now()}-${id}.json`), { id, kind: 'say', sort: r0.sort, thread: ts, body, as: r0.id, ...imgs, ...(args.includes('--no-buttons') ? { buttons: false } : {}), ...(choices ? { choices } : {}), ...(r0.sort === 'question' && args.includes('--user-share') ? { userShare: true } : {}), ...topicOf(args), ...sidOf(), tab, cwd: process.cwd(), created: Date.now() });
+  stepsOkSaid('지휘자 글', stepsOk);
+  writeJson(join(P.outbox(), `${Date.now()}-${id}.json`), { id, kind: 'say', sort: r0.sort, thread: ts, body, as: r0.id, ...imgs, ...(args.includes('--no-buttons') ? { buttons: false } : {}), ...(choices ? { choices } : {}), ...(r0.sort === 'question' && args.includes('--user-share') ? { userShare: true } : {}), ...(stepsOk ? { stepsOk } : {}), ...topicOf(args), ...sidOf(), tab, cwd: process.cwd(), created: Date.now() });
   const d = await waitItem(id, () => readJson(join(P.outboxDone(), `${id}.json`)) || readJson(join(P.outboxFailed(), `${id}.json`)));
   if (!d) return console.log(`대기열에 둠(${waitWhy}, 봇이 다시 돌면 올림): 지휘자 글(${w} ${r0.id} 대신)`);
   if (d.error) fail(`봇이 올리지 못함: ${d.error}`, 1);
@@ -708,13 +746,17 @@ async function goal(op, args) {
       const pii = findPii(text);
       if (pii) fail(`글에 개인정보 꼴(${pii})이 있어 올리지 않음`);
     }
-    o = { id, kind: 'goal', op: 'new', topic, ...(text ? { text } : {}) };
+    // 첫 글도 사용자에게 보이니 할 일 안내 꼴을 봄(작업 끝 검토)
+    const stepsOk = stepsOkOf(args);
+    if (text && !stepsOk) stepsGate(text, '목표 첫 글', { kind: 'goal', cond: true });
+    o = { id, kind: 'goal', op: 'new', topic, ...(text ? { text } : {}), ...(text && stepsOk ? { stepsOk } : {}) };
   } else if (op === 'done') {
     const ts = args[0];
     knownThread(ts);
     o = { id, kind: 'goal', op: 'done', thread: ts };
   } else fail('sc goal new --topic "<목표 이름>" [--text "<첫 글>"] | sc goal done <스레드>');
   ensureDirs();
+  if (o.stepsOk) stepsOkSaid('목표 첫 글', o.stepsOk);
   writeJson(join(P.outbox(), `${Date.now()}-${id}.json`), { ...o, ...sidOf(), tab, cwd: process.cwd(), created: Date.now() });
   const r = await waitItem(id, () => readJson(join(P.outboxDone(), `${id}.json`)) || readJson(join(P.outboxFailed(), `${id}.json`)));
   if (!r) return console.log(`대기열에 둠(${waitWhy}, 봇이 다시 돌면 반영): ${id}`);
@@ -765,14 +807,14 @@ function show(ts) {
 // 명령마다 받는 옵션: v 는 값을 받는 것, f 는 값 없는 것. 모르는 옵션 · 남는 값은 조용히 넘기지 않고 실패로(옛 sc 가
 //   pass --as 를 모른 채 넘겨 지휘자가 고친 글 대신 세션 원문이 올라감)
 const FLAGS = {
-  say: { v: ['--progress', '--result', '--question', '--note', '--image', '--topic', '--choice'], f: ['--no-buttons', '--user-share'] },
-  ask: { v: ['--what', '--cmd', '--detail', '--ttl', '--topic', '--replaces'], f: [] },
+  say: { v: ['--progress', '--result', '--question', '--note', '--image', '--topic', '--choice', '--steps-ok'], f: ['--no-buttons', '--user-share'] },
+  ask: { v: ['--what', '--cmd', '--detail', '--ttl', '--topic', '--replaces', '--steps-ok'], f: [] },
   'ask:up': { v: [], f: [] },
-  notify: { v: ['--text', '--file', '--detail-file', '--from', '--item', '--to', '--todo', '--thread', '--topic'], f: ['--new', '--user-share', '--no-buttons'] },
+  notify: { v: ['--text', '--file', '--detail-file', '--from', '--item', '--to', '--todo', '--thread', '--topic', '--steps-ok'], f: ['--new', '--user-share', '--no-buttons'] },
   'notify:끝남': { v: ['--item'], f: [] }, // 끝남은 알림판 번호만 씀(글 · 스레드를 붙여도 버려지니 받지 않음, 작업 끝 검토)
   take: { v: ['--topic'], f: [] },
-  pass: { v: ['--as', '--topic', '--choice'], f: ['--no-buttons', '--user-share'] },
-  'goal:new': { v: ['--topic', '--text', '--file'], f: [] },
+  pass: { v: ['--as', '--topic', '--choice', '--steps-ok'], f: ['--no-buttons', '--user-share'] },
+  'goal:new': { v: ['--topic', '--text', '--file', '--steps-ok'], f: [] },
   'goal:done': { v: [], f: [] },
   close: { v: ['--item'], f: ['--check'] },
   show: { v: [], f: [] },

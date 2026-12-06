@@ -16,6 +16,7 @@ review.test.mjs
 screen.test.mjs
 share-gate.test.mjs
 slack-send.test.mjs
+steps.test.mjs
 thread.test.mjs
 tidy.test.mjs
 title.test.mjs

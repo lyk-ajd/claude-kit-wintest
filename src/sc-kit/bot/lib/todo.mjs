@@ -7,6 +7,7 @@
 //   비밀값 · 손님 개인정보 거르기는 그대로 하며, 봇이 그 내용만 든 글을 바로 아래에 따로 올려 폰에서 길게 눌러 복사할 수 있게 한다.
 import { splitDetail } from './voice.mjs';
 import { findSecret, findPii } from './text.mjs';
+import { stepsGap } from './steps.mjs';
 
 export const MAX_COPY = 3; // 할 일 한 글의 명령 칸 수
 export const MAX_COPY_CHARS = 600;
@@ -125,7 +126,7 @@ export function userOnlyOf(text) {
 const ASK_DO = /(?:붙여\s*넣|실행해|입력해|넣어|더해|만들어|초대해|열어|설치해|로그인해|바꿔|켜|등록해|연결해|추가해|받아|보내|눌러|복사해|옮겨)\s*주(?:세요|시면|셔야)|하셔야|맥\s*앞에\s*오시면|(?<![0-9])[0-9]\s*단계\s*[:：]|단계가\s*있/u;
 const DONE_BTN = /^(?:다\s*)?(?:했어요|했습니다|끝냈어요|마쳤어요)$/u;
 // 「넣었어요」 · 「눌렀어요」 처럼 지난 일로 끝나는 단추(말끝 앞 글자 받침이 ㅆ)
-const pastBtn = (b) => { const s = String(b).trim().replace(/[.!?]+$/u, ''); const m = s.match(/([가-힣])(?:어요|습니다)$/u); return DONE_BTN.test(s) || (!!m && (m[1].charCodeAt(0) - 0xac00) % 28 === 20); };
+export const pastBtn = (b) => { const s = String(b).trim().replace(/[.!?]+$/u, ''); const m = s.match(/([가-힣])(?:어요|습니다)$/u); return DONE_BTN.test(s) || (!!m && (m[1].charCodeAt(0) - 0xac00) % 28 === 20); };
 export function asksUserToDo(text, { buttons = [] } = {}) {
   if (buttons.some(pastBtn)) return true;
   // 고를 안이 따로 있는데 지난 일 꼴 단추가 없으면 정하는 질문(「어느 쪽으로 할지 아래 단추를 눌러 주세요」, 둘째 검토)
@@ -165,7 +166,10 @@ export const TODO_SHAPE = [
   '',
   '- 제가 대신 못 하는 까닭: <비밀번호 · 2FA 입력, 폰 승인, 금고 단추, 공유 범위, 돈, 실물 기기, 맥 앞 기기 조작 중 무엇인지 쉬운 말로>',
   '',
+  '전체 그림: <첫 단계 이름> → <둘째 단계 이름> → 「했어요」. 다 하면 <무엇이 되는지>',
+  '',
   '1. <어디서(맥 앞 · 폰 · 어느 앱 · 어느 화면)> 「<누를 단추 이름>」을 눌러요.',
+  '   - 왜: <안 하면 어떻게 되는지 한 마디>',
   '2. 맥 「터미널」 앱에 아래 한 줄을 붙여 넣고 엔터를 눌러요.',
   '',
   '```',
@@ -177,7 +181,8 @@ export const TODO_SHAPE = [
   '## 자세한 내용',
   '사용자만: <비밀번호 · 2FA 입력, 폰 승인, 금고 단추, 공유 범위, 돈, 실물 기기, 맥 앞 기기 조작 중 하나(봇만 봄, 슬랙에는 안 보임)>',
 ].join('\n');
-export function todoGaps(text, { cond = false, buttons = true, userOnlyOk = false } = {}) {
+// stepsOk: 쓰는 쪽이 --steps-ok 로 할 일 안내 꼴(전체 그림 → 한 단계씩, steps.mjs) 검사를 넘김
+export function todoGaps(text, { cond = false, buttons = true, userOnlyOk = false, stepsOk = false } = {}) {
   const vis = visibleOf(text, cond);
   const prose = proseOf(vis);
   const { cmds, open } = fencesOf(vis);
@@ -203,5 +208,8 @@ export function todoGaps(text, { cond = false, buttons = true, userOnlyOk = fals
   else if (SLACK_WHY.test(cant.line) && !slackSendTodo(vis)) out.push(`「${cant.line.slice(0, 60)}」: ${SLACK_ONLY_FOR}`);
   const uo = userOnlyOk ? '' : userOnlyGap(text, { kind: '할 일' });
   if (uo) out.push(uo);
+  // 전체 그림 → 한 단계씩. 「했어요」 단추가 붙으면 끝나면 남길 말은 단추가 대신
+  const st = stepsOk ? '' : stepsGap(text, { cond, kind: '할 일', doneButton: buttons !== false });
+  if (st) out.push(st);
   return out;
 }

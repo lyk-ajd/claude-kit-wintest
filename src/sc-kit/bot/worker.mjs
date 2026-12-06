@@ -23,7 +23,8 @@ import { answerModal, answersFrom, askMasked, denyModal, kindOf, permBlocks, too
 import { maskSecrets } from './lib/text.mjs';
 import { HOW_TO, HOW_TO_CHOICE, HOW_TO_DONE, HOW_TO_YN, NO_FOLLOW, actOf, aimOf, allowOf, askShareOf, checkChoices, hasHowTo, needsAnswer, noticeShareOf, plainHits, slackSendOf, SLACK_SEND_ERR, splitDetail, autoBlocks, AUTO_MARGIN, runDirsOf, targetsOf, userShareOf, yesNoOf } from './lib/voice.mjs';
 import { addSecret } from './lib/text.mjs';
-import { todoGaps, sendAwayOf, cantOf, copyCmdsOf, TODO_SHAPE, MAX_COPY, userOnlyGap, hasUserOnly, stripUserOnly, userOnlyOf } from './lib/todo.mjs';
+import { todoGaps, sendAwayOf, cantOf, copyCmdsOf, TODO_SHAPE, MAX_COPY, userOnlyGap, hasUserOnly, stripUserOnly, userOnlyOf, pastBtn } from './lib/todo.mjs';
+import { stepsGap, stepsOkProblem, STEPS_SHAPE } from './lib/steps.mjs';
 import { tidyArgs, sentencesOf } from './lib/tidy.mjs';
 // 슬랙에 가는 글은 공백만 바꿔 읽기 좋게: 한 줄 한 문장, 덩어리 사이 빈 줄.
 //   봇이 스스로 쓰는 고정 글 · 세션 글 · 지휘자 글 모두 여기를 지남. 채널 뿌리 글(한 문장 목록)은 그대로
@@ -97,6 +98,7 @@ export function init() {
   bot.noticeBundle ||= null; // 몰려서 한 글로 모으는 중인 알림판 글
   bot.tabGoal ||= {}; // 탭마다 sc take 로 붙은 일 스레드(목표 하나 = 스레드 하나)
   bot.conductors ||= {}; // 지휘자 탭으로 본 탭(Orca 목록을 못 읽을 때 씀)
+  bot.stepsOkSeen ||= []; // --steps-ok 로 할 일 안내 꼴 검사를 넘긴 글 번호(worker.log 에 한 번만 적으려고)
   bot.lostSince ||= {}; // 넘길 곳마다 못 알아본 화면 · 탭 없음이 이어진 때 { at, alerted }(1분 알림은 이때부터 잼, 작업 끝 검토)
   placeCache = { at: 0, ps: null };
   tCache.clear();
@@ -1379,6 +1381,19 @@ const SAY_WORD = { ...SORT_WORD, progress: '진행', note: '메모' };
 // 보낸 sc 가 기다림을 끝낸 뒤(봇이 늦게 받음) 글 검사에서 막히면 그 탭에 한 줄(sc 가 기다리는 중이면 sc 가 바로 보여 주니 안 넣음).
 //   막힌 글이 아무도 모르게 사라지지 않게(1:1 대화: 지난 하루 말하는 탭 글 83개 중 43개가 새 검사에 걸림).
 //   기다림을 끝냈는지는 sc 가 남긴 표시(wait-ended/<번호>)로 본다. 결과 파일을 쓴 뒤 불러야 함(둘째 검토: 시간 짐작은 봇이 꺼졌을 때 틀림)
+// --steps-ok "<까닭>"(할 일 안내 꼴 검사 넘김): 꼴이 맞으면 worker.log 에 한 번 적고 true. 꼴이 아니거나 까닭에 비밀값 · 개인정보 꼴이면 없는 것으로 봄.
+//   한 번만 적었는지는 봇 상태에 글 번호로 둠(파일에 적힌 값은 믿지 않음, 작업 끝 검토). 글 파일에도 stepsOk 가 그대로 남음
+function stepsOkLogged(item, what) {
+  if (typeof item?.stepsOk !== 'string' || stepsOkProblem(item.stepsOk) || findSecret(item.stepsOk) || findPii(item.stepsOk)) return false;
+  const key = `${item.id}`;
+  if (!bot.stepsOkSeen.includes(key)) {
+    log(`할 일 안내 꼴 검사 넘김(--steps-ok) ${item.id} ${what}: ${item.stepsOk.trim()}`);
+    bot.stepsOkSeen.push(key);
+    if (bot.stepsOkSeen.length > 500) bot.stepsOkSeen.splice(0, bot.stepsOkSeen.length - 500);
+    save();
+  }
+  return true;
+}
 function bounce(item, what, file = join(P.outboxFailed(), `${item?.id}.json`)) {
   if (!item?.tab || !/^term_[0-9A-Za-z-]{6,80}$/.test(item.tab) || !ID_RE.test(item.id || '')) return;
   const mark = join(P.waitEnded(), item.id);
@@ -1502,6 +1517,18 @@ async function outboxOne(f, item) {
     if (hit) {
       log('남에게 가는 슬랙 메시지를 묻는 글, 안 올림', item.id);
       finishOutbox(f, item, { error: SLACK_SEND_ERR(hit, { hub: !!item.cond }) });
+      return bounce(item, SAY_WORD[item.sort] || '글'), 0;
+    }
+  }
+  // 사용자가 직접 할 일 안내 꼴(전체 그림 → 한 단계씩, steps.mjs). sc 가 먼저 막고, sc 를 거치지 않은 글은 여기서.
+  //   --steps-ok 로 넘긴 글은 까닭을 봇 기록(worker.log)에 한 번 남기고 올림(그 까닭은 다 올린 글 파일에도 남음)
+  //   메모는 지휘자 탭 · 알림 탭(슬랙에 올라가는 탭) 것만(일하는 탭 메모는 위에서 기록에만 남김)
+  if (!item.posted && (item.sort === 'question' || item.sort === 'result' || (item.sort === 'note' && (item.cond || item.who === 'speaker'))) && process.env.SC_FOLLOW_CHECK !== '0' && !stepsOkLogged(item, item.sort)) {
+    const ch = Array.isArray(item.choices) ? item.choices : [];
+    const g = stepsGap(body, { cond: !!item.cond, kind: item.sort, doneButton: ch.some(pastBtn), buttons: ch });
+    if (g) {
+      log('할 일 안내 꼴이 아닌 글, 안 올림', item.id);
+      finishOutbox(f, item, { error: `${g}\n\n전체 그림 → 한 단계씩 꼴:\n${STEPS_SHAPE}` });
       return bounce(item, SAY_WORD[item.sort] || '글'), 0;
     }
   }
@@ -1908,10 +1935,13 @@ async function noticeOne(f, item) {
   //   명령 칸, 다른 곳에서 찾게 하는 말 없음(todo.mjs). 지휘자 탭 글도 봄. 다른 글은 「지휘자 탭에서 찾아」 꼴만 막음
   //   시험은 SC_FOLLOW_CHECK=0 으로 끔(옛 꼴 할 일로 다른 기능을 보는 시험, 꼴은 todo 시험에서 켬)
   const away = process.env.SC_FOLLOW_CHECK === '0' ? '' : sendAwayOf(text, { cond: !!item.cond });
-  const gaps = process.env.SC_FOLLOW_CHECK === '0' ? [] : k === '할 일' ? todoGaps(text, { cond: !!item.cond, buttons: item.buttons !== false, userOnlyOk: !!item.userOnly }) : away ? [`「${away}」: 다른 곳에서 찾게 하는 말이에요. 사용자는 슬랙만 보고 해요`] : [];
+  //   사용자 할 일 번호 단계는 전체 그림 → 한 단계씩(steps.mjs, 할 일은 todoGaps 안에서). --steps-ok 는 기록에 한 번 남기고 넘김
+  const stepsOk = process.env.SC_FOLLOW_CHECK === '0' ? false : stepsOkLogged(item, k);
+  const stepGap = process.env.SC_FOLLOW_CHECK === '0' || stepsOk || k === '할 일' ? '' : stepsGap(text, { cond: !!item.cond, kind: k });
+  const gaps = process.env.SC_FOLLOW_CHECK === '0' ? [] : k === '할 일' ? todoGaps(text, { cond: !!item.cond, buttons: item.buttons !== false, userOnlyOk: !!item.userOnly, stepsOk }) : [...(away ? [`「${away}」: 다른 곳에서 찾게 하는 말이에요. 사용자는 슬랙만 보고 해요`] : []), ...(stepGap ? [stepGap] : [])];
   if (gaps.length) {
     log(`따라 할 수 없는 ${k} 알림, 안 올림`, item.id);
-    finishOutbox(f, item, { error: `받는 그대로 따라 할 수 있는 꼴이 아니라 올리지 않았어요. 고쳐서 다시 내 주세요.\n${gaps.slice(0, 8).map((g) => `- ${g}`).join('\n')}${k === '할 일' ? `\n\n할 일 꼴:\n${TODO_SHAPE}` : ''}` });
+    finishOutbox(f, item, { error: `받는 그대로 따라 할 수 있는 꼴이 아니라 올리지 않았어요. 고쳐서 다시 내 주세요.\n${gaps.slice(0, 8).map((g) => `- ${g}`).join('\n')}${k === '할 일' ? `\n\n할 일 꼴:\n${TODO_SHAPE}` : stepGap ? `\n\n전체 그림 → 한 단계씩 꼴:\n${STEPS_SHAPE}` : ''}` });
     return bounce(item, `알림판(${k})`), 0;
   }
   // 「사용자만: <까닭>」 줄(할 일 검사가 요구함)은 봇만 봄: 글 · 원문 칸에서 빼고 올림(사용자에게 보이는 글은 그대로)
@@ -2419,6 +2449,11 @@ async function goalOne(f, item) {
   if (sec) return finishOutbox(f, item, { error: `비밀값 꼴 「${sec}」이 있어 올리지 않음` }), 0;
   const pii = findPii(topic) || findPii(text);
   if (pii) return finishOutbox(f, item, { error: `개인정보 꼴(${pii})이 있어 올리지 않음` }), 0;
+  // 첫 글도 주인 멘션을 달고 올라가니 할 일 안내 꼴을 봄(작업 끝 검토). sc 가 먼저 봄
+  if (text && !item.rootTs && process.env.SC_FOLLOW_CHECK !== '0' && !stepsOkLogged(item, '목표 첫 글')) {
+    const g = stepsGap(text, { cond: true, kind: 'goal' });
+    if (g) return finishOutbox(f, item, { error: `${g}\n\n전체 그림 → 한 단계씩 꼴:\n${STEPS_SHAPE}` }), 0;
+  }
   let th = item.rootTs && knownThread(item.rootTs) ? bot.threads[item.rootTs] : null;
   if (!th) {
     // 같은 이름의 열린 목표가 있으면 그 스레드(두 번 열지 않음, 글을 줬으면 거기에 이어 씀)
@@ -2949,6 +2984,21 @@ export async function processRequests() {
         }
         await closeRoot(q, '닫힘');
         log('승인 요청 글 검사 거부', q.id);
+        continue;
+      }
+    }
+    // 카드 설명 속 사용자 할 일 단계도 전체 그림 → 한 단계씩. sc ask 가 먼저 보고, sc 를 거치지 않은 요청 · 세션 쪽에서 검사를 끈 요청은 여기서.
+    //   끝나면 남길 말은 카드 단추가 대신. --steps-ok 는 worker.log 에 한 번 남기고 넘김
+    if (q && q.status === 'pending' && !q.cardTs && ID_RE.test(q.id || '') && process.env.SC_FOLLOW_CHECK !== '0' && !stepsOkLogged(q, '승인 요청')) {
+      const g = stepsGap(`${q.what || ''}\n${q.detail || ''}`, { kind: 'ask', doneButton: true });
+      if (g) {
+        const done = join(P.requestsDone(), `${q.id}.json`);
+        if (claim(f, done)) {
+          writeJson(done, { ...q, status: 'error', error: `${g}\n\n전체 그림 → 한 단계씩 꼴:\n${STEPS_SHAPE}` });
+          bounce(q, '승인 요청', done);
+        }
+        await closeRoot(q, '닫힘');
+        log('할 일 안내 꼴이 아닌 승인 요청, 안 올림', q.id);
         continue;
       }
     }
