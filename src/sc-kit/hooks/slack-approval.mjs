@@ -30,9 +30,9 @@ export async function checkSlackApproval({ cmd, cwd, env = process.env, now = Da
     let last = '';
     for (const f of files) {
       const rec = readJson(f);
-      const why = matches(rec, { cmd, cwd, tab, now, key });
+      const why = matches(rec, { cmd, cwd, tab, now, key, session: String(env.CLAUDE_CODE_SESSION_ID || '') });
       //   명령 없는 승인 기록(명령 해시가 빔, 훅은 안 씀)의 「다른 명령의 승인」도 까닭에서 뺌(작업 끝 검토: 명령이 틀린 줄 알고 카드를 다시 냄)
-      if (why) { if (rec?.tab === tab && rec?.cmdHash && why !== '서명이 안 맞음') last = why; continue; }
+      if (why) { if ((rec?.tab === tab || rec?.alsoTab === tab) && rec?.cmdHash && why !== '서명이 안 맞음') last = why; continue; }
       // 기록 파일 이름은 그 번호와 같아야 한다(쓴 기록을 다른 이름으로 복사해 다시 쓰는 길을 막음, 키트 시험).
       //   번호는 서명 안에 있어 바꿀 수 없고, 워커는 늘 <카드 번호>.json 으로 쓴다
       const id = String(rec.id || '');

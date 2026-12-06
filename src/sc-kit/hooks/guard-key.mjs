@@ -10,7 +10,8 @@
 //   3) 자리를 바꾸지 못함: 셸의 SC_HOME · SC_KEY_FILE · SC_TOKEN_FILE 정하기, sc 와 함께 HOME 정하기, Claude 설정 파일(settings*.json)의
 //      env 에 SC_* · HOME · PATH · NODE_OPTIONS · DYLD_* 넣기(설치본은 그 값을 읽지 않고 sc · perm-hook 껍데기는 node 설정을 비우지만 겹으로, store.mjs PINNED).
 //      탭 번호(ORCA_TERMINAL_HANDLE)도: sc 는 이 값으로 자기 탭을 알아, 바꿔 부르면 다른 탭의 승인을 「맞음」으로 받고 그 탭의 확인 표시까지 써 버림
-//     . 셸 펼침 읽기($X · ${X:-…})를 뺀 뒤 이름이 보이면 읽기 명령 · git 기록 · env 찍기만으로 된 명령일 때만 둠.
+//      대화 ID(CLAUDE_CODE_SESSION_ID)도 같은 틀로: 그 대화의 새 탭으로 옮긴 승인을 sc verify 가 이 값으로 가려서.
+//      셸 펼침 읽기($X · ${X:-…})를 뺀 뒤 이름이 보이면 읽기 명령 · git 기록 · env 찍기만으로 된 명령일 때만 둠.
 //      인터프리터 코드에 이름이 보이면 $ 가 붙어도 막음(셸이 펼치지 않는 글자 그대로라).
 //   셸 명령은 따옴표 · 백슬래시 · $( ) · heredoc · 주석을 풀어 조각마다 본다(따옴표 안 글자를 명령으로 보지 않게, 작업 끝 검토).
 //   봇(launchd 로 도는 워커)과 sc verify 는 node 안에서 읽으므로 이 훅에 걸리지 않는다.
@@ -401,6 +402,7 @@ export function parseShell(src, depth = 0, out = []) {
   const word = () => {
     if (cur === null) return;
     if (red === '<<' || red === '<<-') hds.push({ delim: cur, quoted: hdq, strip: red === '<<-', seg });
+    else if (red === '<<<') { (seg.hs ||= []).push(seg.words.length); seg.words.push(cur); } // here-string 글: 보통 낱말이되 자리를 적어 둠(표준 입력 코드)
     else if (red) seg.reds.push({ out: red === '>', to: cur });
     else seg.words.push(cur);
     cur = null; red = null; hdq = false;
@@ -481,7 +483,7 @@ export function parseShell(src, depth = 0, out = []) {
     if (c === '>' || c === '<') {
       if (cur !== null && /^\d+$/.test(cur)) cur = null; // 앞의 fd 번호
       else word();
-      if (c === '<' && src.startsWith('<<<', i)) { i += 3; continue; } // 다음 낱말은 글(보통 낱말로)
+      if (c === '<' && src.startsWith('<<<', i)) { red = '<<<'; i += 3; continue; } // 다음 낱말은 글(보통 낱말로, seg.hs 에 자리)
       if (c === '<' && src[i + 1] === '<') { red = src[i + 2] === '-' ? '<<-' : '<<'; i += red.length; continue; }
       if (c === '<' && src[i + 1] === '>') { red = '>'; i += 2; continue; } // <> 읽고 쓰기
       let j = i + 1;
@@ -509,13 +511,14 @@ const ARG_OPTS = { env: /^-[uPCS]$/, sudo: /^-[ugpCDhrtTU]$/, nice: /^-n$/, xarg
 export function realCmd(words) {
   let i = 0;
   const assigns = [];
+  const unsets = [];
   let loopVar = '';
   while (i < words.length && (KW.has(words[i]) || ASSIGN.test(words[i]))) {
     if (words[i] === 'for' || words[i] === 'select') { loopVar = words[i + 1] || ''; i += 2; continue; }
     if (ASSIGN.test(words[i])) assigns.push(words[i]);
     i++;
   }
-  if (words[i] === 'for' || words[i] === 'select') return { head: '', args: [], assigns, loopVar: words[i + 1] || '' };
+  if (words[i] === 'for' || words[i] === 'select') return { head: '', args: [], assigns, loopVar: words[i + 1] || '', unsets };
   let head = words[i] || '';
   let args = words.slice(i + 1);
   for (let n = 0; n < 6 && WRAP.has(basename(head)); n++) {
@@ -524,16 +527,21 @@ export function realCmd(words) {
     while (k < args.length) {
       const a = args[k];
       if (w === 'env' && ASSIGN.test(a)) { assigns.push(a); k++; continue; }
+      // env -u 이름 · -u이름 · -iu 이름 · --unset(=)이름: 그 이름을 지우는 정하기(대화 ID · 탭 번호 지우기). 정하기 검사에만 쓰고
+      //   변수 표 · runEnv 에는 넣지 않음: 지우기는 자식에게만 닿고 이 셸의 $이름 펼침은 그대로라, 빈 값으로 적으면 설치본 · 설정 파일 경로를
+      //   잘못 펼쳐 지나감(env -u D rm -rf "$D/hooks", 작업 끝 검토)
+      const um = w === 'env' ? /^(?:-[iv0]*u|--unset=?)(.*)$/.exec(a) : null;
+      if (um) { const n = um[1] || args[k + 1] || ''; if (n) unsets.push(n); k += um[1] ? 1 : 2; continue; }
       if (a.startsWith('-') && a !== '-') { k += ARG_OPTS[w]?.test(a) ? 2 : 1; continue; }
       if ((w === 'timeout' || w === 'gtimeout') && /^\d/.test(a)) { k++; continue; }
       if (w === 'nice' && /^\d+$/.test(a)) { k++; continue; }
       break;
     }
-    if (k >= args.length) return { head, args, assigns, loopVar };
+    if (k >= args.length) return { head, args, assigns, loopVar, unsets };
     head = args[k];
     args = args.slice(k + 1);
   }
-  return { head, args, assigns, loopVar };
+  return { head, args, assigns, loopVar, unsets };
 }
 // grep · rg · sed · awk 의 첫 글(-e · -f 가 없을 때)이 조각 낱말 몇째인가(없으면 -1). 값을 받는 옵션(-m 1 · -A 3 · -C 2 · -d …)의 값은 건너뜀
 const PAT_OPTS = { grep: /^-[ABCDdmf]$|^--(?:context|max-count|after-context|before-context)$/, sed: /^-[f]$/, awk: /^-[fvF]$/, rg: /^-[ABCmgtTMj]$|^--(?:glob|type|max-count)$/ };
@@ -606,10 +614,22 @@ function varTable(segs) {
   const V = (n) => (own.has(n) ? own.get(n) : process.env[n]);
   for (const s of segs) {
     const rc = s.rc || realCmd(s.words);
-    const sets = [...rc.assigns, ...(DECL.has(rc.head) ? rc.args.filter((a) => ASSIGN.test(a)) : [])];
+    const sets = [...(rc.head ? [] : rc.assigns), ...(DECL.has(rc.head) ? rc.args.filter((a) => ASSIGN.test(a)) : [])];
     for (const a of sets) {
       const m = /^([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=(.*)$/s.exec(a);
       if (m) own.set(m[1], expand(m[2], V));
+    }
+    // 명령 앞 정하기(X=값 명령 · env X=값 명령)는 그 명령의 환경(eval · sh -c 안쪽 명령)에 닿지만, 그 명령 인자 속 $X 는 바깥 값으로 펼쳐지고
+    //   다음 명령에도 안 남음. 낱말마다 가르지 않고 두 값을 다 봄({바깥,앞 정하기}): 앞 정하기 값으로만 적으면 CLAUDE_CONFIG_DIR= cp x
+    //   "$CLAUDE_CONFIG_DIR/settings.json" 이 설정 파일이 아닌 것으로 보여 지나가고, 바깥 값으로만 적으면 P=설정 bash -c 'cp x "$P"' 가 지나감(작업 끝 검토)
+    if (rc.head) for (const a of rc.assigns) {
+      const m = /^([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=(.*)$/s.exec(a);
+      if (!m) continue;
+      // 바깥 값이 없으면 인자 속 $X 는 빈 값(X=/tmp/q rm -rf ~/Agents"$X"/…), 쉼표 · 중괄호가 들면 두 값으로 못 가르니 무엇이든(PH):
+      //   앞 정하기 값은 정하는 쪽이 고르므로 쉼표 하나로 비켜 가던 것(CLAUDE_CONFIG_DIR=, cp …, 작업 끝 검토 둘째 바퀴)
+      const v = expand(m[2], V);
+      const o = V(m[1]) ?? '';
+      own.set(m[1], o === v ? v : /[,{}]/.test(o + v) ? PH : `{${o},${v}}`);
     }
     // for x in a b c: 값 목록을 {a,b,c} 로(낱말 펼치기가 하나씩 봄). 목록에 모르는 변수 · 쉼표 · 중괄호가 있으면 무엇이든(PH)
     if (rc.loopVar) {
@@ -647,6 +667,10 @@ function cdDirs(segs, here, V) {
     }
     if (pos.length > 1 || a === '-' || (rc.head === 'pushd' && (a === undefined || /^[+-]\d+$/.test(a)))) { out.unknown = true; continue; }
     const t = a === undefined ? homedir() : expand(a, V);
+    // 명령 앞 정하기가 남긴 {바깥,앞 정하기} 같은 여러 값: 하나씩 넣고 모르는 것으로(CLAUDE_CONFIG_DIR=/tmp cd "$CLAUDE_CONFIG_DIR" && cp x settings.json,
+    //   작업 끝 검토 둘째 바퀴)
+    const alts = braces(t);
+    if (alts.length > 1) { out.unknown = true; for (const x of alts) if (!isGlob(x) && !/^~[^/]/.test(x)) out.push(resolve(cur, x), resolve(here, x)); continue; }
     if (t.includes(PH) || isGlob(t) || /^~[^/]/.test(t)) { out.unknown = true; continue; }
     // CDPATH 를 탄 상대 이름: CDPATH 의 자리마다 넣음(CDPATH=~/Agents; cd slack-conductor, 작업 끝 검토 둘째 바퀴)
     const cdp = V('CDPATH');
@@ -846,7 +870,10 @@ const TAB_VAR = 'ORCA_TERMINAL_HANDLE';
 // 탭 번호 이름이 보이는 셸 명령은 막고, 확실한 읽기만 둔다(넣는 꼴을 하나씩 늘리던 첫 판을 뒤집음: zsh print -v · ${X::=} · env -S · 표준 입력으로 셸에 넘김 ·
 //   perl -E · node --eval= · Reflect.set 같은 꼴이 지나감, 작업 끝 검토). 셸 펼침 읽기($X · ${X} · ${X:-…} · ${#X})를 뺀 뒤에도 이름 글자가 남으면
 //   모든 조각이 읽기 명령(READ) · git 기록(GIT_SRC) · env/printenv 찍기 · declare -p 일 때만 둠. 인터프리터 코드 속 읽기(process.env.X)도 막음(echo "$X" 로 읽음).
-const TAB_READ = /\$ORCA_TERMINAL_HANDLE(?!\w)|\$\{#?ORCA_TERMINAL_HANDLE(?:(?::?[-+?])(?:(?!ORCA_TERMINAL_HANDLE)[^}])*)?\}/g;
+// 대화 ID(CLAUDE_CODE_SESSION_ID)도 탭 번호와 똑같이 지킴: 요청한 탭이 사라져 그 대화의 새 탭으로 옮긴 승인은 sc verify 가 이 값으로 그 대화의 것인지 보므로,
+//   바꿔 부르면 같은 탭에 잘못 간 다른 대화가 「맞음」을 받음(DESIGN 25-5). push 훅은 Claude Code 가 준 훅 환경의 값을 봐서 명령으로는 못 바꿈
+const SID_VAR = 'CLAUDE_CODE_SESSION_ID';
+const varRead = (n) => new RegExp(`\\$${n}(?!\\w)|\\$\\{#?${n}(?:(?::?[-+?])(?:(?!${n})[^}])*|:\\d+(?::\\d+)?)?\\}`, 'g'); // ${X:0:8} 자르기도 읽기
 const SC_RUN = /(?:^|[\s;&|(`/])sc(?=$|[\s;&|)`])|(?<![\w.-])agents\/slack-conductor|perm-hook/i;
 const SET_HEADS = new Set([...DECL, 'unset', 'setenv', 'unsetenv']);
 // Claude 설정 파일(settings*.json): .claude 아래 · CLAUDE_CONFIG_DIR 아래 · 경로에 claude 가 든 것(Orca 프로필 홈 등). .vscode/settings.json 은 아님
@@ -1151,6 +1178,7 @@ export function check(input, { cwd = process.cwd(), key, envFile, install } = {}
   const whyInstall = '설치된 봇(~/Agents/slack-conductor)은 세션이 고칠 수 없어요(읽기만). 고칠 것은 저장소에서 고치고 설치는 사용자 확인 뒤 install.sh 로';
   const whyEnv = '봇 자리와 훅이 쓰는 환경(SC_HOME · SC_KEY_FILE · SC_TOKEN_FILE · HOME · PATH · NODE_OPTIONS)은 세션이 바꿀 수 없어요';
   const whyTab = '탭 번호(ORCA_TERMINAL_HANDLE)는 세션이 바꿀 수 없어요. 승인 확인 · 요청은 자기 탭에서 그대로 sc 를 부르세요(다른 탭 번호로 부르면 그 탭의 승인을 쓰게 돼요). 값을 보려면 echo "$ORCA_TERMINAL_HANDLE", 이 이름이 든 문서 · 코드를 고치는 것이면 Edit · Write 도구로, 다른 세션에 보낼 글이면 SendMessage 도구로 해 주세요';
+  const whySid = '대화 ID(CLAUDE_CODE_SESSION_ID)는 세션이 바꿀 수 없어요. 승인 확인은 자기 대화에서 그대로 sc 를 부르세요(다른 대화 ID 로 부르면 그 대화로 옮긴 승인을 쓰게 돼요). 값을 보려면 echo "$CLAUDE_CODE_SESSION_ID", 이 이름이 든 문서 · 코드를 고치는 것이면 Edit · Write 도구로, 다른 세션에 보낼 글이면 SendMessage 도구로 해 주세요';
   // 설정 쪽 안내는 「고쳐도 된다」로 읽히지 않게(전역 설정 · 훅 변경은 사용자 「예」 뒤에만, 막히는 세션은 대개 문서 · 코드 속 경로 글자 때문)
   const whySettings = 'Claude 설정 파일(settings*.json)은 셸 명령으로 고치지 않아요. 꼭 고칠 일이면 사용자 「예」를 받은 뒤 Edit · Write 도구로 해요(키 지킴 훅이 env 칸을 봐요)';
   const whySetCode = 'Claude 설정 파일 경로가 든 코드를 돌려 파일을 쓰는 명령이에요(코드가 설정의 env 칸을 바꾸는지 훅이 볼 수 없어요). 설정 파일은 셸 명령으로 고치지 않아요. 꼭 고칠 일이면 사용자 「예」를 받은 뒤 Edit · Write 도구로 해요(키 지킴 훅이 env 칸을 봐요). 그 글이 든 문서 · 코드를 고치는 것이면 Edit · Write 도구로 해 주세요';
@@ -1252,37 +1280,49 @@ export function check(input, { cwd = process.cwd(), key, envFile, install } = {}
       const named = (a) => /^([A-Za-z_]\w*)/.exec(a)?.[1] || '';
       const sets = rcs.flatMap((rc) => [...rc.assigns.map(named), ...(SET_HEADS.has(rc.head) ? rc.args.map(named) : []), ...(rc.head === 'launchctl' && /^(?:un)?setenv$/.test(rc.args[0] || '') ? [rc.args[1] || ''] : [])]);
       if (sets.some((n) => ENV_NAMES.test(n)) || (sets.includes('HOME') && SC_RUN.test(sq))) return { block: true, why: whyEnv };
-      // 탭 번호: 정하기 · for 변수는 펼침 읽기 안($( ) 속)에 숨어도 막고, 이름 글자가 (셸 펼침 읽기 밖에) 보이면 읽기만으로 된 명령일 때만 둠
+      // 탭 번호 · 대화 ID: 정하기 · for 변수는 펼침 읽기 안($( ) 속)에 숨어도 막고, 이름 글자가 (셸 펼침 읽기 밖에) 보이면 읽기만으로 된 명령일 때만 둠
       const declP = (rc) => DECL.has(rc.head) && rc.args.some((x) => /^-[a-zA-Z]*p/.test(x)) && !rc.args.some((x) => x.includes('=')); // typeset -p 는 찍기
-      const tabSets = rcs.flatMap((rc) => [...rc.assigns.map(named), ...(SET_HEADS.has(rc.head) && !declP(rc) ? rc.args.map(named) : []), ...(rc.head === 'launchctl' && /^(?:un)?setenv$/.test(rc.args[0] || '') ? [rc.args[1] || ''] : [])]);
-      if (tabSets.includes(TAB_VAR) || rcs.some((rc) => rc.loopVar === TAB_VAR)) return { block: true, why: whyTab };
-      if (sq.includes(TAB_VAR)) {
-        // 인터프리터 코드 속 $이름 은 셸이 펼치지 않는 글자 그대로(perl use Env 의 $이름 · "$이름"[1:] 같은 글자 자르기): 코드에 이름이 보이거나
-        //   코드를 표준 입력으로 받으면(echo … | perl) $ 가 붙어도 막음. uv run · npx · xargs 로 감싼 것도 낱말로 봄(작업 끝 검토 둘째 바퀴)
-        for (const g of segs) {
-          const k = g.words.findIndex((w) => INTERP.test(basename(w)));
-          if (k < 0) continue;
-          const rest = g.words.slice(k + 1);
-          const fromStdin = !rest.some((a, n) => CODE_OPT.test(a) || /^-(?:[a-zA-Z]*E|-eval=.*|-print=.*)$/.test(a) || (!a.startsWith('-') && !CODE_OPT.test(rest[n - 1] || '')));
-          if ([...g.words, ...(g.hd || [])].join('\n').includes(TAB_VAR) || (fromStdin && !(g.hd || []).length)) return { block: true, why: whyTab };
+      const tabSets = rcs.flatMap((rc) => [...rc.assigns.map(named), ...(rc.unsets || []), ...(SET_HEADS.has(rc.head) && !declP(rc) ? rc.args.map(named) : []), ...(rc.head === 'launchctl' && /^(?:un)?setenv$/.test(rc.args[0] || '') ? [rc.args[1] || ''] : [])]);
+      for (const [TV, whyTV] of [[TAB_VAR, whyTab], [SID_VAR, whySid]]) {
+        if (tabSets.includes(TV) || rcs.some((rc) => rc.loopVar === TV)) return { block: true, why: whyTV };
+        if (sq.includes(TV)) {
+          // 인터프리터 코드 속 $이름 은 셸이 펼치지 않는 글자 그대로(perl use Env 의 $이름 · "$이름"[1:] 같은 글자 자르기): 코드에 이름이 보이거나
+          //   코드를 표준 입력으로 받으면(echo … | perl) $ 가 붙어도 막음. uv run · npx · xargs 로 감싼 것도 낱말로 봄(작업 끝 검토 둘째 바퀴)
+          for (const g of segs) {
+            const k = g.words.findIndex((w) => INTERP.test(basename(w)));
+            if (k < 0) continue;
+            const rest = g.words.slice(k + 1);
+            const codeArg = rest.some((a) => CODE_OPT.test(a) || /^-(?:[a-zA-Z]*E|-eval=.*|-print=.*)$/.test(a));
+            const sp = codeArg ? -1 : rest.findIndex((a, n) => (a === '-' || !a.startsWith('-')) && !CODE_OPT.test(rest[n - 1] || '')); // 스크립트 파일 자리
+            const stdinFile = sp >= 0 && /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/.test(rest[sp]);
+            const fromStdin = !codeArg && (sp < 0 || stdinFile);
+            // 스크립트 파일을 돌리는 꼴(node x.mjs --session "$이름")에서 스크립트 뒤 인자 속 셸 펼침은 읽기로 지움: 스크립트 몸은 원래 못 보고(머리의 겹 방어 한계)
+            //   이름 글자 그대로는 계속 막음. 스크립트 앞 옵션(perl '-MEnv;$이름=…' · -M 은 코드), here-string 글(표준 입력 코드), 코드를 글로 주는 꼴(-c · -e)은
+            //   perl use Env 의 $이름 · '$이름'[1:] 같은 글자 그대로일 수 있어 지우지 않음. 앞 정하기는 PERL* 만 남김(PERL5OPT='-MEnv;$이름=…' perl x.pl,
+            //   SID="$이름" node x.mjs 는 둠). 표준 입력 코드는 파이프 · < 로 받을 때만(node -v 가 같은 줄 읽기 때문에 막히던 것, 작업 끝 검토 두 바퀴)
+            const hs = new Set(g.hs || []);
+            const strip = (w, j) => !hs.has(j) && (j < k ? ASSIGN.test(w) && !/^PERL/i.test(w) : sp >= 0 && !stdinFile && j > k + 1 + sp);
+            const ws = g.words.map((w, j) => (strip(w, j) ? w.replace(varRead(TV), '') : w));
+            if ([...ws, ...(g.hd || [])].join('\n').includes(TV) || (fromStdin && !(g.hd || []).length && (g.pin || g.reds.some((r) => !r.out)))) return { block: true, why: whyTV };
+          }
         }
-      }
-      const rest = sq.replace(TAB_READ, '');
-      if (rest.includes(TAB_VAR)) {
-        // 읽기 명령 인자 속 펼침이 넣는 꼴: ${X::=} · ${X:=} · ${(e)…}, 셈 $((X=1)), zsh 글롭 꼬리표 코드 *(e:…:) · *(+함수)
-        if (/\$\{[^}]*ORCA_TERMINAL_HANDLE|\(\([^)]*ORCA_TERMINAL_HANDLE/.test(rest) || /\((?:[.\/@=p*%rwxNDnLT^-]*)[e+][^\w\s)]/.test(s)) return { block: true, why: whyTab };
-        const gitSub = (args) => { for (let n = 0; n < args.length; n++) { if (/^(?:-C|-c|--git-dir|--work-tree|--namespace)$/.test(args[n])) n++; else if (!args[n].startsWith('-')) return args[n]; } return ''; };
-        const gitNote = (rc) => basename(rc.head) === 'git' && GIT_SRC.test(gitSub(rc.args)) && !rc.args.some(gitRunOpt) && !rc.args.some((a) => /^-c$|^--(?:exec-path|config-env)/.test(a));
-        const show = (rc) => (/^(?:env|printenv)$/.test(basename(rc.head)) && rc.args.every((a) => a === TAB_VAR || a === '-0')) || declP(rc);
-        // awk 는 system · 파이프 · getline · ENVIRON 이 없고 프로그램에 이름이 없으면 글 거르기. read 는 이름이 아닌 변수로 받을 때만
-        const awkNote = (rc) => /^[gm]?awk$/.test(basename(rc.head)) && !rc.args.some((a) => a.includes(TAB_VAR) || /system|getline|ENVIRON|\||^-f|^--file/.test(a));
-        const readNote = (rc) => rc.head === 'read' && !rc.args.some((a) => a.includes(TAB_VAR));
-        // sc 는 설치본 지키기에서 읽기로 침: 인자 속 이름(sc say --result 글)은 둠. 인터프리터 · 셸은 받은 글을 돌리므로 읽기가 아님
-        const runs = (rc) => INTERP.test(basename(rc.head)) || SHELLS.test(basename(rc.head));
-        const xa = new Set(segs.filter((g) => g.words.some((w) => /^(?:xargs|parallel)$/.test(basename(w)))).map((g) => g.rc));
-        const inert = (rc) => !xa.has(rc) && rc.assigns.every((a) => !a.includes(TAB_VAR)) && (!rc.assigns.length || !runEnv)
-          && (!rc.head || (RO(rc) && !runs(rc) && !(/^print(?:f)?$/.test(rc.head) && rc.args.some((a) => /^-[a-zA-Z]*v/.test(a)))) || gitNote(rc) || show(rc) || awkNote(rc) || readNote(rc));
-        if (segs.fdef || !rcs.every(inert)) return { block: true, why: whyTab };
+        const rest = sq.replace(varRead(TV), '');
+        if (rest.includes(TV)) {
+          // 읽기 명령 인자 속 펼침이 넣는 꼴: ${X::=} · ${X:=} · ${(e)…}, 셈 $((X=1)), zsh 글롭 꼬리표 코드 *(e:…:) · *(+함수)
+          if (new RegExp(`\\$\\{[^}]*${TV}|\\(\\([^)]*${TV}`).test(rest) || /\((?:[.\/@=p*%rwxNDnLT^-]*)[e+][^\w\s)]/.test(s)) return { block: true, why: whyTV };
+          const gitSub = (args) => { for (let n = 0; n < args.length; n++) { if (/^(?:-C|-c|--git-dir|--work-tree|--namespace)$/.test(args[n])) n++; else if (!args[n].startsWith('-')) return args[n]; } return ''; };
+          const gitNote = (rc) => basename(rc.head) === 'git' && GIT_SRC.test(gitSub(rc.args)) && !rc.args.some(gitRunOpt) && !rc.args.some((a) => /^-c$|^--(?:exec-path|config-env)/.test(a));
+          const show = (rc) => (/^(?:env|printenv)$/.test(basename(rc.head)) && rc.args.every((a) => a === TV || a === '-0')) || declP(rc);
+          // awk 는 system · 파이프 · getline · ENVIRON 이 없고 프로그램에 이름이 없으면 글 거르기. read 는 이름이 아닌 변수로 받을 때만
+          const awkNote = (rc) => /^[gm]?awk$/.test(basename(rc.head)) && !rc.args.some((a) => a.includes(TV) || /system|getline|ENVIRON|\||^-f|^--file/.test(a));
+          const readNote = (rc) => rc.head === 'read' && !rc.args.some((a) => a.includes(TV));
+          // sc 는 설치본 지키기에서 읽기로 침: 인자 속 이름(sc say --result 글)은 둠. 인터프리터 · 셸은 받은 글을 돌리므로 읽기가 아님
+          const runs = (rc) => INTERP.test(basename(rc.head)) || SHELLS.test(basename(rc.head));
+          const xa = new Set(segs.filter((g) => g.words.some((w) => /^(?:xargs|parallel)$/.test(basename(w)))).map((g) => g.rc));
+          const inert = (rc) => !xa.has(rc) && rc.assigns.every((a) => !a.includes(TV)) && (!rc.assigns.length || !runEnv)
+            && (!rc.head || (RO(rc) && !runs(rc) && !(/^print(?:f)?$/.test(rc.head) && rc.args.some((a) => /^-[a-zA-Z]*v/.test(a)))) || gitNote(rc) || show(rc) || awkNote(rc) || readNote(rc));
+          if (segs.fdef || !rcs.every(inert)) return { block: true, why: whyTV };
+        }
       }
       // Claude 설정 파일: 셸로 쓰는 것(넘기기 자리 · 파일 쓰는 명령의 대상)은 막고, 봇 자리 env 이름이 보이면서 읽기만이 아닌 명령도 막음
       //   이름이 settings 가 아니어도 실제 경로가 설정 파일인 낱말(링크)도 봄(작업 끝 검토)

@@ -102,6 +102,8 @@ function opts(args, k) {
 
 // 이 Claude 세션 번호(봇이 같은 세션의 글 · 허용 창 · 승인을 한 목표 스레드로 모음)
 const sidOf = () => (/^[\w-]{8,100}$/.test(process.env.CLAUDE_CODE_SESSION_ID || '') ? { session: process.env.CLAUDE_CODE_SESSION_ID } : {});
+// 이 세션이 있는 Orca 칸(탭 번호 · 칸 번호). 승인 뒤 손잡이가 바뀌면 봇이 같은 칸을 찾아 승인 줄을 넣음(DESIGN 25)
+const paneOf = () => { const v = process.env.ORCA_PANE_KEY || process.env.ORCA_AGENT_PANE || ''; return /^[\w:.-]{16,200}$/.test(v) ? { pane: v } : {}; };
 // 스레드 이름의 목표 이름(목표 하나 단위). 한 줄 30자 안, 비밀값 · 개인정보 없이
 export const MAX_TOPIC = 30;
 function topicOf(args) {
@@ -210,7 +212,7 @@ function stepsGate(text, what, opts) {
 // --steps-ok "<까닭>": 100자 안 한 줄, 비밀값 · 개인정보 꼴 없이
 // 답 · 승인을 이 탭으로 받는 명령(ask · take · say --question)은 이 탭 번호가 지금 Orca 목록에 있어야 냄(지휘자 12-06).
 //   연결이 끊겼다 이어지면 Orca 는 탭에 새 번호를 주는데 세션은 옛 번호를 들고 있어, 봇이 그 탭을 닫힌 탭으로 보고 승인 · 답을 못 전함
-//   (12-06 설치 승인 a943c91c3a 가 그렇게 사라짐). 목록을 못 읽을 때도 줄을 못 전하니 실패.
+//   (실제로 승인 줄 하나가 그렇게 사라짐). 목록을 못 읽을 때도 줄을 못 전하니 실패.
 //   탭 번호가 없으면 안 봄(그 질문의 답은 처음부터 지휘자에게 감). ask up 은 지휘자 탭이 요청한 탭(other)을 봄.
 //   Orca 명령은 봇과 같은 것: SC_ORCA_BIN, 없으면 설치 때 적은 state/orca-path(Orca 를 다른 곳에 깐 맥 · 윈도우, 작업 끝 검토 12-06)
 function orcaBin() {
@@ -227,7 +229,8 @@ async function liveTab(what, other = '') {
   const r = await tabListed(tab, { bin: orcaBin() });
   if (r.ok) return;
   if (other && r.state !== 'error') fail(`${what}: 요청한 탭(${tab.slice(0, 14)}…)이 지금 Orca 목록에 없어요(연결이 끊겼다 이어지며 탭 번호가 바뀌었을 수 있음). 카드로 올려도 승인 줄이 그 탭에 가지 않아 올리지 않았어요. 그 세션에 탭 다시 열기(같은 대화로 claude --resume)를 하고 승인 요청을 다시 내게 해 주세요`);
-  if (r.state === 'error') fail(`${what}: 이 탭에 답을 전할 수 있는지 몰라요(${String(r.why || 'Orca 탭 목록을 읽지 못함').trim().slice(0, 120)}). 아무것도 올리지 않았어요. Orca 가 켜져 있는지 보고 다시 내 주세요`);
+  // Orca 를 못 찾음(Orca 없는 컴퓨터 · 꺼 둠 · 목록을 못 읽음)과 탭만 목록에 없음은 할 일이 달라 안내를 가름(세팅 키트 검토)
+  if (r.state === 'error') fail(`${what}: Orca 를 찾지 못해 이 탭에 답을 전할 수 있는지 몰라요(${String(r.why || 'Orca 탭 목록을 읽지 못함').trim().slice(0, 120)}). 아무것도 올리지 않았어요. Orca 가 켜져 있는지 보고, 켰으면 이 탭에서 다시 해 주세요. Orca 없이 쓰는 컴퓨터면 슬랙 지휘 봇은 쓰지 않아요`);
   fail(`${what}: 이 탭 번호(${tab.slice(0, 14)}…)가 Orca 목록에 없어요. 연결이 끊겼다 이어지며 탭 번호가 바뀌었을 수 있고, 이대로 내면 승인 · 답이 이 탭에 오지 못해요. 아무것도 올리지 않았어요. 지휘자에게 이 탭 다시 열기(같은 대화로 claude --resume)를 부탁하세요(지휘자 탭이면 사용자에게)`);
 }
 function stepsOkOf(args) {
@@ -576,7 +579,7 @@ async function ask(ts, args) {
   await liveTab('승인 요청');
   stepsOkSaid('승인 설명', stepsOk, '승인 요청 기록 · 봇 기록');
   const now = Date.now();
-  const q = { id: newId(), status: 'pending', thread: fresh ? '' : ts, ...(fresh ? { newThread: true } : {}), tab, what: what || '', created: now, expires: now + ttl * 60000, detail, ...topicOf(args), ...sidOf(), ...(replaces ? { replaces } : {}), ...(stepsOk ? { stepsOk } : {}) };
+  const q = { id: newId(), status: 'pending', thread: fresh ? '' : ts, ...(fresh ? { newThread: true } : {}), tab, what: what || '', created: now, expires: now + ttl * 60000, detail, ...topicOf(args), ...sidOf(), ...paneOf(), ...(replaces ? { replaces } : {}), ...(stepsOk ? { stepsOk } : {}) };
   // 명령 앞에 지금 폴더로 가는 cd 를 붙여 승인한다(세션이 다른 폴더에서 실행해도 같은 글자면 맞음, 운영 검토)
   let run = cmd;
   if (cmd !== undefined && !startsWithAbsCd(cmd)) {
@@ -616,7 +619,7 @@ function approvalOnce(key, id, d) {
   const usedRec = there(join(P.approvalsUsed(), `${id}.json`)) || there(join(P.approvalsUsed(), `${id}.used`));
   if (usedRec) fail(`이미 씀: 승인 요청 ${id} 은 push · 배포 확인 훅이 이미 한 번 통과시킨 승인이에요. 같은 일을 다시 해야 하면 새로 요청하세요.`, 1);
   const rec = readJson(join(P.approvals(), `${id}.json`));
-  const recOk = !!rec && signed(key, rec) && rec.id === id && rec.tab === d.tab && rec.thread === d.thread && (rec.cmdHash || '') === (d.cmdHash || '') && rec.status === 'approved';
+  const recOk = !!rec && signed(key, rec) && rec.id === id && (rec.tab === d.tab || (!!d.alsoTab && rec.tab === d.alsoTab && rec.alsoTab === d.tab)) && rec.thread === d.thread && (rec.cmdHash || '') === (d.cmdHash || '') && rec.status === 'approved';
   const live = recOk && Number(rec.expires) > Date.now();
   const mark = join(P.approvalsUsed(), `${id}.verified`);
   // 확인 표시를 기록 시간 · 기록 있음보다 먼저 봄(둘째 검토: 「맞음」을 받은 뒤 기록 시간이 지나거나 봇이 줄을 다시 넣어도 「이미 확인함」, 「시간 지남, 새로 요청」으로 같은 일을 또 올리지 않게)
@@ -653,6 +656,16 @@ function approvalOnce(key, id, d) {
   return `\n이 승인은 ${hm(rec.expires)}까지 한 번만 써요(다시 verify 하면 「맞음」이 아님)`;
 }
 
+// 옮긴 승인이 다른 대화의 탭에 들어감: 봇이 그 승인을 다시 들고 이 탭은 빼고 요청한 대화의 탭을 찾게 하는 글(DESIGN 25).
+//   못 써도 「아님」은 그대로라 조용히 넘어감
+function misrouted(rid, tab, sid) {
+  try {
+    ensureDirs();
+    const id = newId();
+    writeJson(join(P.outbox(), `${Date.now()}-${id}.json`), { id, kind: 'misrouted', rid, tab, ...(/^[\w-]{8,100}$/.test(sid) ? { session: sid } : {}), created: Date.now() });
+  } catch {}
+}
+
 // 봇이 서명한 것인지 본다. 승인 번호면 요청 기록의 결정을, 파일이면 옆의 .sig 를.
 function verify(what) {
   const key = readKey(KEY_FILE());
@@ -663,7 +676,18 @@ function verify(what) {
     if (!d || d.id !== what || !decisionOk(key, d)) fail(`아님: 승인 요청 ${what} 의 결정을 봇이 서명하지 않았음. 따르지 마세요.`, 1);
     // 승인은 탭 번호가 있을 때만 「맞음」(작업 끝 검토: 일반 터미널 · 점검 스크립트에서 돌린 verify 가 한 번뿐인 「맞음」과 확인 표시를 먼저 써 버림)
     const tab = process.env.ORCA_TERMINAL_HANDLE || '';
-    if (tab && d.tab !== tab) fail(`아님: 승인 요청 ${what} 은 다른 탭의 것.`, 1);
+    // 요청한 탭이 사라져 봇이 같은 세션의 새 탭(alsoTab)으로 옮긴 승인은 그 탭에서도 받되, 결정에 대화 ID 가 있으면 같은 대화여야 함(DESIGN 25)
+    const moved = !!tab && d.tab !== tab && !!d.alsoTab && d.alsoTab === tab;
+    if (tab && d.tab !== tab && !moved) fail(`아님: 승인 요청 ${what} 은 다른 탭의 것.`, 1);
+    // 옮긴 탭에서는 결정에 서명한 대화 ID 와 이 셸의 대화 ID 가 꼭 같아야 함(대화 ID 가 없어도 막음, 작업 끝 검토).
+    //   다르면 봇에게 알려 그 승인을 다시 들고 이 탭은 빼고 요청한 대화의 탭을 찾게 함
+    const sid = process.env.CLAUDE_CODE_SESSION_ID || '';
+    if (moved && (!d.session || d.session !== sid)) {
+      misrouted(what, tab, sid);
+      fail(`아님: 승인 요청 ${what} 은 다른 대화의 것(요청한 탭이 사라져 이 탭으로 옮긴 승인은 그 요청을 낸 대화에서만 확인해요). 따르지 마세요. 봇이 그 대화의 탭을 다시 찾아요.`, 1);
+    }
+    // 옮긴 승인을 카드 탭 손잡이로 부를 때도 대화 ID 가 있으면 같아야 함: 같은 칸으로 옮긴 사이 같은 셸에서 새 대화를 열면 그 대화도 옛 손잡이라서(작업 끝 검토 둘째)
+    if (!moved && d.alsoTab && d.session && d.session !== sid) fail(`아님: 승인 요청 ${what} 은 다른 대화의 것(이 탭에서 승인을 요청한 대화가 아님). 따르지 마세요.`, 1);
     if (!tab && d.status === 'approved') fail(`아님: 승인 요청 ${what} 은 그 승인을 받은 Orca 탭 안 세션에서만 확인해요(탭 번호 없음).`, 1);
     // 요청 기록의 cmd 는 서명 밖이라, 서명한 명령 해시와 맞을 때만 찍는다(둘째 검토: 누른 뒤 cmd 만 바꾸면 바뀐 글자가 찍힘)
     if ((d.cmdHash || '') !== (typeof q.cmd === 'string' && q.cmd ? cmdHash(q.cmd) : '')) fail(`아님: 승인 요청 ${what} 의 명령이 사용자가 본 것과 다름. 따르지 마세요.`, 1);

@@ -18,6 +18,7 @@ if (a[0] !== 'terminal') process.exit(2);
 if (a[1] === 'list') {
   if (st.failList) { console.error('목록 실패(가짜)'); process.exit(1); }
   if (st.countList) appendFileSync(F.replace(/\.json$/, '.list.jsonl'), '1\n'); // 목록을 몇 번 읽었나(머리 반응 시험)
+  if (st.listNoResult) { out({ error: { message: '앱이 꺼져 있음(가짜)' } }); process.exit(0); } // 성공 코드인데 목록이 없는 답
   out({ result: { terminals: st.terminals || [] } });
 }
 else if (a[1] === 'read') {

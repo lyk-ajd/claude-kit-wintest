@@ -12,12 +12,12 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { api as slackApi, download, tokens, uploadBytes, scopes, MAX_FILE } from './lib/slack.mjs';
 import { fromSlack, links, forMarkdownBlock, toMrkdwn, isGenericHead, preview, resultLinks, cleanDashes, splitForSlack, findSecret, findPii, splitResult, MAX_NOTICE, MAX_DETAIL } from './lib/text.mjs';
-import { findTab, sendLine, tabTitle, tabTitles, tabsByTitle, tabActivity, conductorTab, conductorTabs, sessionStates, cleanTitle, MARK, ORCA_BIN, orcaCall } from './lib/orca.mjs';
+import { findTab, sendLine, tabTitle, tabTitles, tabsByTitle, tabActivity, conductorTab, conductorTabs, sessionStates, sameSessionTab, listedHandles, cleanTitle, MARK, ORCA_BIN, orcaCall } from './lib/orca.mjs';
 import { winPowerShell } from './lib/win.mjs';
 import { statusAsk, goalRow, ago } from './lib/report.mjs';
 import { HOME, STATE, P, KEY_FILE, ensureDirs, writeJson, writeText, writeBytes, readJson, jsonFiles, claim, stateRel, resultHash, bodyHash, TS_RE, ID_RE, newId } from './lib/store.mjs';
 import { checkImage, imageType, ocrText, sha256, MAX_IMAGES, OCR_FAIL } from './lib/image.mjs';
-import { checkRequest, cmdHash, makeKey, readKey, sign, signDecision, signText } from './lib/approve.mjs';
+import { checkRequest, cmdHash, decisionOk, makeKey, readKey, sign, signed, signDecision, signText } from './lib/approve.mjs';
 import { ASK, MAX_REASON, answersHash, answersOk, checkPerm, signPerm } from './lib/perm.mjs';
 import { answerModal, answersFrom, askMasked, denyModal, kindOf, permBlocks, toolName, viewOf, writeModal } from './lib/permview.mjs';
 import { maskSecrets } from './lib/text.mjs';
@@ -98,6 +98,8 @@ export function init() {
   bot.noticeBundle ||= null; // 몰려서 한 글로 모으는 중인 알림판 글
   bot.tabGoal ||= {}; // 탭마다 sc take 로 붙은 일 스레드(목표 하나 = 스레드 하나)
   bot.conductors ||= {}; // 지휘자 탭으로 본 탭(Orca 목록을 못 읽을 때 씀)
+  bot.sessionTabs ||= {}; // 대화 ID → 그 세션이 마지막으로 sc 를 부른 손잡이 · 때(승인 줄을 같은 세션의 새 탭으로, DESIGN 25)
+  bot.movedApprovals ||= {}; // 새 탭으로 옮긴 승인(그 탭이 다른 대화라고 알려 오면 다시 들고 찾게, giveUpHours 동안)
   bot.stepsOkSeen ||= []; // --steps-ok 로 할 일 안내 꼴 검사를 넘긴 글 번호(worker.log 에 한 번만 적으려고)
   bot.lostSince ||= {}; // 넘길 곳마다 못 알아본 화면 · 탭 없음이 이어진 때 { at, alerted }(1분 알림은 이때부터 잼, 작업 끝 검토)
   placeCache = { at: 0, ps: null };
@@ -430,9 +432,10 @@ export function lineFor(items, { verbatim = false } = {}) {
 }
 function baseLine(items) {
   for (const it of items) {
-    const quietOk = it.kind === 'bounced' || it.kind === 'returned' || it.kind === 'stuck';
+    const quietOk = it.kind === 'bounced' || it.kind === 'returned' || it.kind === 'stuck' || it.kind === 'lost';
     if (!(quietOk && it.thread === '') && !TS_RE.test(it.thread)) throw new Error('스레드 번호 꼴이 아님');
-    if (quietOk && (!ID_RE.test(it.rid || '') || (!it.file && it.kind !== 'stuck'))) throw new Error('막힌 글 꼴이 아님');
+    if (quietOk && (!ID_RE.test(it.rid || '') || (!it.file && it.kind !== 'stuck' && it.kind !== 'lost'))) throw new Error('막힌 글 꼴이 아님');
+    if (it.kind === 'lost' && !/^[\w-]{0,8}$/.test(it.sid || '')) throw new Error('대화 번호 꼴이 아님');
     if (it.file && !inState(it.file)) throw new Error('파일 경로가 상태 폴더 밖');
     if (it.req && !ID_RE.test(it.req)) throw new Error('요청 번호 꼴이 아님');
     if (it.approvals !== undefined && !(Array.isArray(it.approvals) && it.approvals.every((x) => ID_RE.test(String(x))))) throw new Error('승인 번호 꼴이 아님');
@@ -442,8 +445,10 @@ function baseLine(items) {
   const a = items[0];
   // 맡은 세션 탭 화면을 못 알아봐 1분 넘게 못 넘김: 지휘자가 그 탭을 보게
   if (a.kind === 'stuck') return `${MARK} 「${safeTitle(a.tabTitle) || '맡은 세션'}」 탭 화면을 봇이 알아보지 못해 슬랙 글을 1분 넘게 그 탭에 못 넘기고 있어요(입력 칸도 허용 · 질문 창도 안 보임). 그 탭을 한 번 봐 주세요.${a.approvals?.length ? ` 밀린 것 중 승인 요청 ${a.approvals.join(' · ')} 의 승인 줄이 있어요: 승인을 대신 전하지 말고 그 탭 화면을 풀어 주세요(줄이 들어가야 verify 「맞음」 · push 훅 통과).` : ''} 화면 아래 줄은 봇 기록(worker.log)의 「못 알아본 화면」 줄에 있어요.`;
+  // 승인 · 거절은 받았는데 요청한 탭도 그 세션의 새 탭도 못 찾음(DESIGN 25): 버리지 않고 들고 있으며 지휘자(없으면 알림판)에게 한 줄
+  if (a.kind === 'lost') return `${MARK} 승인 요청 ${a.rid} 를 사용자가 ${a.status === 'rejected' ? '거절' : '승인'}했는데, 요청한 「${safeTitle(a.tabTitle) || '그 세션'}」 탭이 Orca 목록에 없어 그 줄을 아직 못 넣었어요(봇이 들고 있음). 그 세션(대화 ${a.sid || '모름'}…)을 같은 대화로 다시 열면(claude --resume) 봇이 새 탭을 찾아 넣어요. 승인을 대신 전하거나 대신 실행하지 마세요.`;
   // 다른 탭이 낸 질문 · 결과(봇이 받아 둠): 지휘자가 보고 그대로 올리거나 자기 말로 다시 씀
-  // 보낸 쪽이 기다림을 끝낸 뒤(봇이 늦게 받음) 글 검사에서 막힌 글: 그 탭에 고쳐 다시 내라고 알림(1:1 대화 , 지난 하루 138개 중 6개가 20초 넘어 처리됨)
+  // 보낸 쪽이 기다림을 끝낸 뒤(봇이 늦게 받음) 글 검사에서 막힌 글: 그 탭에 고쳐 다시 내라고 알림(1:1 대화, 지난 하루 138개 중 6개가 20초 넘어 처리됨)
   if (a.kind === 'bounced') return `${MARK} 보낸 ${a.what} 글 ${a.rid} 는 봇이 늦게 받아 검사했는데 슬랙에 올리지 않았어요. 까닭과 고칠 곳은 ${a.file} 의 error 칸에 있어요. 고쳐서 다시 내세요(코드 · 경로 · 번호는 「## 자세한 내용」 아래로, 알림판 글은 지휘자 탭 · 알림 탭에서만).`;
   // 올라가는 글은 지휘자가 쓴 말로: 지휘자가 이 탭에서 사용자에게 쓰듯 다시 써서 pass --as 로
   if (a.kind === 'held') return `${MARK} 「${safeTitle(a.tabTitle) || '다른 탭'}」 탭이 사용자에게 보낼 ${SORT_WORD[a.sort]} 글을 냈어요(스레드 ${a.thread}, 글 ${a.rid}). 슬랙에는 아직 안 올라갔어요. \`${join(HOME(), 'bin', 'sc')} show ${a.thread}\` 로 보고, 이 탭에서 사용자에게 쓰듯 지휘자 말로 다시 써서 \`${join(HOME(), 'bin', 'sc')} pass ${a.thread} ${a.rid} --as <지휘자 글 파일>\` 로 올리세요(그 글의 그림은 함께 올라감). 올릴 것이 없으면 그대로 두면 돼요.`;
@@ -474,7 +479,25 @@ function baseLine(items) {
   return `${MARK} 사용자가 슬랙에서 글 ${items.length}개를 보냈어요.${items.some((x) => x.kind === 'goal') ? ' 새 일은 맞는 프로젝트 · 세션을 골라 맡기세요(짧은 답만 직접).' : ''} 파일마다 글 · 링크 · 첨부와 하는 법이 있어요: ${items.map((x) => x.file).join(' ')}`;
 }
 
-const targetKey = (t) => (t.handle ? `tab:${t.handle}` : 'conductor');
+const targetKey = (t) => (t.handle ? `tab:${t.handle}` : t.notifier ? 'notifier' : 'conductor');
+// 세션이 sc 를 부를 때마다 대화 ID → 손잡이를 적어 둠(같은 대화로 다시 연 탭을 승인 줄이 따라가게, DESIGN 25). 300개 넘으면 오래된 것부터 지움.
+//   때는 sc 가 글 · 요청을 만든 때(created): 옛 탭에서 낸 글을 봇이 늦게 · 다시 처리해도 새 탭 기록을 옛 번호로 덮지 않게.
+//   지금보다 늦은 때는 지금으로 자름(먼 앞날 때를 적어 짝을 못 바꾸게 박는 것을 막음, 작업 끝 검토)
+const SID_RE = /^[\w-]{8,100}$/;
+const HANDLE_RE = /^term_[0-9A-Za-z-]{6,80}$/;
+const PANE_RE = /^[\w:.-]{16,200}$/;
+function noteSession(x) {
+  if (!x || !SID_RE.test(String(x.session || '')) || !HANDLE_RE.test(String(x.tab || ''))) return;
+  bot.sessionTabs ||= {};
+  const at = Math.min(Number(x.created) || now(), now());
+  const cur = bot.sessionTabs[x.session];
+  if (cur && cur.at >= at) return;
+  bot.sessionTabs[x.session] = { tab: x.tab, at };
+  if (cur?.tab === x.tab) return;
+  const ks = Object.keys(bot.sessionTabs);
+  if (ks.length > 300) for (const k of ks.sort((a, b) => bot.sessionTabs[a].at - bot.sessionTabs[b].at).slice(0, ks.length - 300)) delete bot.sessionTabs[k];
+  save();
+}
 // child 가 parent 폴더(또는 그 아래)인가. 링크를 풀어 비교(macOS 의 /var → /private/var 같은 차이)
 const realDir = (x) => { try { return realpathSync(resolve(x)); } catch { return resolve(x); } };
 function insideDir(child, parent) {
@@ -484,7 +507,7 @@ function insideDir(child, parent) {
   return pathKey(c) === pathKey(p) || under(c, p);
 }
 // 탭에만 가는 안내 줄(슬랙 기다림 줄 · 스레드 알림을 쓰지 않음): 받아 둔 글 · 늦게 막힌 글
-const quietLine = (x) => x.kind === 'held' || x.kind === 'bounced' || x.kind === 'returned' || x.kind === 'stuck';
+const quietLine = (x) => x.kind === 'held' || x.kind === 'bounced' || x.kind === 'returned' || x.kind === 'stuck' || x.kind === 'lost';
 async function noteThread(ts, text) {
   await api('chat.postMessage', { channel: CFG.channel, thread_ts: ts, text, unfurl_links: false });
 }
@@ -610,6 +633,12 @@ export async function deliverOnce() {
     save();
     log('풀린 못 알아본 화면 알림 버림', oldStuck.map((x) => x.tab).join(','));
   }
+  const staleLost = bot.queue.filter((x) => x.kind === 'lost' && !x.sending && !bot.queue.some((y) => y.req === x.rid && y.parked));
+  if (staleLost.length) {
+    bot.queue = bot.queue.filter((x) => !staleLost.includes(x));
+    save();
+    log('풀린 승인 탭 없음 알림 버림', staleLost.map((x) => x.rid).join(','));
+  }
   const groups = new Map();
   for (const it of bot.queue) {
     const k = targetKey(it.target);
@@ -618,11 +647,15 @@ export async function deliverOnce() {
   }
   // 큐에서 빠진 넘길 곳의 막힘 시각은 잊음(포기 · 돌림 · 버림으로 비면 남아 다음 막힘 때 1분 여유 없이 울리거나 영영 안 울림, 둘째 검토)
   for (const k of Object.keys(bot.lostSince || {})) if (!groups.has(k)) delete bot.lostSince[k];
-  for (const [k, items] of groups) {
+  for (const [k, all] of groups) {
+    // 앞 묶음을 다루다 큐에서 빠진 것(거둔 「탭 없음」 줄 등)은 넘기지 않음(작업 끝 검토)
+    const items = all.filter((x) => bot.queue.includes(x));
+    if (!items.length) continue;
     const t = items[0].target;
-    const found = t.handle ? await findTab({ handle: t.handle }) : await findTab({ worktree: CFG.conductor.worktree, title: CFG.conductor.title });
+    const found = t.handle ? await findTab({ handle: t.handle }) : t.notifier ? await findTab({ worktree: CFG.notifier.worktree, title: CFG.notifier.title }) : await findTab({ worktree: CFG.conductor.worktree, title: CFG.conductor.title });
     if (!found.tab && t.handle && found.state === 'closed') {
-      // 맡은 세션 탭이 닫힘: 글은 지휘자에게 돌리고(승인 줄은 그 탭에 묶여 있어 돌리지 않음) 스레드 주인을 지운다.
+      // 맡은 세션 탭이 닫힘: 글은 지휘자에게 돌리고 스레드 주인을 지운다. 승인 줄은 그 요청을 낸 세션의 지금 탭을 찾아 옮기고,
+      //   못 찾으면 버리지 않고 들고 있으며 지휘자(없으면 알림판)에 한 줄(DESIGN 25)
       const back = items.filter((x) => x.kind === 'goal' || x.kind === 'reply');
       for (const it of back) {
         it.target = { conductor: true };
@@ -635,18 +668,26 @@ export async function deliverOnce() {
         }
       }
       const lost = items.filter((x) => x.kind === 'approved' || x.kind === 'rejected');
+      const how = { moved: 0, parked: 0, dropped: 0 };
       for (const it of lost) {
-        bot.queue = bot.queue.filter((x) => x !== it);
-        await noteThread(it.thread, `${it.kind === 'approved' ? '승인' : '거절'}은 받았는데 요청한 세션 탭이 닫혀 있어 전하지 못했어요. 지휘자에게 다시 시켜 주세요.`);
+        const r = await followSession(it, t.handle);
+        if (r in how) how[r]++;
       }
       const gone = items.filter((x) => x.kind === 'bounced'); // 막힌 글 알림은 보낸 탭에만 뜻이 있음
       if (gone.length) bot.queue = bot.queue.filter((x) => !gone.includes(x));
-      if (back.length || lost.length || gone.length) { save(); log('맡은 탭 닫힘', k, `지휘자로 ${back.length}`, `못 전한 승인 ${lost.length}`, `막힌 글 알림 버림 ${gone.length}`); }
+      if (back.length || how.moved || how.parked || how.dropped || gone.length) { save(); log('맡은 탭 닫힘', k, `지휘자로 ${back.length}`, `새 탭으로 옮긴 승인 ${how.moved}`, `탭 기다리는 승인 ${how.parked}`, `포기한 승인 ${how.dropped}`, `막힌 글 알림 버림 ${gone.length}`); }
       continue;
     }
     if (!found.tab) {
       await waitOrGiveUp(k, t, items, found);
       continue;
+    }
+    // 들고 있던 승인의 탭(카드 탭)이 목록에 다시 나타남: 지휘자에게 갈 「탭 없음」 줄은 거두고 스레드에 알림(작업 끝 검토)
+    for (const it of items.filter((x) => x.parked)) {
+      delete it.parked;
+      bot.queue = bot.queue.filter((x) => !(x.kind === 'lost' && x.rid === it.req && !x.sending));
+      await noteThread(it.thread, `요청한 세션 탭을 다시 찾아 ${it.kind === 'approved' ? '승인' : '거절'}을 전해요.`);
+      save();
     }
     // 사용자 답은 그 질문 · 카드 · 알림을 낸 폴더가 이 탭의 Orca 워크트리 안일 때만 이 탭에(작업 끝 검토: 탭 번호는 세션이 적는 값이라
     //   남의 번호로 낸 질문 · 카드의 답이 그 탭에 갔음). 아니면 지휘자에게 보통 줄로(받은 글 파일은 그대로)
@@ -743,6 +784,81 @@ export async function deliverOnce() {
 
 // 못 넘긴 글: 스레드에 기다림 한 줄(30초 넘으면 올리고 그 뒤에는 고침), 24시간 넘으면 그만두고 새 글로 알린다.
 //   로그는 까닭이 바뀔 때만(15초마다 같은 줄이 쌓이지 않게).
+// 요청한 탭이 사라진 승인 · 거절 줄: 그 요청을 낸 세션의 지금 탭을 찾아 옮김(DESIGN 25).
+//   돌려주는 것: 'moved'(옮김) · 'parked'(처음 못 찾음, 지휘자 · 알림판에 한 줄) · 'waiting'(계속 못 찾음) · 'dropped'(giveUpHours 넘김)
+async function followSession(it, old) {
+  const w = it.who || {};
+  const sid = SID_RE.test(String(w.session || '')) ? w.session : '';
+  // 손잡이마다 마지막으로 sc 를 부른 대화: 다른 대화의 손잡이와 다른 대화라고 알려 온 손잡이(not)는 고르지 않음(작업 끝 검토)
+  const last = {};
+  for (const [k, v] of Object.entries(bot.sessionTabs || {})) if (v?.tab && !(last[v.tab]?.at >= v.at)) last[v.tab] = { sid: k, at: v.at };
+  const skip = [...Object.keys(last).filter((h) => last[h].sid !== sid), ...(Array.isArray(w.not) ? w.not : [])];
+  const s = sid ? bot.sessionTabs?.[sid] : null;
+  const seen = s && s.at >= (Number(w.asked) || it.created) ? s.tab : '';
+  // 대화 ID 가 없는 승인은 같은 칸으로만 옮김: 대화 · 이름으로 옮기면 새 탭에서 verify · 훅이 늘 막아 쓸 길이 없고 상관없는 탭마다 줄만 감(작업 끝 검토 둘째)
+  const r = await sameSessionTab({ old, pane: w.pane || '', seen: sid ? seen : '', title: sid ? w.title || '' : '', home: w.home || '', skip, known: Array.isArray(w.known) ? w.known : null });
+  if (r.tab) { await moveApproval(it, old, r.tab.handle, r.by); return 'moved'; }
+  const word = it.kind === 'approved' ? '승인' : '거절';
+  if (now() - it.created > CFG.giveUpHours * 3600000) {
+    bot.queue = bot.queue.filter((x) => x !== it && !(x.kind === 'lost' && x.rid === it.req));
+    await noteThread(it.thread, `${CFG.giveUpHours}시간 동안 요청한 세션 탭을 찾지 못해 ${word}을 전하지 못하고 그만뒀어요. 지휘자에게 다시 시켜 주세요.`);
+    log('탭 못 찾은 승인 포기', it.req, old);
+    return 'dropped';
+  }
+  // Orca 목록을 한 번 못 읽은 것으로는 들고 있기로 바꾸거나 지휘자에게 알리지 않고 다음 차례에 다시(작업 끝 검토)
+  if (r.state === 'error' || it.parked) return 'waiting';
+  it.parked = { at: now(), why: r.why || '' };
+  // 지휘자 탭이 목록에 있으면 지휘자에게, 없으면 알림판(못 읽으면 지휘자 쪽에 두고 기다림)
+  const cond = await conductorTabs(CFG.conductor);
+  const note = cond && !cond.length ? await conductorTabs(CFG.notifier) : null;
+  const target = note?.length ? { notifier: true } : { conductor: true };
+  bot.queue.push({ id: `lost-${it.req}`, kind: 'lost', rid: it.req, status: it.kind, thread: it.thread, tabTitle: safeTitle(w.title || ''), sid: String(w.session || '').replace(/[^\w-]/g, '').slice(0, 8), target, created: now(), tries: 0, why: '' });
+  await noteThread(it.thread, `${word}은 받았는데 요청한 세션 탭이 지금 없어서 아직 전하지 못했어요. 그 탭이 다시 열리면 이어서 전해요.`);
+  log('승인 줄 넣을 탭 없음, 들고 있음', it.req, old, r.why || r.state || '', target.notifier ? '알림판에' : '지휘자에게');
+  return 'parked';
+}
+// 승인 줄을 새 탭으로: 넣을 때 쓰는 훅 기록 · 결정에 새 손잡이를 더해 다시 서명(옛 손잡이도 그대로 통함: 같은 칸이면 세션 환경은 옛 번호)
+const usedApproval = (id) => ['json', 'used', 'verified'].some((e) => { try { lstatSync(join(P.approvalsUsed(), `${id}.${e}`)); return true; } catch { return false; } });
+async function moveApproval(it, old, handle, by) {
+  const w = it.who || {};
+  const sid = SID_RE.test(String(w.session || '')) ? w.session : '';
+  const wasParked = !!it.parked;
+  // 옛 손잡이 칸(alsoTab)은 늘 카드를 올린 탭: 넘기기 전에 두 번 옮겨도 결정의 tab 과 짝이 맞게(작업 끝 검토)
+  const first = HANDLE_RE.test(String(it.cardTab || '')) ? it.cardTab : it.rec?.alsoTab || old;
+  it.target = { handle };
+  it.moved = { from: old, by, at: now() };
+  delete it.parked;
+  if (it.rec) it.rec = { ...it.rec, tab: handle, alsoTab: first, ...(sid ? { session: sid } : {}) };
+  const f = join(P.requestsDone(), `${it.req}.json`);
+  const q = readJson(f);
+  const key = readKey(KEY_FILE());
+  // 앞서 옛 탭에 넣다 Enter 뒤 화면을 못 읽은(entered) 기록이 아직 시간 안이면 넣을 때 새로 쓰지 않으니 여기서 새 칸으로 다시 서명
+  //   (안 하면 새 탭에서 verify 는 「맞음」인데 push 훅은 「다른 탭의 승인」, 작업 끝 검토)
+  const rf = join(P.approvals(), `${it.req}.json`);
+  const cur = it.rec && key && !usedApproval(it.req) ? readJson(rf) : null;
+  if (cur && Number(cur.expires) > now() && signed(key, cur) && cur.id === it.req) {
+    const { sig, ...c0 } = cur;
+    const rec = { ...c0, tab: handle, alsoTab: first, ...(sid ? { session: sid } : {}) };
+    rec.sig = sign(key, rec);
+    writeJson(rf, rec);
+  }
+  if (q?.decision && key && decisionOk(key, q.decision)) {
+    const { sig, ...d0 } = q.decision;
+    const d = { ...d0, alsoTab: handle, ...(d0.session || !sid ? {} : { session: sid }) };
+    d.sig = signDecision(key, d);
+    writeJson(f, { ...q, decision: d });
+  }
+  bot.queue = bot.queue.filter((x) => !(x.kind === 'lost' && x.rid === it.req));
+  // 옮긴 승인을 적어 둠: 그 탭이 다른 대화라고 sc verify 가 알려 오면 다시 들고 찾음(giveUpHours 동안, 50개까지)
+  bot.movedApprovals ||= {};
+  const { sending, ...snap } = it;
+  bot.movedApprovals[it.req] = { item: snap, handle, by, at: now() };
+  const ms = Object.keys(bot.movedApprovals).filter((x) => now() - bot.movedApprovals[x].at <= CFG.giveUpHours * 3600000).sort((a, b) => bot.movedApprovals[b].at - bot.movedApprovals[a].at);
+  for (const x of Object.keys(bot.movedApprovals)) if (!ms.slice(0, 50).includes(x)) delete bot.movedApprovals[x];
+  log('승인 줄을 같은 세션의 새 탭으로', it.req, `${old} → ${handle}`, by);
+  if (wasParked) await noteThread(it.thread, `요청한 세션 탭을 다시 찾아 ${it.kind === 'approved' ? '승인' : '거절'}을 전해요.`);
+}
+
 async function waitOrGiveUp(k, t, items, found) {
   const changed = items.some((x) => x.why !== found.why);
   for (const it of items) { it.why = found.why; it.state = found.state; }
@@ -1426,11 +1542,33 @@ async function heldReady(f, item, th) {
   writeJson(f, item);
   return false;
 }
+// 옮긴 승인이 다른 대화의 탭에 들어갔다는 sc verify 의 알림(DESIGN 25): 그 승인을 다시 들고, 그 탭은 빼고 요청한 대화의 탭을 찾음.
+//   아무 세션이나 쓸 수 있는 글이라 하는 일은 「다시 찾기」뿐이고, 옮긴 손잡이가 같고 아직 안 쓴 승인일 때만
+function misroutedOne(f, item) {
+  const m = ID_RE.test(item.rid || '') && Object.hasOwn(bot.movedApprovals || {}, item.rid) ? bot.movedApprovals[item.rid] : null;
+  const why = !m ? '옮긴 승인이 아님' : m.handle !== item.tab ? '옮긴 탭이 아님' : usedApproval(item.rid) ? '이미 쓴 승인' : bot.queue.some((x) => x.req === item.rid) ? '아직 넘기는 중' : sidOf(item) && sidOf(item) === m.item.who?.session ? '같은 대화' : '';
+  if (why) return finishOutbox(f, item, { error: `다시 찾지 않음(${why})` }), 0;
+  const cardTab = HANDLE_RE.test(String(m.item.cardTab || '')) ? m.item.cardTab : m.item.rec?.alsoTab || m.item.moved?.from || '';
+  const { moved, parked, ...it } = m.item;
+  it.target = { handle: cardTab };
+  it.who = { ...(it.who || {}), not: [...(Array.isArray(it.who?.not) ? it.who.not : []), m.handle].slice(-20) };
+  if (it.rec) { const { alsoTab, session, ...r0 } = it.rec; it.rec = { ...r0, tab: cardTab }; }
+  it.tries = 0;
+  it.why = '';
+  delete bot.movedApprovals[item.rid];
+  bot.queue.push(it);
+  save();
+  log('다른 대화 탭으로 옮긴 승인 다시 찾기', item.rid, m.handle);
+  finishOutbox(f, item, { ok: true });
+  return 0;
+}
 async function outboxOne(f, item) {
   if (!item || typeof item !== 'object' || !ID_RE.test(item.id || '')) return finishOutbox(f, item, { error: '꼴이 아님' }), 0;
+  noteSession(item);
   if (item.kind === 'notice') return noticeOne(f, item);
   if (item.kind === 'goal') return goalOne(f, item);
   if (item.kind === 'askup') return askUpOne(f, item);
+  if (item.kind === 'misrouted') return misroutedOne(f, item);
   if (!knownThread(item.thread)) return finishOutbox(f, item, { error: '봇이 모르는 스레드' }), 0;
   if (item.kind === 'close' || item.kind === 'close-pick') return closeOne(f, item); // close-pick: --check · --item(옛 봇은 「모르는 종류」로 안 닫음)
   if (item.nextAt && now() < item.nextAt) return 0;
@@ -2971,6 +3109,7 @@ export async function processRequests() {
   for (const f of jsonFiles(P.requests())) {
     const q = readJson(f);
     if (!q && !existsSync(f)) continue; // 이번 차례 앞에서 옮겨짐(--replaces 로 닫힌 옛 요청 등)
+    if (q && q.status === 'pending' && !q.cardTs && !checkRequest(q)) noteSession(q);
     if (q && q.status === 'pending' && !q.cardTs && ID_RE.test(q.id || '')) {
       // 명령이 닿는 저장소 · 폴더 이름은 sc 가 --what 에 꼭 쓰게 하니 검사에서 뺌(sc 의 allowOf 와 같게, 작업 끝 검토)
       let allow = [];
@@ -3085,8 +3224,10 @@ export async function processRequests() {
       continue;
     }
     q.cardTs = r.ts;
-    // 카드에 보인 값은 워커가 따로 들고 있다가, 누를 때 이 값으로만 서명한다(그 뒤 요청 파일을 고쳐도 소용없게)
-    bot.cards[q.id] = { id: q.id, thread: q.thread, tab: q.tab, what: q.what, cmd: q.cmd, cwd: q.cwd || '', home: String(q.home || q.cwd || ''), h: cmdHash(q.cmd || ''), detail: q.detail, expires: q.expires, cardTs: r.ts, cardAt: now(), session: sidOf(q), tabTitle: q.tabTitle, mention, label: q.label || '', where: q.where || '', fromHead: !!q.fromHead };
+    // 카드에 보인 값은 워커가 따로 들고 있다가, 누를 때 이 값으로만 서명한다(그 뒤 요청 파일을 고쳐도 소용없게).
+    //   요청한 탭이 사라졌을 때 찾을 단서(Orca 칸 · 요청한 때 · 지금 목록의 손잡이)도 여기서 박음(작업 끝 검토: 누를 때 요청 파일에서 읽으면 다른 세션이 바꿀 수 있음)
+    const known = await listedHandles();
+    bot.cards[q.id] = { pane: typeof q.pane === 'string' && PANE_RE.test(q.pane) ? q.pane : '', asked: Math.min(Number(q.created) || now(), now()), known, id: q.id, thread: q.thread, tab: q.tab, what: q.what, cmd: q.cmd, cwd: q.cwd || '', home: String(q.home || q.cwd || ''), h: cmdHash(q.cmd || ''), detail: q.detail, expires: q.expires, cardTs: r.ts, cardAt: now(), session: sidOf(q), tabTitle: q.tabTitle, mention, label: q.label || '', where: q.where || '', fromHead: !!q.fromHead };
     // 옛 카드 바꾸기는 새 카드를 든 뒤에(그래야 옛 카드를 닫을 때 뿌리 글이 「닫힘」이 되지 않음), 결과는 sc 가 볼 요청 파일에 같이 씀
     if (q.replaces !== undefined) q.replaced = await replaceOld(q);
     writeJson(f, q);
@@ -3647,7 +3788,9 @@ export async function onInteractive(p) {
     return 'no-key';
   }
   const status = approve ? 'approved' : 'rejected';
-  const decision = { id: card.id, thread: card.thread, tab: card.tab, status, cmdHash: card.cmd ? card.h : '', decidedAt: at };
+  const sid = SID_RE.test(String(card.session || '')) ? card.session : '';
+  // 대화 ID 를 결정 서명에 넣음: 요청한 탭이 사라져 새 탭으로 옮긴 승인은 그 대화에서만 「맞음」(DESIGN 25)
+  const decision = { id: card.id, thread: card.thread, tab: card.tab, status, cmdHash: card.cmd ? card.h : '', decidedAt: at, ...(sid ? { session: sid } : {}) };
   if (key) decision.sig = signDecision(key, decision); // 거절은 열쇠가 없어도 닫는다(서명 없는 거절은 세션이 따르지 않아도 하는 일이 없음)
   const closed = approve ? `승인했어요(${hhmm(at)}). 요청한 쪽이 이어서 해요.` : `거절했어요(${hhmm(at)}).`;
   if (!(await closeRequest(f, card, status, closed, { by: user, decision }))) {
@@ -3661,7 +3804,10 @@ export async function onInteractive(p) {
   // 훅이 쓰는 기록은 줄이 탭에 들어갈 때 만든다(탭이 바빠 늦게 넘어가도 기록 시간이 그때부터 셈).
   //   명령 없는 승인도 기록을 둬 sc verify 가 시간 · 한 번만을 봄(명령 해시가 비어 push · 배포 훅은 이 기록으로 통과시키지 않음)
   const rec = approve ? { id: card.id, thread: card.thread, tab: card.tab, cmdHash: card.cmd ? card.h : '', cwd: card.cmd ? card.cwd : '' } : null;
-  bot.queue.push({ id: `${card.thread}-${card.id}`, kind: status, req: card.id, hasCmd: !!card.cmd, rec, thread: card.thread, file: doneFile, target: { handle: card.tab }, created: at, tries: 0, why: '', noted: false });
+  // who: 요청한 탭이 사라졌을 때 그 세션의 지금 탭을 찾을 단서(대화 ID · Orca 칸 · 탭 이름 · 폴더 · 요청한 때)
+  //   모두 카드를 올릴 때 박은 값(옛 봇이 올린 카드는 칸 · 목록이 없어 이름 · 대화로만 찾음)
+  const who = { session: sid, pane: typeof card.pane === 'string' && PANE_RE.test(card.pane) ? card.pane : '', title: typeof card.tabTitle === 'string' ? card.tabTitle : '', home: String(card.home || ''), asked: Number(card.asked) || Number(card.cardAt) || at, known: Array.isArray(card.known) ? card.known : null };
+  bot.queue.push({ id: `${card.thread}-${card.id}`, kind: status, req: card.id, hasCmd: !!card.cmd, rec, who, cardTab: card.tab, thread: card.thread, file: doneFile, target: { handle: card.tab }, created: at, tries: 0, why: '', noted: false });
   if (knownThread(card.thread)) {
     if (bot.threads[card.thread].status === 'waiting') releaseWaiting(card.thread, { card: card.id });
     else bot.threads[card.thread].status = 'working';

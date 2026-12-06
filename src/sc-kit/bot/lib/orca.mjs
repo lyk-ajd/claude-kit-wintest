@@ -5,7 +5,7 @@
 import { execFile } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve, win32 } from 'node:path';
+import { join, resolve, sep, win32 } from 'node:path';
 
 // 찾는 순서: SC_ORCA_BIN, /Applications, ~/Applications(관리자 권한 없이 깐 맥), PATH(키트 다른 도구와 같은 순서, 키트 시험).
 //   PATH 는 절대 경로만 본다(「.」 같은 상대 칸이면 지금 폴더에 놓인 orca 를 집을 수 있어서)
@@ -144,7 +144,11 @@ async function list(bin) {
   if (!r.ok) return { terms: null, why: `Orca 목록 실패(${r.err.replace(/\s+/g, ' ').slice(0, 120)})` };
   try {
     // 제목은 여기서 한 번 상태 표시를 떼어 둠: 지휘자 · 알림 탭 판단, 넘길 탭 고르기, --from 탭 찾기가 모두 제목을 견줌
-    const terms = (JSON.parse(r.stdout || '{}')?.result?.terminals || []).filter((x) => x && typeof x.handle === 'string').map((x) => ({ ...x, rawTitle: x.title, title: cleanTitle(x.title) }));
+    // 성공 코드로 끝나도 목록이 없는 답(꺼진 앱의 오류 글 · 빈 출력)은 못 읽음으로: 빈 목록으로 치면 모든 탭이 닫힌 탭이 되어 sc 가
+    //   「Orca 를 찾지 못함」 대신 「탭 다시 열기」를 안내하고 봇은 승인 줄을 들고 있기로 돌림(작업 끝 검토)
+    const raw = JSON.parse(r.stdout || '{}')?.result?.terminals;
+    if (!Array.isArray(raw)) return { terms: null, why: 'Orca 탭 목록을 읽지 못함(목록이 없는 답)' };
+    const terms = raw.filter((x) => x && typeof x.handle === 'string').map((x) => ({ ...x, rawTitle: x.title, title: cleanTitle(x.title) }));
     return { terms, why: '' };
   } catch {
     return { terms: null, why: 'Orca 탭 목록을 읽지 못함' };
@@ -164,6 +168,49 @@ export async function tabListed(handle, { bin = ORCA_BIN } = {}) {
   const { terms, why } = await list(bin);
   if (!terms) return { ok: false, state: 'error', why };
   return terms.some((x) => x.handle === handle) ? { ok: true } : { ok: false, state: 'closed', why: '' };
+}
+// 지금 목록의 손잡이들(봇이 승인 카드를 올릴 때 적어 둠, sameSessionTab 의 known). 못 읽으면 null
+export async function listedHandles({ bin = ORCA_BIN } = {}) {
+  const { terms } = await list(bin);
+  return terms ? terms.map((x) => x.handle).filter((h) => /^term_[0-9A-Za-z-]{6,80}$/.test(h)).slice(0, 300) : null;
+}
+
+// 승인 줄을 받을 탭이 목록에서 사라졌을 때, 그 요청을 낸 세션의 지금 탭(DESIGN 25). 차례대로:
+//   pane: 요청 때 그 세션이 있던 Orca 칸(탭 번호 · 칸 번호가 든 값). 연결이 끊겼다 이어져 손잡이만 바뀐 같은 칸이면 그 칸(세션 환경의 손잡이는 옛 번호 그대로)
+//   seen: 그 세션(대화 ID)이 요청 뒤 sc 를 부른 손잡이(같은 대화로 다시 연 탭)
+//   title · home: 요청 때의 Orca 탭 이름과 폴더. 같은 이름이고 그 폴더를 품은 워크트리의 Claude 탭이 꼭 하나면 그 탭
+//   셸 · 주인 없는 탭 · 옛 손잡이는 고르지 않음. 카드를 올릴 때 이미 목록에 있던 손잡이(known)도 고르지 않음: 손잡이만 바뀐 칸 · 같은 대화로
+//   다시 연 탭은 그 뒤에 생긴 손잡이라서(작업 끝 검토: 같은 워크트리의 다른 대화 탭은 Orca 이름이 같아 이름으로 골리던 것).
+//   skip 은 다른 대화가 마지막으로 sc 를 부른 손잡이 · 다른 대화라고 알려 온 손잡이.
+//   돌려주는 것: { tab, by: 'pane' | 'session' | 'name' } · { tab: null, state: 'none' | 'error', why }
+const insidePath = (c, p) => {
+  if (typeof c !== 'string' || typeof p !== 'string' || !c || !p) return false;
+  const k = (x) => (WIN ? resolve(x).toLowerCase() : resolve(x));
+  const a = k(c);
+  const b = k(p);
+  return a === b || a.startsWith(b.endsWith(sep) ? b : b + sep);
+};
+export async function sameSessionTab({ old = '', pane = '', seen = '', title = '', home = '', skip = [], known = null, bin = ORCA_BIN } = {}) {
+  const { terms, why } = await list(bin);
+  if (!terms) return { tab: null, state: 'error', why };
+  const out = new Set([old, ...(Array.isArray(skip) ? skip : [])]);
+  const before = Array.isArray(known) ? new Set(known) : null;
+  const live = terms.filter((x) => !out.has(x.handle) && !before?.has(x.handle) && x.agentIdentity === 'claude' && !x.orphaned);
+  if (pane) {
+    const p = live.find((x) => typeof x.tabId === 'string' && typeof x.leafId === 'string' && x.tabId.length >= 8 && x.leafId.length >= 8 && pane.includes(x.tabId) && pane.includes(x.leafId));
+    if (p) return { tab: p, by: 'pane' };
+  }
+  if (seen && !out.has(seen)) {
+    const s = live.find((x) => x.handle === seen);
+    if (s) return { tab: s, by: 'session' };
+  }
+  const t = cleanTitle(title);
+  if (t) {
+    const n = live.filter((x) => x.title === t && (!home || insidePath(home, x.worktreePath)));
+    if (n.length === 1) return { tab: n[0], by: 'name' };
+    if (n.length > 1) return { tab: null, state: 'none', why: `같은 이름의 탭이 ${n.length}개라 고르지 않음` };
+  }
+  return { tab: null, state: 'none', why: '같은 세션의 탭을 못 찾음' };
 }
 
 export async function findTab({ handle = '', worktree = '', title = '', bin = ORCA_BIN } = {}) {

@@ -1,5 +1,5 @@
 # 윈도우에서 도는 시험 묶음(install.ps1 과 test/ci.ps1 이 돌림, DESIGN 22-7). 한 줄에 파일 하나, # 은 설명.
-# 맥 전용(zsh · sh 로 훅 · 설치를 돌리는 conductor · guard-key-2/3/4 · guard-key-tab)은 뺌. 윈도우 판정은 win.test.mjs 가 봄
+# 맥 전용(zsh · sh 로 훅 · 설치를 돌리는 conductor · guard-key-2/3/4 · guard-key-tab · guard-key-sid)은 뺌. 윈도우 판정은 win.test.mjs 가 봄
 approve.test.mjs
 duty.test.mjs
 frame.test.mjs
@@ -8,6 +8,7 @@ guard.test.mjs
 guard-key.test.mjs
 incoming.test.mjs
 livetab.test.mjs
+follow.test.mjs
 notice.test.mjs
 outgoing.test.mjs
 perm.test.mjs

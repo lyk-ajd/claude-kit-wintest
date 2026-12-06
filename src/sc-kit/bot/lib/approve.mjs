@@ -26,7 +26,10 @@ export function makeKey(file) {
   return k;
 }
 
-const fields = (r) => [r.id, r.thread, r.tab, r.cmdHash || '', r.cwd || '', r.expires].join('|');
+// alsoTab · session 은 있을 때만 끝에 한 칸으로 붙음(없으면 예전 서명과 같은 글자, DESIGN 25). 그 칸은 JSON 배열 하나라 칸 경계가 흔들리지 않음:
+//   칸을 따로 이으면 cwd 에 「|」를 넣어 칸을 밀어, 만료를 늘리거나 다른 탭을 끼운 기록이 같은 서명이 되던 것(작업 끝 검토)
+const moveFields = (r) => (r.alsoTab || r.session ? [`ext:${JSON.stringify([String(r.alsoTab || ''), String(r.session || '')])}`] : []);
+const fields = (r) => [r.id, r.thread, r.tab, r.cmdHash || '', r.cwd || '', r.expires, ...moveFields(r)].join('|');
 const hmac = (key, text) => createHmac('sha256', Buffer.from(key, 'hex')).update(text).digest('hex');
 const same = (a, b) => typeof a === 'string' && /^[0-9a-f]{64}$/.test(a) && timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
 export const sign = (key, rec) => hmac(key, fields(rec));
@@ -34,7 +37,7 @@ export function signed(key, rec) {
   return !!key && same(rec?.sig, sign(key, rec));
 }
 // 봇이 만든 것임을 세션이 확인하는 서명(sc verify): 받은 글 파일 · 승인 · 거절 결정. 봇이 넣었다는 탭 줄만으로는 다른 세션이 흉내 낼 수 있다.
-export const decisionFields = (d) => ['decision', d.id, d.thread, d.tab, d.status, d.cmdHash || '', d.decidedAt].join('|');
+export const decisionFields = (d) => ['decision', d.id, d.thread, d.tab, d.status, d.cmdHash || '', d.decidedAt, ...moveFields(d)].join('|');
 export const signDecision = (key, d) => hmac(key, decisionFields(d));
 export const decisionOk = (key, d) => !!key && same(d?.sig, signDecision(key, d));
 export const signText = (key, path, text) => hmac(key, `in|${path}|${createHash('sha256').update(text).digest('hex')}`);
@@ -95,10 +98,15 @@ export function cdRestored(cmd, cwd) {
 }
 
 // 이 명령 · 이 탭 · 이 폴더에 맞는 승인 기록인가. 돌려주는 것: '' 이면 맞음, 아니면 안 맞는 까닭.
-export function matches(rec, { cmd, cwd, tab, now, key }) {
+export function matches(rec, { cmd, cwd, tab, now, key, session = '' }) {
   if (!rec || rec.status !== 'approved') return '승인 기록 꼴이 아님';
   if (!signed(key, rec)) return '서명이 안 맞음';
-  if (!tab || rec.tab !== tab) return '다른 탭의 승인';
+  if (!tab || (rec.tab !== tab && rec.alsoTab !== tab)) return '다른 탭의 승인';
+  // 같은 세션의 새 탭으로 옮긴 승인(DESIGN 25): 새 손잡이(rec.tab)로 쓰면 대화 ID 가 꼭 같아야 함(Orca 이름 · 대화 기록으로 찾은 탭이
+  //   다른 대화일 수 있어서, 대화 ID 가 없으면 막음). 옛 손잡이(카드 탭)로 쓸 때도 기록에 대화 ID 가 있으면 같아야 함(같은 셸에서 새 대화를 열면
+  //   그 대화도 옛 손잡이라서). 기록에 대화 ID 가 없는 것(대화 ID 없이 낸 요청을 같은 칸으로 옮김)만 옛 손잡이로 통함(작업 끝 검토)
+  if (rec.alsoTab && rec.tab === tab && (!rec.session || rec.session !== session)) return '다른 대화의 승인';
+  if (rec.alsoTab && rec.alsoTab === tab && rec.session && rec.session !== session) return '다른 대화의 승인';
   if (!rec.cmdHash) return '다른 명령의 승인';
   // 앞머리가 떼어진 꼴로 맞으면 승인한 명령은 지금 폴더로 가는 「cd <절대 경로> &&」로 시작하니 폴더는 따지지 않는다(아래 startsWithAbsCd 와 같음)
   const viaCd = rec.cmdHash !== cmdHash(cmd) && cdRestored(cmd, cwd).some((x) => cmdHash(x) === rec.cmdHash);

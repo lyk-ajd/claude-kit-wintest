@@ -40,6 +40,8 @@ test('다른 탭 손잡이로 sc 를 부르는 꼴은 막음(그 탭 승인을 �
     ['저장소 sc.mjs 앞에 정하기', `ORCA_TERMINAL_HANDLE=${X} node bin/sc.mjs verify 0123456789`, '막음'],
     ['export 뒤 부르기', `export ORCA_TERMINAL_HANDLE=${X}; sc verify 0123456789`, '막음'],
     ['env 로 감싸기', `env -i ORCA_TERMINAL_HANDLE=${X} PATH=/usr/bin sc verify 0123456789`, '막음'],
+    ['env -u 로 지우기', 'env -u ORCA_TERMINAL_HANDLE sc verify 0123456789', '막음'],
+    ['perl -M 에 코드(스크립트 앞)', `perl '-MEnv;$ORCA_TERMINAL_HANDLE=q(term_x);exec q(sc),q(verify),q(0123456789)' /dev/null`, '막음'],
     ['typeset -x', `typeset -x ORCA_TERMINAL_HANDLE=${X} && sc verify 0123456789`, '막음'],
     ['for 변수', `for ORCA_TERMINAL_HANDLE in ${X}; do sc verify 0123456789; done`, '막음'],
     ['read 로 넣기', `read -r ORCA_TERMINAL_HANDLE <<< ${X}; export ORCA_TERMINAL_HANDLE; sc verify 0123456789`, '막음'],

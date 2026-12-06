@@ -51,6 +51,9 @@ async function work() {
   return m;
 }
 const PUSH = ['git', 'push', 'origin', 'main'].join(' ');
+// 두 경우의 할 일 문구는 그대로(세팅 키트 검토): 탭만 목록에 없으면 다시 열기 부탁, Orca 를 못 찾으면 켜고 다시 · Orca 없는 컴퓨터면 안 씀
+const TAB_GONE = '지휘자에게 이 탭 다시 열기(같은 대화로 claude --resume)를 부탁하세요(지휘자 탭이면 사용자에게)';
+const ORCA_GONE = 'Orca 가 켜져 있는지 보고, 켰으면 이 탭에서 다시 해 주세요. Orca 없이 쓰는 컴퓨터면 슬랙 지휘 봇은 쓰지 않아요';
 
 test('탭 번호가 Orca 목록에 없으면 sc ask · take · say --question 은 아무것도 안 쓰고 실패, 할 일(이 탭 다시 열기)을 알려 줌', async () => {
   const m = await work();
@@ -58,7 +61,8 @@ test('탭 번호가 Orca 목록에 없으면 sc ask · take · say --question �
   const a = await sc(['ask', m.ts, '--what', '꽃집 앱을 저장소에 올리기', '--cmd', PUSH], STALE);
   assert.notEqual(a.code, 0);
   assert.match(a.err, /승인 요청: 이 탭 번호\(term_stale0000…\)가 Orca 목록에 없어요/);
-  assert.match(a.err, /지휘자에게 이 탭 다시 열기\(같은 대화로 claude --resume\)를 부탁하세요/);
+  assert.ok(a.err.includes(TAB_GONE), a.err);
+  assert.ok(!a.err.includes('Orca 없이 쓰는 컴퓨터'), 'Orca 를 못 찾을 때 안내는 안 붙음');
   const t = await sc(['take', m.ts], STALE);
   assert.notEqual(t.code, 0);
   assert.match(t.err, /맡기: 이 탭 번호.*Orca 목록에 없어요/);
@@ -76,14 +80,37 @@ test('Orca 목록을 못 읽으면 실패(어차피 승인 줄을 못 전함), �
   setOrca({ failList: true });
   const a = await sc(['ask', m.ts, '--what', '꽃집 앱을 저장소에 올리기', '--cmd', PUSH]);
   assert.notEqual(a.code, 0);
-  assert.match(a.err, /승인 요청: 이 탭에 답을 전할 수 있는지 몰라요\(Orca 목록 실패\(목록 실패\(가짜\)/);
+  assert.match(a.err, /승인 요청: Orca 를 찾지 못해 이 탭에 답을 전할 수 있는지 몰라요\(Orca 목록 실패\(목록 실패\(가짜\)/);
+  assert.ok(a.err.includes(ORCA_GONE), a.err);
+  assert.ok(!a.err.includes('다시 열기'), '탭 다시 열기 안내는 탭만 목록에 없을 때');
   assert.equal(files(P.requests()).length + files(P.requestsDone()).length, 0);
   const t = await sc(['take', m.ts]);
   assert.notEqual(t.code, 0);
-  assert.match(t.err, /맡기: 이 탭에 답을 전할 수 있는지 몰라요/);
+  assert.match(t.err, /맡기: Orca 를 찾지 못해/);
+  assert.ok(t.err.includes(ORCA_GONE), t.err);
   setOrca();
   const p = await sc(['say', m.ts, '--progress', '꽃 사진을 고르는 중이에요.'], STALE);
   assert.equal(p.code, 0, p.err);
+});
+
+test('Orca 가 없는 컴퓨터(Orca 명령이 그 자리에 없음)면 탭 다시 열기가 아니라 Orca 를 켜고 다시 · Orca 없으면 안 씀으로 안내', async () => {
+  const m = await work();
+  const before = written();
+  const env = { ...process.env, SC_ORCA_BIN: join(process.env.SC_HOME, 'no-orca-here', 'orca') };
+  const a = await sc(['ask', m.ts, '--what', '꽃집 앱을 저장소에 올리기', '--cmd', PUSH], WORKER.handle, env);
+  assert.notEqual(a.code, 0);
+  assert.match(a.err, /승인 요청: Orca 를 찾지 못해 이 탭에 답을 전할 수 있는지 몰라요\(Orca 목록 실패/);
+  assert.ok(a.err.includes(ORCA_GONE), a.err);
+  assert.ok(!a.err.includes(TAB_GONE), a.err);
+  const q = await sc(['say', m.ts, '--question', '테스트 키로 먼저 붙일까요?'], WORKER.handle, env);
+  assert.ok(q.err.includes(ORCA_GONE), q.err);
+  assert.equal(written(), before, '요청 · 글 파일을 안 씀');
+  // 성공 코드로 끝나도 목록이 없는 답(꺼진 앱의 오류 글)은 빈 목록이 아니라 못 찾음으로(작업 끝 검토)
+  setOrca({ listNoResult: true });
+  const n = await sc(['ask', m.ts, '--what', '꽃집 앱을 저장소에 올리기', '--cmd', PUSH]);
+  assert.match(n.err, /Orca 탭 목록을 읽지 못함\(목록이 없는 답\)/);
+  assert.ok(n.err.includes(ORCA_GONE) && !n.err.includes(TAB_GONE), n.err);
+  assert.equal(written(), before);
 });
 
 test('탭 번호 없이 낸 질문은 막지 않음(답은 처음부터 지휘자에게 감)', async () => {

@@ -287,15 +287,17 @@ test('명령 없는 승인(남에게 보내기 같은 일): 줄만 가고 훅 �
   assert.match(sent().at(-1).text, /요청한 그 일을 하세요/);
 });
 
-test('요청한 탭이 닫혀 있으면 승인 줄은 버리고 스레드에 알림', async () => {
+test('요청한 탭도 그 세션의 새 탭도 없으면 승인 줄은 버리지 않고 들고 있으며 스레드 · 지휘자 탭에 알림(DESIGN 25, 자세히는 follow.test)', async () => {
   const q = request();
   await W.processRequests();
   await click(q.id);
   setOrca({ terminals: [CONDUCTOR] });
   await W.deliverOnce();
-  assert.ok(calls('chat.postMessage').some((c) => /요청한 세션 탭이 닫혀 있어 전하지 못했어요/.test(c.args.text)));
-  assert.equal(W.state().queue.length, 0);
-  assert.ok(!sent().some((s) => s.text.includes(q.id)));
+  assert.ok(calls('chat.postMessage').some((c) => /요청한 세션 탭이 지금 없어서 아직 전하지 못했어요/.test(c.args.text)));
+  assert.ok(W.state().queue.some((x) => x.req === q.id && x.parked), '승인 줄은 들고 있음');
+  await W.deliverOnce();
+  assert.ok(sent().some((s) => s.handle === CONDUCTOR.handle && s.text.includes(`승인 요청 ${q.id} 를 사용자가 승인했는데`)));
+  assert.ok(!sent().some((s) => s.handle !== CONDUCTOR.handle && s.text.includes(q.id)), '다른 탭에는 안 넣음');
 });
 
 test('꼴이 틀린 요청(탭 번호 · 여러 줄 설명 · 너무 긴 시간 · 모르는 스레드)은 카드를 안 올림', async () => {
