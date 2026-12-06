@@ -563,6 +563,11 @@ def render_report(day, ctx, dry):
     # 판정 · 원인 단계 실패 · 미판정 · 상한이면 위험(로그인 만료처럼 모두 실패해도 rc 0 이라 여기서 드러내야 함, 11-21 작업 끝 검토)
     trouble = extra.get('classify_failed') or extra.get('failed') or extra.get('undecided') or cost.get('stopped')
     fix = '지휘자가 state/nightly.log 확인. 못 본 것은 다음 밤에 다시 봄'
+    # 모델 부르기가 모두 실패한 밤(로그인 만료 등)은 「0건 · 0개」만 보면 왜 위험인지 몰라 까닭을 요약에 넣는다(키트 Orca 없는 맥 시험)
+    mf = extra.get('model_fail')
+    if mf:
+        fix = ('지휘자가 사용자에게 Claude 다시 로그인을 부탁(터미널에서 claude 를 열고 /login). 못 본 메시지는 다음 밤에 다시 봄'
+               if mf['why'] == '로그인 필요' else fix)
     # 알림판은 사람 할 일 · 결정만. 답 전인 앞 안에 근거가 더해진 것은 이미 남은 결정과 겹쳐 올리지 않고 보고서에만 적는다.
     # 다시 묻는 것은 아니오였던 안에 근거가 늘었을 때만
     reask = reasked(cls)
@@ -583,19 +588,32 @@ def render_report(day, ctx, dry):
     # (알림판에는 끝 보고와 사람 몫만)
     summary = (f'{day} 정정 · 불만 {len(conf)}건, 규칙 고칠 안 {len(props)}개'
                f'(지켜지지않음 {kinds.get("지켜지지않음", 0)} · 규칙없음 {kinds.get("규칙없음", 0)})')
-    # 따로 두기로 한 프로필이 ~/.claude/projects 로 이어져 있으면 그 대화를 못 빼고 밤 실행 계정으로 넘긴다: 사용자가 고른 경계라 위험으로 올림
+    if mf:
+        summary = (f'{day} 판정 못 함 ' + (f'{mf["n"]}건' if mf['n'] else f'(지침 기억 {mf["mems"]}개)')
+                   + f'(모델 부르기 실패: {mf["why"]}), 정정 · 불만 · 고칠 안은 다음 밤에 다시 봄')
+    # 따로 두기로 한 계정이 평소 계정과 대화를 같은 곳에 저장하면 그 대화를 못 빼고 밤 실행 계정으로 넘긴다: 사용자가 고른 경계라 위험으로 올림.
+    # 따로 두기 목록 줄이 어느 계정과도 안 맞으면(오타 · 둘 이상과 맞는 짧은 앞부분) 빼려던 계정이 읽히고 있을 수 있어 같이 올림.
+    # 사람이 읽는 줄이라 경로 · 링크 · 키트 결정 번호 없이 쉬운 말로, 추천은 예 · 아니오로 답할 물음. 예일 때 할 일은 키트 global.md (차)
     notsep = extra.get('notsep') or []
-    sep_fix = f'따로 두기로 한 {", ".join(notsep)} 의 대화 폴더가 ~/.claude/projects 로 이어져 있어 밤 실행이 그 대화도 읽음, 그 프로필 링크를 풀지 지휘자가 사용자에게 확인(키트 결정 (차))'
-    board = (f'[알림판] 위험 | 피드백 루프 | {summary} | 추천: ' + ' · '.join(([fix] if trouble else []) + ([sep_fix] if notsep else []))
-             + ' | 답 전할 곳: 지휘자') if trouble or notsep else ''
-    if not trouble and not notsep and not (props or reask):
-        ctx['quiet'] = f'알림판 안 보냄(안 0 · 위험 없음, 사람 할 것 없음): {summary}'
+    bad = extra.get('skip_bad') or []
+    risks, fixes = ([summary[len(day) + 1:]], [fix]) if trouble else ([], [])
+    if notsep:
+        risks.append(f'따로 두기로 하신 계정({", ".join(notsep)})이 평소 쓰는 계정과 대화를 같은 곳에 저장하고 있어서, 밤 되짚기가 그 대화도 읽고 있어요')
+        fixes.append('그 계정을 평소 계정과 따로 저장하게 바꿀까요?(예 / 아니오)')
+    if bad:
+        risks.append(f'따로 두기로 적어 두신 줄 중 맞는 계정이 없는 줄이 있어요({", ".join(bad)}). 빼려던 계정 대화가 지금 읽히고 있을 수 있어요')
+        fixes.append('Claude 계정 목록을 보고 그 줄을 맞는 계정으로 고칠까요?(예 / 아니오, 없어진 계정이면 그 줄을 지움)')
+    board = (f'[알림판] 위험 | 피드백 루프 | {day} ' + '. '.join(risks) + ' | 추천: ' + ' · '.join(fixes)
+             + ' | 답 전할 곳: 지휘자') if risks else ''
+    if not risks and not (props or reask):
+        ctx['quiet'] = f'알림판 안 보냄(안 0 · 위험 없음, 사용자 할 것 없음): {summary}'
     L = [title, '', *([board, ''] if board else []), *([ask, ''] if ask else []), '## 한눈에', '',
          f'- 사람 메시지 {len(msgs)}건 → 1차 후보 {cand}건 → 확정 정정 · 불만 {len(conf)}건 (사람 메시지 중 {rate})',
          f'- 원인: 지켜지지않음 {causes.get("지켜지지않음", 0)} · 규칙없음 {causes.get("규칙없음", 0)} · 방향틀림 {causes.get("방향틀림", 0)}',
          f'- 비용: 가중 {cost["w"] / 1e6:.2f}M (상한 {cost["cap"] / 1e6:.1f}M) · 호출 {cost["n"]}번 · {cost["secs"] / 60:.0f}분' +
          (' · **상한에 걸려 남은 메시지는 다음 밤으로**' if cost.get('stopped') else ''),
-         *([f'- 판정 못 한 메시지 {extra["undecided"]}건: 다음 밤에 다시 봄'] if extra.get('undecided') else []),
+         *([f'- **판정 못 함 {mf["n"]}건: 모델 부르기가 모두 실패({mf["why"]}), 다음 밤에 다시 봄**'] if mf else
+           [f'- 판정 못 한 메시지 {extra["undecided"]}건: 다음 밤에 다시 봄'] if extra.get('undecided') else []),
          *([f'- 버린 안 {extra["dropped"]}개: 규칙 파일(CLAUDE.md · ~/.claude/docs/*.md)이 아닌 곳을 고치자는 안(state/nightly.log)'] if extra.get('dropped') else []),
          *([f'- 버린 안 {extra["loosen"]}개: 권한 · 승인 · 비밀값을 느슨하게 하는 안(이 루프로 내지 않음, 필요하면 사람이 직접 씀, state/nightly.log)'] if extra.get('loosen') else []),
          f'- 기록 훅 받은편지: {extra.get("inbox", "없음(윈도우, 판정에는 영향 없음)" if C.WIN else "설치 전")} · 기록 파일 낱말 적중 {sum(1 for m in msgs if m["fam"])}건',
@@ -811,10 +829,16 @@ def main():
     # 윈도우는 기록 훅을 걸지 않는다(node 가 없을 수 있음). 「설치 전」이면 안 깔린 것처럼 읽혀 따로 적는다(12-06 지휘자 F2)
     extra = {'inbox': f'{ib.get(day, 0)}건' if os.path.exists(INBOX) else ('없음(윈도우, 판정에는 영향 없음)' if C.WIN else '설치 전'), 'failed': len(failed), 'undecided': undecided,
              'dropped': len(extra_dropped), 'loosen': len(extra_loosen), 'conflicts': conflicts}
+    # 모델 부르기가 한 번도 성공하지 못한 밤: 보고서 · 알림판 요약에 까닭을 넣고 끝 코드 3
+    all_failed = C.CALLS['fail'] > 0 and C.CALLS['ok'] == 0
+    if all_failed:
+        extra['model_fail'] = {'n': undecided, 'mems': len(mems), 'why': C.fail_reason(C.CALLS['last'])}
     acc = C.accounts()
     extra['accounts'] = acc['line']
     if acc['notsep']:
         extra['notsep'] = acc['notsep']
+    if acc['bad']:
+        extra['skip_bad'] = acc['bad']
     if not classify_ok and conf_pairs:
         extra['classify_failed'] = True
     ctx_quiet = {'msgs': msgs, 'res': res, 'cls': cls, 'cost': cost, 'extra': extra}
@@ -862,8 +886,11 @@ def main():
             lost = [mem_hash(b) for k, b in mems if os.path.basename(k) in lost_mems or k in lost_mems]
             add_set(MEM_SEEN, [mem_hash(b) for _, b in mems if mem_hash(b) not in lost or mem_hash(b) in retry])
             add_set(MEM_RETRY, [h for h in lost if h not in retry])
-    log(f'== 끝: 확정 {len(conf_pairs)} · 안 {len(cls.get("proposals", []))} · 가중 {cost["w"] / 1e6:.2f}M · {cost["secs"] / 60:.1f}분')
+    log(f'== 끝: 확정 {len(conf_pairs)} · 안 {len(cls.get("proposals", []))} · 가중 {cost["w"] / 1e6:.2f}M · {cost["secs"] / 60:.1f}분'
+        + (f' · 모델 부르기 모두 실패({extra["model_fail"]["why"]}) → 끝 코드 3' if all_failed else ''))
+    # 3: 보고서 · 알림판 줄은 썼지만 판정은 못 함. run.sh · run.ps1 은 0 처럼 알림판 줄을 보내고 끝 코드는 그대로 남긴다
+    return 3 if all_failed else 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

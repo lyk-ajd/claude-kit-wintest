@@ -4,7 +4,7 @@
 #   run.ps1 --dry               상태를 갱신하지 않는 시험 실행(알림판 · 지휘자 탭에 안 보냄)
 #   run.ps1 --date 2026-11-20 --max-weight 6000000
 # 맥과 다른 점: 잠금은 파일을 쥐고 있는 동안만(Enter-Lock, 끊긴 실행의 잠금이 남지 않음), 2시간 상한은 프로세스 트리째 끄기,
-#   파이썬은 -X utf8 로(윈도우 기본 글자표가 cp949 라 기록 · 상태 파일이 깨지지 않게), 못 보낸 알림은 BurntToast 가 있을 때만 화면 알림.
+#   파이썬은 -X utf8 로(윈도우 기본 글자표가 cp949 라 기록 · 상태 파일이 깨지지 않게), 못 보낸 알림은 BurntToast → WinRT 토스트로 화면 알림(Orca 없는 PC 는 그 밤 새 줄을 알림 하나로, 맥과 같음).
 # 윈도우 공용 함수는 세팅 키트 win-common 의 복사본(win\wincommon.ps1, 고칠 때는 원본에서). 시험용 바꿔 끼우기: FEEDBACK_LOOP_PYTHON · FEEDBACK_LOOP_CLAUDE
 # 한글이 든 파일이라 BOM 있는 UTF-8 로 저장한다(5.1 은 BOM 이 없으면 한글이 깨짐). 5.1 에 없는 문법(?: ?? && ||)은 쓰지 않는다.
 $ErrorActionPreference = 'Continue'
@@ -87,17 +87,21 @@ function Invoke-Night {
     $boardLine = Join-Path $St 'board-line.txt'
     $askLine = Join-Path $St 'ask-line.txt'
     if ($isTest) {
-    } elseif ($rc -eq 0 -and (Test-Path -LiteralPath $boardLine) -and ((Get-Item -LiteralPath $boardLine).LastWriteTime -ge $start)) {
+    } elseif (($rc -eq 0 -or $rc -eq 3) -and (Test-Path -LiteralPath $boardLine) -and ((Get-Item -LiteralPath $boardLine).LastWriteTime -ge $start)) {
+        # rc 3 = 모델 부르기가 모두 실패(로그인 만료 등), 보고서 · 알림판 줄은 씀(run.sh 와 같음)
         $null = Send-Board
         $r2 = Send-Board -BArgs @('--tab', '지휘자', '--src', $askLine)
-        if ($r2 -ne 0) { Send-AskFail }
+        # board-send 4 = Orca 없는 PC 라 파일에만 남김: 위험 아님
+        if ($r2 -ne 0 -and $r2 -ne 4) { Send-AskFail }
     } elseif ($rc -ne 0) {
         $null = Send-Board -BArgs @('--line', ('[알림판] 위험 | 피드백 루프 | ' + (Get-Date -Format 'MM-dd HH:mm') + ' 저녁 일괄 실패(' + $why + '), 오늘 아침 보고 없음 | 추천: 지휘자가 state/run.log · state/nightly.log 보고 손으로 다시 돌리기 | 답 전할 곳: 지휘자'))
     } else {
         $null = Send-Board -BArgs @('--pending-only')
         $r2 = Send-Board -BArgs @('--tab', '지휘자', '--pending-only')
-        if ($r2 -ne 0) { Send-AskFail }
+        if ($r2 -ne 0 -and $r2 -ne 4) { Send-AskFail }
     }
+    # Orca 없는 PC: 이 밤에 파일에만 남긴 줄을 쉬운 말 화면 알림 하나로(하루 한 번). Orca 있는 PC 는 아무것도 안 함
+    if (-not $isTest) { $null = Send-Board -BArgs @('--notify') }
     # 명령줄 한도 때문에 파일로 넘긴 시스템 글(tools\common.py _win_cmd)은 밤마다 지운다
     $work = Join-Path $St 'work'
     if (Test-Path -LiteralPath $work) {

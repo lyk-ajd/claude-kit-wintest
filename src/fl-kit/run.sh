@@ -53,18 +53,26 @@ board_risk() {
   fi
 }
 ask_fail() { board_risk '규칙 고칠 안 결정 요청을 지휘자 탭에 못 보냄(state/board-pending-지휘자.txt 에 남아 다음 밤에 다시 보냄)' '지휘자가 그 파일 줄과 state/board-send.log 보고 안 정하기'; }
+# board-send 끝 코드 4 = Orca 없는 PC 라 파일에만 남김: 위험이 아니라 ask_fail 을 부르지 않는다(거짓 위험 줄)
+ask_send() {
+  python3 -I "$AGENT_HOME/tools/board-send.py" --tab 지휘자 "$@" >> "$LOG" 2>&1
+  local r=$?
+  (( r == 0 || r == 4 )) || ask_fail
+}
+# nightly 끝 코드 3 = 모델 부르기가 모두 실패(로그인 만료 등). 보고서 · 알림판 줄(판정 못 함 까닭)은 썼으니 0 처럼 보내고 끝 코드는 3 으로 남긴다.
+# 실패 갈래(rc != 0)를 먼저 보면 rc 3 밤이 「저녁 일괄 실패(rc 3)」로 덮여 까닭이 사라져서, 새로 쓴 알림판 줄이 있는 rc 3 은 보내는 갈래로 먼저 받는다
 if (( ${@[(I)--dry]} || ${@[(I)--plan]} )); then
   :
+elif (( rc == 0 || rc == 3 )) && [[ -f $ST/board-line.txt ]] && (( $(stat -f %m "$ST/board-line.txt") >= start )); then
+  # 이번 실행이 새로 쓴 줄만 보낸다(지난 줄을 다시 보내지 않게)
+  python3 -I "$AGENT_HOME/tools/board-send.py" >> "$LOG" 2>&1
+  ask_send --src "$ST/ask-line.txt"
 elif (( rc != 0 )); then
   # 실패(로그인 만료 · 멈춤 · 시간 초과)면 아침에 지휘자가 보도록 알림판 줄을 위험으로 덮어쓴다
   board_risk "저녁 일괄 실패(rc $rc), 오늘 아침 보고 없음" '지휘자가 state/run.log · state/nightly.log 보고 손으로 다시 돌리기'
-elif [[ -f $ST/board-line.txt ]] && (( $(stat -f %m "$ST/board-line.txt") >= start )); then
-  # 이번 실행이 새로 쓴 줄만 보낸다(지난 줄을 다시 보내지 않게)
-  python3 -I "$AGENT_HOME/tools/board-send.py" >> "$LOG" 2>&1
-  python3 -I "$AGENT_HOME/tools/board-send.py" --tab 지휘자 --src "$ST/ask-line.txt" >> "$LOG" 2>&1 || ask_fail
 else
   python3 -I "$AGENT_HOME/tools/board-send.py" --pending-only >> "$LOG" 2>&1
-  python3 -I "$AGENT_HOME/tools/board-send.py" --tab 지휘자 --pending-only >> "$LOG" 2>&1 || ask_fail
+  ask_send --pending-only
 fi
 # 보고서는 30일 뒤 지운다(대화 짧은 인용이 들어 있음). 밤 기록(nightly/*.json)은 지우지 않고 인용 든 칸(res · confirmed · classify 의 안 밖)만 뺀다.
 # 안(classify.proposals 의 번호 · 열쇠 · 파일 · 줄 · 바꿀 글)은 오래된 거절 안에 근거가 늘어 다시 정할 때 decide.py 와 이미 낸 안 거르기가 읽는다. 거절 보관 · 답 기록은 남긴다
@@ -89,4 +97,6 @@ for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
     with open(p, 'w') as f:
         json.dump(j, f, ensure_ascii=False, indent=1)
 PY
+# Orca 없는 PC: 이 밤에 파일에만 남긴 줄을 쉬운 말 화면 알림 하나로(하루 한 번). Orca 있는 PC 는 남긴 줄이 없어 아무것도 안 함
+(( ${@[(I)--dry]} || ${@[(I)--plan]} )) || python3 -I "$AGENT_HOME/tools/board-send.py" --notify >> "$LOG" 2>&1
 exit $rc

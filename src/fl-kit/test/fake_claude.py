@@ -3,6 +3,7 @@
 - 받은 것을 FEEDBACK_LOOP_FAKE_DIR/call-*.json 에 호출마다 남긴다(단계 · 인자 · 시스템 글을 파일로 받았는지 · 받은 id 수).
 - 지시문 첫머리로 단계를 알아보고, 받은 id 마다 정해 둔 답을 --output-format json 꼴로 낸다.
   1차 거름: 모두 후보 / 확정: 모두 정정 / 원인 · 안: 안 둘(P1 · P2) / 쓸모 판정: 모두 쓸모 있음.
+- FEEDBACK_LOOP_FAKE_FAIL=login 이면 로그인 없는 claude 처럼 is_error 답과 끝 코드 1.
 """
 import json
 import os
@@ -51,6 +52,9 @@ def main():
         # 병렬 호출이 한 파일에 덧붙이면 윈도우에서 줄이 겹칠 수 있어 호출마다 한 파일
         with open(os.path.join(d, f'call-{time.time_ns()}-{os.getpid()}.json'), 'w', encoding='utf-8') as f:
             json.dump({'phase': phase, 'ids': len(ids), 'sysfile': bool(sf), 'syslen': len(system), 'argv': argv}, f, ensure_ascii=False)
+    if os.environ.get('FEEDBACK_LOOP_FAKE_FAIL') == 'login':  # 로그인 없는 PC 흉내(키트 시험의 실제 글, 12-06 지휘자 F-a)
+        print(json.dumps({'type': 'result', 'is_error': True, 'result': 'Not logged in · Please run /login'}, ensure_ascii=False))
+        sys.exit(1)
     model = arg('--model') or 'opus'
     print(json.dumps({'type': 'result', 'is_error': False, 'result': json.dumps(out, ensure_ascii=False),
                       'modelUsage': {model: {'inputTokens': 100, 'outputTokens': 10, 'cacheReadInputTokens': 0,

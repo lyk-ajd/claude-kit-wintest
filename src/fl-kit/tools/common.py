@@ -42,94 +42,186 @@ def orca_profiles_dir():
 PROFILE_SKIP = os.path.join(HOME, '.claude', 'state', 'profile-links-skip.txt')
 
 
-def profile_skip_ids():
-    """키트 결정 (차)에서 「따로 두기」로 고른 프로필 id(키트 global.md 가 한 줄씩 적음, 지휘자 rules-check.sh 와 같은 꼴:
-    빈 줄 · # 줄 뺌). 윈도우 PowerShell 5.1 의 >> 는 UTF-16 으로 써서 BOM 을 보고 풂. 파일이 없으면 빈 목록."""
+def profile_homes():
+    """Orca 계정 프로필의 home 폴더들. 대화가 아직 없어 projects 가 없는 프로필도 넣는다(*/home/projects 로만 찾으면
+    그 계정 탭에서 손으로 돌릴 때 CLAUDE_CONFIG_DIR 를 못 알아봐 판정이 그 계정으로 감)."""
+    return sorted(h for h in glob.glob(os.path.join(orca_profiles_dir(), '*', 'home')) if os.path.isdir(h))
+
+
+def _pid(home):
+    return os.path.basename(os.path.dirname(home))
+
+
+def profile_skip():
+    """키트 결정 (차)에서 「따로 두기」로 고른 프로필(키트 global.md 가 한 줄씩 적음): (맞춘 id 집합, 맞는 계정이 없는 줄들).
+    빈 줄 · # 줄은 빼고, 줄 끝 「# 회사」 같은 주석과 띄어 쓴 뒤 글도 뗀다. 줄이 프로필 id 와 같거나,
+    8자 이상 앞부분이 프로필 하나와만 맞으면 그 id 로 친다(보고서 이름표가 앞 8자라 사람이 8자만 적어도 먹게).
+    둘 이상과 맞거나 하나도 안 맞으면 조용히 버리지 않고 「맞는 계정 없음」으로 돌려 보고서 · 위험 줄에 낸다.
+    윈도우 PowerShell 5.1 의 >> 는 UTF-16 으로 써서 BOM 을 보고 풂. 파일이 없으면 둘 다 빈 것."""
     try:
         with open(PROFILE_SKIP, 'rb') as f:
             raw = f.read()
     except OSError:
-        return set()
+        return set(), []
     if raw[:2] in (b'\xff\xfe', b'\xfe\xff'):
         text = raw.decode('utf-16', errors='replace')
     else:
         text = raw.decode('utf-8-sig', errors='replace')
     # 맥에서 echo 로 만든 파일에 윈도우 5.1 이 BOM 없는 UTF-16 으로 덧붙인 꼴도 읽히게 NUL 을 걷어 냄
-    lines = [l.replace('\x00', '').strip() for l in text.replace('\x00', '').splitlines()]
-    return {l.lower() for l in lines if l and not l.startswith('#')}
+    toks = []
+    for l in text.replace('\x00', '').splitlines():
+        l = l.split('#', 1)[0].split()
+        if l and l[0].lower() not in toks:
+            toks.append(l[0].lower())
+    ids = [_pid(h).lower() for h in profile_homes()]
+    got, bad = set(), []
+    for t in toks:
+        m = [t] if t in ids else [i for i in ids if i.startswith(t)] if len(t) >= 8 else []
+        if len(m) == 1:
+            got.add(m[0])
+        else:  # 사람에게 보이는 줄이라 id 꼴이면 앞 8자만, 아니면 내용 없이(메일 주소 등이 알림판에 나가지 않게, 작업 끝 검토)
+            bad.append(t[:8] if re.fullmatch(r'[0-9a-f-]+', t) else 'id 꼴 아닌 줄')
+    return got, bad
 
 
-def _config_profile_id(profs):
+def profile_skip_ids():
+    return profile_skip()[0]
+
+
+def _config_profile_id(homes):
     """CLAUDE_CONFIG_DIR 가 Orca 프로필 home 을 가리키면 그 프로필 id(Orca 계정 탭에서 손으로 돌릴 때)."""
     cfg = os.environ.get('CLAUDE_CONFIG_DIR')
     if not cfg:
         return None
-    real = lambda c: os.path.normcase(os.path.realpath(c))
-    return {real(os.path.dirname(c)): os.path.basename(os.path.dirname(os.path.dirname(c))) for c in profs}.get(real(cfg))
+    return {_real(h): _pid(h) for h in homes}.get(_real(cfg))
+
+
+def _real(c):
+    """견줄 실제 경로. 윈도우 normcase 는 소문자로 바꾸지만 맥은 그대로라, 대소문자를 안 가리는 맥 디스크(기본)에서
+    대소문자만 다른 CLAUDE_CONFIG_DIR · 링크 대상이 따로 두기를 지나가지 않게 맥도 소문자로(작업 끝 검토)."""
+    p = os.path.normcase(os.path.realpath(c))
+    return p.lower() if sys.platform == 'darwin' else p
 
 
 def _roots_info():
-    """(읽을 기록 폴더, 그 이름표, 이어 둬서 같이 센 프로필, 따로 둬서 건너뛴 것, 목록에 있으나 못 뺀 것).
+    """읽을 기록 폴더와 계정 줄 재료(사람에게 보이는 이름은 「평소 쓰는 계정」 · 「계정 <id 앞 8자>」).
     ~/.claude/projects 는 늘 읽고, 따로 두기 목록에 든 프로필(그 프로필을 가리키는 CLAUDE_CONFIG_DIR 도)은 읽지 않는다:
     다른 회사 계정을 일부러 떼어 둔 것이라 그 대화를 밤 실행 계정의 claude -p 로 넘기지 않음(12-06 지휘자).
     다른 프로필이 따로 둔 폴더로 이어져 있으면 그것도 뺀다. 따로 둔 프로필이 ~/.claude/projects 로 이어져 있으면
-    대화가 이미 섞여 있어 뺄 수 없으니 「못 뺌」으로 따로 알린다(12-06 작업 끝 검토)."""
-    skip = profile_skip_ids()
-    profs = sorted(glob.glob(os.path.join(orca_profiles_dir(), '*', 'home', 'projects')))
-    pid = lambda c: os.path.basename(os.path.dirname(os.path.dirname(c)))
-    real = lambda c: os.path.normcase(os.path.realpath(c))
+    대화가 이미 섞여 있어 뺄 수 없으니 「못 뺌」으로 따로 알린다(작업 끝 검토).
+    따로 둔 계정 폴더 안의 프로젝트 하나만 다른 계정 쪽으로 이어 둔 것은 프로젝트 · 기억 폴더 · 파일 실제 경로로 뺀다(skip_out, 작업 끝 검토)."""
+    skip, bad = profile_skip()
+    homes = profile_homes()
+    profs = [os.path.join(h, 'projects') for h in homes if os.path.isdir(os.path.join(h, 'projects'))]
+    pid = lambda c: _pid(os.path.dirname(c))
+    real = _real
     main_real = real(PROJECTS)
-    cands = [(PROJECTS, '~/.claude', None)]
+    cands = [(PROJECTS, '평소 쓰는 계정', None)]
     if os.environ.get('CLAUDE_CONFIG_DIR'):
-        cid = _config_profile_id(profs)
-        cands.append((os.path.join(os.environ['CLAUDE_CONFIG_DIR'], 'projects'), f'프로필 {cid[:8]}' if cid else 'CLAUDE_CONFIG_DIR', cid))
-    cands += [(c, f'프로필 {pid(c)[:8]}', pid(c)) for c in profs]
+        cid = _config_profile_id(homes)
+        cands.append((os.path.join(os.environ['CLAUDE_CONFIG_DIR'], 'projects'), f'계정 {cid[:8]}' if cid else '이 탭 계정', cid))
+    cands += [(c, f'계정 {pid(c)[:8]}', pid(c)) for c in profs]
     listed = lambda i: bool(i) and i.lower() in skip
-    skip_real = {real(c) for c, _, i in cands[1:] if listed(i) and os.path.isdir(c)} - {main_real}
+    sep = [c for c, _, i in cands[1:] if listed(i) and os.path.isdir(c) and real(c) != main_real]
+    skip_real = {real(c) for c in sep}
+    # 따로 둔 계정 안의 프로젝트 · 기억 폴더 · 대화 · 기억 파일 실제 경로(이름만 보고 내용은 열지 않음). 하나만 다른 곳으로 이어 둔 것은
+    # 그 실제 경로로 뺀다(기억 폴더 · 파일 단위는 작업 끝 검토)
+    items = []
+    for c in sep:
+        for q in glob.glob(os.path.join(c, '*')):
+            m = os.path.join(q, 'memory')
+            items += [q, m] + glob.glob(os.path.join(q, '*.jsonl')) + glob.glob(os.path.join(m, '*.md'))
+    skip_out = {real(x) for x in items if os.path.exists(x)}
     roots, labels, linked, skipped, notsep, kept, seen = [], [], set(), set(), set(), set(), set()
     for c, label, i in cands:
+        short = i[:8] if i else label
         if not os.path.isdir(c):
             if listed(i):
-                skipped.add(label)
+                skipped.add(short)
             continue
         k = real(c)
         if listed(i) and k == main_real:
-            notsep.add(label)
+            notsep.add(short)
             continue
         if listed(i) or k in skip_real:
-            skipped.add(label)
+            skipped.add(short)
             continue
         if k in seen:
             if i:
-                linked.add(label)
+                linked.add(short)
             continue
         seen.add(k)
         roots.append(c)
         labels.append(label)
         if i:
-            kept.add(label)
-    return roots, labels, sorted(linked - kept), sorted(skipped), sorted(notsep - skipped)
+            kept.add(short)
+    return {'roots': roots, 'labels': labels, 'linked': sorted(linked - kept), 'skipped': sorted(skipped),
+            'notsep': sorted(notsep - skipped), 'bad': bad, 'skip_real': skip_real, 'skip_out': skip_out}
+
+
+def _cut(path, info):
+    """따로 둔 계정 것이면 True: 실제 경로가 따로 둔 계정 안 것과 같거나 따로 둔 계정 폴더 안. 목록이 없으면 늘 False(예전과 같음)."""
+    if not info['skip_out'] and not info['skip_real']:
+        return False
+    k = _real(path)
+    return k in info['skip_out'] or any(k.startswith(r + os.sep) for r in info['skip_real'])
+
+
+def _dirs(info):
+    """(읽을 프로젝트 폴더, 따로 둔 계정 것이라 뺀 프로젝트 · 기억 폴더 · 파일 수). 이어 둔 것은 실제 경로로 한 번만(첫 이름이 이김, 예전 순서)."""
+    out, seen, cut = [], set(), 0
+    for root in info['roots']:
+        for d in glob.glob(os.path.join(root, '*')):
+            k = _real(d)
+            if k in seen:
+                continue
+            seen.add(k)
+            if _cut(d, info):
+                cut += 1
+                continue
+            out.append(d)
+    if info['skip_out'] or info['skip_real']:
+        for d in out:
+            m = os.path.join(d, 'memory')
+            cut += sum(1 for x in [m] + glob.glob(os.path.join(d, '*.jsonl')) + glob.glob(os.path.join(m, '*.md')) if os.path.exists(x) and _cut(x, info))
+    return out, cut
 
 
 def project_roots():
     """대화 기록을 읽을 폴더들: ~/.claude/projects, CLAUDE_CONFIG_DIR/projects(있으면), Orca 프로필마다 home/projects.
     Orca 계정 탭의 대화는 프로필 폴더에 쌓이고, 윈도우 · 키트 묶음 (차)를 안 고른 맥은 ~/.claude 로 이어 두지 않아
     ~/.claude/projects 만 읽으면 통째로 빠진다(12-06 지휘자 F1). 이미 이어 둔 것은 실제 경로로 한 번만 센다.
-    따로 두기 목록(profile_skip_ids)에 든 프로필은 뺀다."""
-    return _roots_info()[0]
+    따로 두기 목록(profile_skip)에 든 프로필은 뺀다. 프로젝트 폴더를 훑을 때는 project_dirs 를 쓴다."""
+    return _roots_info()['roots']
+
+
+def project_dirs(info=None):
+    """읽을 프로젝트 폴더들(세션 · 기억 파일은 여기서만 찾는다): 따로 둔 계정의 프로젝트 폴더와 실제 경로가 같거나
+    따로 둔 계정 폴더 안이면 뺀다. 그 안의 기억 폴더 · 파일은 읽는 쪽이 cut_file 로 한 번 더 거른다."""
+    return _dirs(info or _roots_info())[0]
+
+
+def cut_file(path, info):
+    return _cut(path, info) or _cut(os.path.dirname(path), info)
 
 
 def accounts():
-    """밤 보고서 한 줄과 못 뺀 프로필(이메일 · 이름 없이 id 앞 8자만)."""
-    roots, labels, linked, skipped, notsep = _roots_info()
-    s = f'대화 읽은 계정 폴더 {len(roots)}({", ".join(labels)}) · 따로 둬서 건너뜀 {len(skipped)}'
-    if skipped:
-        s += '(' + ', '.join(skipped) + ')'
-    if linked:
-        s += f' · 이어 둬서 같이 센 프로필 {len(linked)}'
-    if notsep:
-        s += f' · **따로 두기 목록에 있으나 ~/.claude/projects 로 이어져 있어 못 뺌 {len(notsep)}({", ".join(notsep)})**'
-    return {'line': s, 'notsep': notsep}
+    """밤 보고서 한 줄과 못 뺀 계정 · 맞는 계정 없는 목록 줄(이메일 · 이름 없이 id 앞 8자만).
+    사람이 읽는 줄이라 키트 문서와 같은 낱말(Claude 계정 · 평소 쓰는 계정)로 쓰고 경로 · 「프로필」은 쓰지 않는다."""
+    info = _roots_info()
+    cut = _dirs(info)[1]
+    s = f'대화 읽은 Claude 계정 {len(info["roots"])}({", ".join(info["labels"])}) · 따로 두기로 해서 안 읽은 계정 {len(info["skipped"])}'
+    if info['skipped']:
+        s += '(' + ', '.join(info['skipped']) + ')'
+    if info['linked']:
+        s += f' · 대화를 다른 계정과 같은 곳에 저장해 한 번만 센 계정 {len(info["linked"])}'
+    if cut:
+        s += f' · 따로 두기 계정과 같은 곳에 저장돼 안 읽은 프로젝트 · 기억 · 대화 {cut}곳'
+    if info['notsep']:
+        s += f' · **따로 두기로 했지만 평소 쓰는 계정과 대화를 같은 곳에 저장해 못 뺀 계정 {len(info["notsep"])}({", ".join(info["notsep"])})**'
+    if info['bad']:
+        s += f' · **따로 두기 목록에 있으나 맞는 계정 없음 {len(info["bad"])}({", ".join(info["bad"])})**'
+    return {'line': s, 'notsep': info['notsep'], 'bad': info['bad']}
 
 
 def accounts_line():
@@ -138,10 +230,11 @@ def accounts_line():
 
 def claude_env():
     """claude -p 에 줄 환경. CLAUDE_CONFIG_DIR 가 따로 두기 목록 프로필을 가리키면(그 계정 탭에서 손으로 돌릴 때) 빼서
-    판정이 그 계정(다른 회사)으로 가지 않고 기본 계정으로 가게 한다(12-06 작업 끝 검토). 그 밖에는 None(예전처럼 물려받음)."""
+    판정이 그 계정(다른 회사)으로 가지 않고 기본 계정으로 가게 한다(작업 끝 검토). 대화가 아직 없는 프로필도
+    알아보게 home 으로 찾는다. 그 밖에는 None(예전처럼 물려받음)."""
     if not os.environ.get('CLAUDE_CONFIG_DIR'):
         return None
-    cid = _config_profile_id(glob.glob(os.path.join(orca_profiles_dir(), '*', 'home', 'projects')))
+    cid = _config_profile_id(profile_homes())
     if not cid or cid.lower() not in profile_skip_ids():
         return None
     env = dict(os.environ)
@@ -385,12 +478,13 @@ def messages_for(files, day=None, max_len=1500):
 
 
 def memory_files():
-    """모든 기록 폴더의 */memory/*.md(이어 둔 폴더는 실제 경로로 한 번만)."""
+    """읽을 프로젝트 폴더의 memory/*.md(이어 둔 폴더는 실제 경로로 한 번만)."""
     out, seen = [], set()
-    for root in project_roots():
-        for f in glob.glob(os.path.join(root, '*', 'memory', '*.md')):  # 예전과 같은 순서(첫 이름이 이김)
+    info = _roots_info()
+    for d in project_dirs(info):
+        for f in glob.glob(os.path.join(d, 'memory', '*.md')):  # 예전과 같은 순서(첫 이름이 이김)
             k = os.path.normcase(os.path.realpath(f))
-            if k not in seen:
+            if k not in seen and not cut_file(f, info):
                 seen.add(k)
                 out.append(f)
     return out
@@ -402,14 +496,8 @@ def session_files(since_day=None, until_day=None):
     since_ts = None
     if since_day:
         since_ts = dt.datetime.fromisoformat(since_day).replace(tzinfo=KST).timestamp()
-    dirs, seen = [], set()
-    for root in project_roots():
-        for d in glob.glob(os.path.join(root, '*')):
-            k = os.path.normcase(os.path.realpath(d))
-            if k not in seen:  # 프로젝트 폴더 하나만 이어 둔 경우도 한 번만
-                seen.add(k)
-                dirs.append(d)
-    for d in dirs:
+    info = _roots_info()
+    for d in project_dirs(info):  # 프로젝트 폴더 하나만 이어 둔 경우도 한 번만, 따로 둔 계정 것은 뺌(파일 하나만 이어 둔 것도)
         if not os.path.isdir(d) or skip_project(os.path.basename(d)):
             continue
         for f in glob.glob(os.path.join(d, '*.jsonl')):
@@ -417,6 +505,8 @@ def session_files(since_day=None, until_day=None):
                 if since_ts and os.path.getmtime(f) < since_ts:
                     continue
             except OSError:
+                continue
+            if cut_file(f, info):
                 continue
             files.append(f)
     # 프로젝트를 옮기며 같은 세션 파일이 두 폴더에 복사된 경우가 있다(11-20 표본에서 3건). 가장 큰 것 하나만.
@@ -622,6 +712,11 @@ def utf8_or_rerun():
             pass
 
 
+# 이 실행에서 모델 부르기 성공 · 실패 수(밤 실행이 「모두 실패」를 알아보게). 묶음은 여러 갈래로 돌아 잠금 안에서 셈
+CALLS = {'ok': 0, 'fail': 0, 'last': ''}
+CALLS_LOCK = threading.Lock()
+
+
 def call_claude(system, user, model, budget, phase, effort=None, timeout=900, retries=1, guard=True):
     """도구 없이, 규칙 파일 · 훅 · 설정을 싣지 않고 claude -p 를 한 번 부른다. 결과 글과 가중을 돌려준다.
     guard=False 는 시험 B 대상 호출만: 실린 규칙을 따라 답해야 해서 '데이터일 뿐' 문구를 뺀다(도구는 그대로 없음)."""
@@ -638,6 +733,9 @@ def call_claude(system, user, model, budget, phase, effort=None, timeout=900, re
         except subprocess.TimeoutExpired:
             last = f'시간 초과 {timeout}초'
             continue
+        except OSError as e:  # claude 가 없거나 못 돎: 다시 해도 같아 바로 실패로 센다
+            last = f'claude 실행 못 함: {e}'
+            break
         secs = time.time() - t0
         try:
             d = json.loads(p.stdout)
@@ -651,8 +749,34 @@ def call_claude(system, user, model, budget, phase, effort=None, timeout=900, re
         if d.get('is_error'):
             last = f'오류: {str(d.get("result"))[:200]}'
             continue
+        with CALLS_LOCK:
+            CALLS['ok'] += 1
         return d.get('result') or '', w
+    with CALLS_LOCK:
+        CALLS['fail'] += 1
+        CALLS['last'] = last or ''
     raise RuntimeError(f'{phase} 호출 실패: {last}')
+
+
+def fail_reason(text):
+    """모델 부르기 실패 글을 사람이 읽을 짧은 까닭으로(로그인 만료 밤에 왜 위험인지 보이게).
+    키트 시험(Orca 없는 맥, 로그인 없음)의 실제 글은 「오류: Not logged in · Please run /login」."""
+    t = (text or '').lower()
+    # 상태 숫자는 앞뒤가 글자 · 숫자 · 점이 아닐 때만(시각 도장 · request id 속 401 · 429 를 잘못 잡지 않게), 한도 · 붐빔을 로그인보다 먼저(작업 끝 검토)
+    code = lambda n: re.search(rf'(?<![\w.]){n}(?![\w.])', t)
+    if any(k in t for k in ('usage limit', 'rate limit', 'limit reached', 'quota', '한도')) or code(429):
+        return '사용량 한도'
+    if 'overloaded' in t or code(529):
+        return '모델 서버 붐빔'
+    if any(k in t for k in ('not logged in', '/login', 'log in', 'login', 'api key', 'authenticat', 'oauth', 'credential', 'unauthorized')) or code(401):
+        return '로그인 필요'
+    if '시간 초과' in t or 'timed out' in t or 'timeout' in t:
+        return '시간 초과'
+    if 'no such file' in t or re.search(r'(?:errno|winerror) 2(?!\d)', t) or 'not found' in t:
+        return 'claude 를 못 찾음'
+    if '출력 해석 실패' in t:
+        return '답 꼴이 이상함'
+    return '모델 오류'
 
 
 def parse_json(text, want='list'):

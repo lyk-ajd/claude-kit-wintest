@@ -87,6 +87,10 @@ if ($OnWin) {
     $FakeClaude = Join-Path $fb 'claude'
     [System.IO.File]::WriteAllText($FakeClaude, ("#!/bin/sh`nexec `"`$FEEDBACK_LOOP_FAKE_PY`" -X utf8 -I `"" + (Join-Path $Here 'fake_claude.py') + "`" `"`$@`"`n"))
     & chmod +x $FakeClaude
+    # 맥 미리 보기에서 알림판 보내기가 이 맥에 진짜 화면 알림을 띄우지 않게 가짜 osascript(받은 글은 가짜 홈 osascript.log)
+    $FakeOsa = Join-Path $fb 'osascript'
+    [System.IO.File]::WriteAllText($FakeOsa, ("#!/bin/sh`nprintf '%s\n' `"`$*`" >> `"" + (Join-Path $FakeHome 'osascript.log') + "`"`n"))
+    & chmod +x $FakeOsa
 }
 $env:WINCOMMON_NO_NOTIFY = '1'
 # Orca 계정 탭에서 돌리면 CLAUDE_CONFIG_DIR 가 그 프로필을 가리켜 밤 실행이 실제 대화 기록을 읽는다(12-06 맥 미리 보기에서 봄). 시험 동안 뺌
@@ -265,7 +269,7 @@ print(('ok' if all(r) else 'bad') + ' 없음 · 설치본 · PATH 의 cmd 무시
         if ($r.Code -ne 0 -or $o -notmatch '^ok ') { Fail ($o + ' ' + (Get-Tail $r.Err 3)) } else { Pass $o }
     }
 
-    Check '대화 기록 자리: ~/.claude/projects 와 Orca 프로필 home/projects 를 같이 읽고, 이어 둔 폴더는 한 번만, 따로 두기 목록 프로필은 뺌(12-06 F1)' {
+    Check '대화 기록 자리: ~/.claude/projects 와 Orca 프로필 home/projects 를 같이 읽고, 이어 둔 폴더는 한 번만, 따로 두기 목록 프로필은 뺌(12-06 F1), 목록 주석 · 앞 8자 · 못 맞춘 줄(F-g), 프로젝트 하나만 이어 둔 것(F-h), 대화 없는 계정 탭(F-i)' {
         $unit = Join-Path $Root 'unit_roots.py'
         Write-Utf8 $unit (@'
 import json, os, shutil, subprocess, sys
@@ -333,11 +337,63 @@ with open(C.PROFILE_SKIP, 'wb') as f:   # 맥 echo 꼴 뒤에 BOM 없는 UTF-16 
 mixed = count()
 acc = C.accounts()
 want = (3, 2, 2, 2, 'pA')
+# 12-06 F-g: 줄 끝 주석 · 앞 8자만 적은 줄도 먹고, 둘 이상과 맞는 앞부분 · 없는 계정 줄은 「맞는 계정 없음」으로 드러남
+E1, E2, E3 = 'e1e1e1e1-0000-4000-8000-000000000001', 'e1e1e1e1-0000-4000-8000-000000000002', 'f2f2f2f2-0000-4000-8000-000000000003'
+for e, sid in ((E1, '55555555-5555-5555-5555-555555555555'), (E2, '66666666-6666-6666-6666-666666666666'), (E3, '77777777-7777-7777-7777-777777777777')):
+    session(os.path.join(prof, e, 'home', 'projects', '-w-' + e[:2] + e[-1]), sid, '다른 계정 대화 ' + e[-1])
+with open(C.PROFILE_SKIP, 'w', encoding='utf-8', newline='\n') as f:
+    f.write('pD   # 다른 회사\n' + E3[:8] + '\n')
+fg1 = count()[:3]
+fg1_bad = C.accounts()['bad']
+with open(C.PROFILE_SKIP, 'w', encoding='utf-8', newline='\n') as f:
+    f.write('pD\n' + E3[:8] + '\ne1e1e1e1 # 둘과 맞음\n0badbad0-0000\n')
+fg2 = count()[:3]
+fg2_acc = C.accounts()
+# 12-06 F-h: 따로 둔 계정 E3 폴더 안 프로젝트 하나만 평소 계정 쪽(-w-a)으로 이어 둠 → 그 프로젝트도 안 읽음
+with open(C.PROFILE_SKIP, 'w', encoding='utf-8', newline='\n') as f:
+    f.write('pD\n' + E3 + '\n')
+session(os.path.join(base, '-w-h'), '88888888-8888-8888-8888-888888888888', '평소 계정 쪽 프로젝트에 쌓인 따로 둔 계정 대화')
+fh0 = count()[:3]
+link(os.path.join(base, '-w-h'), os.path.join(prof, E3, 'home', 'projects', '-w-h'))
+fh = count()[:3]
+fh_line = C.accounts_line()
+# 작업 끝 검토: 다른 계정(pA)에서 따로 둔 계정 안 프로젝트로 이은 것, 기억 폴더 · 대화 파일 하나만 따로 둔 계정 것으로 이은 것도 안 읽음
+link(os.path.join(prof, E3, 'home', 'projects', '-w-f23'), os.path.join(prof, 'pA', 'home', 'projects', '-w-x'))
+write(os.path.join(prof, E3, 'home', 'projects', '-w-f23', 'memory', 'e3.md'), 'e3 memory')
+link(os.path.join(prof, E3, 'home', 'projects', '-w-f23', 'memory'), os.path.join(base, '-w-mm', 'memory'))
+os.makedirs(os.path.join(base, '-w-ff'), exist_ok=True)
+if not C.WIN:   # 파일 링크는 윈도우에서 관리자 권한이 들어 맥에서만
+    os.symlink(os.path.join(prof, E3, 'home', 'projects', '-w-f23', '77777777-7777-7777-7777-777777777777.jsonl'),
+               os.path.join(base, '-w-ff', '99999999-9999-9999-9999-999999999999.jsonl'))
+fh2 = count()[:4]
+fh2_line = C.accounts_line()
+# 작업 끝 검토: 대소문자만 다른 CLAUDE_CONFIG_DIR 도 따로 둔 계정 탭으로 알아봄(맥 디스크는 대소문자를 안 가림)
+os.environ['CLAUDE_CONFIG_DIR'] = os.path.join(prof, 'PD', 'HOME')
+fcase = (C.claude_env() is not None, count()[:3])
+os.environ.pop('CLAUDE_CONFIG_DIR')
+# 12-06 F-i: 대화가 아직 없는(projects 폴더 없는) 따로 두기 계정 탭에서 손으로 돌려도 claude 환경에서 그 계정을 뺌
+E4 = 'a4a4a4a4-0000-4000-8000-000000000004'
+os.makedirs(os.path.join(prof, E4, 'home'), exist_ok=True)
+with open(C.PROFILE_SKIP, 'a', encoding='utf-8', newline='\n') as f:
+    f.write(E4[:8] + '\n')
+os.environ['CLAUDE_CONFIG_DIR'] = os.path.join(prof, E4, 'home')
+fi_cut = C.claude_env() is not None and 'CLAUDE_CONFIG_DIR' not in C.claude_env()
+fi_line = C.accounts_line()
+os.environ.pop('CLAUDE_CONFIG_DIR')
+fgh = (fg1 == (5, 4, 4) and fg1_bad == [] and fg2 == (5, 4, 4) and fg2_acc['bad'] == ['e1e1e1e1', '0badbad0']
+       and '맞는 계정 없음 2(e1e1e1e1, 0badbad0)' in fg2_acc['line'] and fh0 == (5, 5, 5) and fh == (5, 4, 4)
+       and '안 읽은 프로젝트 · 기억 · 대화 1곳' in fh_line and fh2 == (5, 4, 4, 2) and fcase == (True, (5, 4, 4))
+       and fi_cut and '안 읽은 계정 3(' in fi_line)
 ok = (before == (4, 3, 3, 3, 'pA,pD') and utf8 == want and utf16 == want and cfg == want and mixed == want and env_cut and env_keep
-      and '건너뜀 1(프로필 pD)' in line and '같이 센 프로필 1' in line and acc['notsep'] == ['프로필 pB'])
+      and '대화 읽은 Claude 계정 3(평소 쓰는 계정, 계정 pA, 계정 pC)' in line and '안 읽은 계정 1(pD)' in line and '한 번만 센 계정 1' in line
+      and acc['notsep'] == ['pB'] and '평소 쓰는 계정과 대화를 같은 곳에 저장해 못 뺀 계정 1(pB)' in acc['line'] and fgh)
 print(('ok' if ok else 'bad') + ' 목록 없음 ' + str(before) + ' → 따로 두기 UTF-8 ' + str(utf8) + ' · UTF-16 ' + str(utf16) + ' · 그 계정 탭에서 ' + str(cfg) + ' · 섞인 꼴 ' + str(mixed)
       + '(기록 폴더 · 세션 · 사람 메시지 · 기억 파일 · 프로필 전역 규칙. 3 2 2 2 pA 여야: 이어 둔 B 는 한 번, 따로 둔 D 는 빠짐) · claude 환경 뺌 ' + str(env_cut) + ' · 목록 없으면 그대로 ' + str(env_keep)
-      + ' · 보고서 줄: ' + line + ' · 이어 둔 B 를 목록에 넣으면: ' + acc['line'])
+      + ' · 보고서 줄: ' + line + ' · 이어 둔 B 를 목록에 넣으면: ' + acc['line']
+      + ' / F-g 주석 · 앞 8자 (기록 폴더 · 세션 · 메시지) ' + str(fg1) + ' 못 맞춤 ' + str(fg1_bad) + ' → 둘과 맞는 앞부분 · 없는 계정 ' + str(fg2) + ' 못 맞춤 ' + str(fg2_acc['bad'])
+      + ' / F-h 프로젝트 하나만 이어 둠 ' + str(fh0) + ' → ' + str(fh) + ' · 다른 계정에서 따로 둔 계정 안으로 · 기억 폴더 · 대화 파일 이음 (기록 폴더 · 세션 · 메시지 · 기억) ' + str(fh2)
+      + ' · 대소문자만 다른 계정 탭 ' + str(fcase) + ' / F-i 대화 없는 계정 탭 claude 환경 뺌 ' + str(fi_cut)
+      + ' / 계정 줄: ' + fg2_acc['line'] + ' / ' + fh2_line)
 '@)
         $env:AGENT_HOME = Join-Path $Root 'unit'
         try { $r = Invoke-Py @($unit, (Join-Path $Src 'tools'), (Join-Path $Root 'roots')) 60 } finally { Set-Env 'AGENT_HOME' '' }
@@ -604,8 +660,12 @@ except subprocess.TimeoutExpired:
         $pAsk = Read-Text (Join-Path $St 'board-pending-지휘자.txt')
         $pBoard = Read-Text (Join-Path $St 'board-pending.txt')
         if ($pAsk -notmatch '\[결정 요청\]') { Fail '지휘자 탭에 못 보낸 결정 요청이 남은 줄에 없음'; return }
-        if ($pBoard -notmatch '결정 요청을 지휘자 탭에 못 보냄') { Fail '알림판 남은 줄에 위험 한 줄이 없음'; return }
-        Pass ('가짜 claude ' + $calls.Count + '번(' + ($phases -join ' ') + '), 안 P1 · P2, Orca 없음 → 남은 줄 2곳')
+        # Orca 없는 PC 는 결정 요청을 파일에만 두고 위험으로 올리지 않는다(12-06 F-d: 예전에는 거짓 위험 줄 「결정 요청을 지휘자 탭에 못 보냄」이 생김)
+        if ($pBoard -match '결정 요청을 지휘자 탭에 못 보냄') { Fail 'Orca 없는 PC 인데 거짓 위험 줄이 알림판 남은 줄에 생김'; return }
+        if ((@(Get-Lines (Join-Path $St 'board-pending-지휘자.txt')))[0] -notmatch '^# .*--done') { Fail '남은 줄 첫 줄에 비우는 안내(--done)가 없음'; return }
+        $bs = @(Get-Lines (Join-Path $St 'board-send.log') | Where-Object { $_ -match '화면 알림 하나' })
+        if ($bs.Count -ne 1 -or $bs[0] -notmatch '고칠 안 2개, 지휘자 탭에서 물어볼게요') { Fail ('화면 알림: ' + ($bs -join ' / ')); return }
+        Pass ('가짜 claude ' + $calls.Count + '번(' + ($phases -join ' ') + '), 안 P1 · P2, Orca 없음 → 결정 요청은 남은 줄에만 · 거짓 위험 0 · 알림 하나')
     }
 
     $Dec = Join-Path (Join-Path $AgentDir 'tools') 'decide.py'
@@ -678,6 +738,66 @@ except subprocess.TimeoutExpired:
         elseif ($log -notmatch 'claude 를 못 찾음') { Fail ('기록: ' + (Get-Tail $log 3)) }
         elseif ($pb -notmatch '저녁 일괄 실패\(claude 를 못 찾음\)') { Fail ('남은 줄: ' + (Get-Tail $pb 2)) }
         else { Pass (Get-Tail $log 1) }
+    }
+
+    Check '모델 실패 까닭 · Orca 없는 PC 알림 문구: 숫자는 앞뒤 경계로만, 위험 줄 꼴마다 쉬운 말(12-06 작업 끝 검토)' {
+        $unit = Join-Path $Root 'unit_plain.py'
+        Write-Utf8 $unit (@'
+import importlib.util, os, sys
+sys.path.insert(0, sys.argv[1])
+import common as C
+spec = importlib.util.spec_from_file_location('board_send', os.path.join(sys.argv[1], 'board-send.py'))
+bs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bs)
+why = {'오류: Not logged in · Please run /login': '로그인 필요', '오류: Claude AI usage limit reached|1764014012': '사용량 한도',
+       'API Error: 529 overloaded_error request_id req_011CVa401bc': '모델 서버 붐빔', 'API Error: 500 Internal server error req_0114291xyz': '모델 오류',
+       'API Error: 401 invalid x-api-key': '로그인 필요', '[Errno 28] No space left on device': '모델 오류',
+       'claude 실행 못 함: [Errno 2] No such file or directory': 'claude 를 못 찾음'}
+bad = [t for t, w in why.items() if C.fail_reason(t) != w]
+R = lambda s: '[알림판] 위험 | 피드백 루프 | ' + s + ' | 추천: x | 답 전할 곳: 지휘자'
+want = {R('11-30 정정 · 불만 3건, 규칙 고칠 안 0개(지켜지지않음 0 · 규칙없음 0)'): '어젯밤 되짚기가 메시지 일부를 못 봤어요(다음 밤에 다시 봐요)',
+        R('12-06 22:40 저녁 일괄 실패(rc 142), 오늘 아침 보고 없음'): '어젯밤 되짚기가 끝까지 못 돌았어요',
+        R('11-30 따로 두기로 하신 계정(1a2b3c4d, 5e6f7a8b)이 평소 쓰는 계정과 대화를 같은 곳에 저장하고 있어서, 밤 되짚기가 그 대화도 읽고 있어요'): '따로 두기로 하신 계정의 대화를 밤 되짚기가 읽고 있어요',
+        R('11-30 따로 두기로 적어 두신 줄 중 맞는 계정이 없는 줄이 있어요(deadbeef). 빼려던 계정 대화가 지금 읽히고 있을 수 있어요'): '따로 두기 목록에 맞는 계정이 없는 줄이 있어요',
+        R('11-30 판정 못 함 3건(모델 부르기 실패: 로그인 필요), 정정 · 불만 · 고칠 안은 다음 밤에 다시 봄. 따로 두기로 하신 계정(1a2b3c4d)이 평소 쓰는 계정과 대화를 같은 곳에 저장하고 있어서, 밤 되짚기가 그 대화도 읽고 있어요'):
+            '판정 못 함 3건(모델 부르기 실패: 로그인 필요), 따로 두기로 하신 계정의 대화를 밤 되짚기가 읽고 있어요'}
+bad += [l for l, w in want.items() if bs.plain(l) != w]
+both = bs.notice_body(['[결정 요청] 피드백 루프 11-30 규칙 고칠 안 1개'], [list(want)[0]])
+if not both.startswith('고칠 안 1개가 있고, 어젯밤 되짚기가'):
+    bad.append(both)
+print(('ok' if not bad else 'bad') + ' 실패 까닭 ' + str(len(why)) + '꼴 · 알림 문구 ' + str(len(want) + 1) + '꼴' + ('' if not bad else ': ' + ' / '.join(bad)))
+'@)
+        $r = Invoke-Py @($unit, (Join-Path $Src 'tools')) 60
+        $o = ([string]$r.Out).Trim()
+        if ($r.Code -ne 0 -or $o -notmatch '^ok ') { Fail ($o + ' ' + (Get-Tail $r.Err 3)) } else { Pass $o }
+    }
+
+    Check 'Orca 없는 PC: 로그인 없음 → 끝 코드 3 · 요약에 판정 못 함 까닭, 알림은 쉬운 말 하나(하루 한 번), --done 으로 비움(12-06 F-a~F-c)' {
+        foreach ($f in @('done-ids.txt', 'board-notify-day.txt')) { Remove-Item -LiteralPath (Join-Path $St $f) -Force -ErrorAction SilentlyContinue }
+        $bsLog = Join-Path $St 'board-send.log'
+        $n0 = @(Get-Lines $bsLog).Count
+        $env:FEEDBACK_LOOP_FAKE_FAIL = 'login'
+        try { $r = Invoke-Run @('--date', $Day) 300 } finally { Set-Env 'FEEDBACK_LOOP_FAKE_FAIL' '' }
+        $log = Read-Text $RunLog
+        $board = Read-Text (Join-Path $St 'board-line.txt')
+        $pend = @(Get-Lines (Join-Path $St 'board-pending.txt'))
+        $notes = @(Get-Lines $bsLog | Select-Object -Skip $n0 | Where-Object { $_ -match '화면 알림 하나' })
+        if ($r.Code -ne 3) { Fail ('끝 코드 ' + $r.Code + ': ' + (Get-Tail $log 3)); return }
+        if ($board -notmatch '판정 못 함 \d+건\(모델 부르기 실패: 로그인 필요\)') { Fail ('알림판 줄: ' + $board); return }
+        if ($notes.Count -ne 1 -or $notes[0] -notmatch '판정 못 함 \d+건\(모델 부르기 실패: 로그인 필요\)\. Orca 가 없어 알림판에 못 보냈어요' -or $notes[0] -match 'Errno|orca 실행|\[알림판\]') { Fail ('화면 알림: ' + ($notes -join ' / ')); return }
+        if ($pend.Count -lt 2 -or $pend[0] -notmatch '^# .*--done') { Fail ('알림판 남은 줄: ' + ($pend -join ' / ')); return }
+        if ((Read-Text (Join-Path $St 'board-pending.txt')) -match '결정 요청을 지휘자 탭에 못 보냄') { Fail '거짓 위험 줄'; return }
+        $bs = Join-Path (Join-Path $AgentDir 'tools') 'board-send.py'
+        $null = Invoke-Py @($bs, '--line', '[알림판] 위험 | 피드백 루프 | 같은 날 둘째 줄 | 추천: 없음 | 답 전할 곳: 지휘자')
+        $null = Invoke-Py @($bs, '--notify')
+        if ((Get-Tail (Read-Text $bsLog) 1) -notmatch '오늘 화면 알림은 이미 띄움') { Fail ('같은 날 두 번째 알림: ' + (Get-Tail (Read-Text $bsLog) 1)); return }
+        $h0 = @(Get-Lines (Join-Path $St 'board-pending-handled.log')).Count
+        $want = @(Get-Lines (Join-Path $St 'board-pending.txt')).Count - 1 + [Math]::Max(0, @(Get-Lines (Join-Path $St 'board-pending-지휘자.txt')).Count - 1)
+        $d = Invoke-Py @($bs, '--done')
+        $left = @(Get-ChildItem -LiteralPath $St -Filter 'board-pending*.txt' -ErrorAction SilentlyContinue).Count
+        $moved = @(Get-Lines (Join-Path $St 'board-pending-handled.log')).Count - $h0
+        if ($d.Code -ne 0 -or $left -ne 0 -or $moved -ne $want) { Fail ('--done: 끝 코드 ' + $d.Code + ', 남은 파일 ' + $left + ', 옮긴 줄 ' + $moved + '/' + $want); return }
+        Pass ('끝 코드 3, 알림 하나(' + ($notes[0] -replace '^.*화면 알림 하나\(새 줄 \d+\): ', '').Substring(0, 20) + '…), 같은 날 둘째 알림 안 띄움, --done 으로 ' + $moved + '줄 옮김')
     }
 
     # ── 작업 스케줄러로 실제 실행 ───────────────────────────────────────
