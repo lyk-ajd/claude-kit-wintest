@@ -245,13 +245,15 @@ MAP8 = dict(MAP, entries=MAP['entries'] + [
     {'item': 'app-installer', 'kit': 'skills/skills/ap/', 'dest': '$SKILLS/skills/ap/', 'mark': '~/.claude/skills/ap'},
     {'item': 'sameday', 'kit': 'projects/sameday/', 'dest': '$SAMEDAY/'},
     {'item': 'fresh', 'kit': 'projects/fresh/', 'dest': '$FRESH/'},   # 이번 판에 처음 넣어 키트 기록에 아직 없는 묶음(기록은 커밋 뒤에 생김)
+    {'item': 'feedback-loop', 'kit': 'projects/feedback-loop/', 'dest': '$FEEDBACK/'},   # 깐 뒤 새로 생긴 필수 묶음(묻지 않고 깖)
 ], defaults={'RESEARCH': '~/orca/projects/research', 'NEWBOT': '~/orca/projects/newbot', 'OLDAPP': '~/orca/projects/oldapp',
              'OTHEROS': '~/orca/projects/otheros', 'SKILLS': '~/dev/my-claude-skills', 'SAMEDAY': '~/orca/projects/sameday'})
 wr(os.path.join(NEW8, 'update-map.json'), json.dumps(MAP8))
 EXTRA8 = (('projects/research/r.py', lines(6, 'r'), '2026-12-01'), ('projects/research/r2.py', lines(6, 'r2'), '2026-12-03'),
           ('projects/newbot/n.py', lines(6, 'n'), '2026-12-05'), ('projects/oldapp/o.py', lines(6, 'o'), '2026-11-30'),
           ('projects/otheros/w.py', lines(6, 'w'), '2026-12-05'), ('skills/skills/doc/x.md', lines(6, 'x'), '2026-11-30'),
-          ('skills/skills/ap/a.md', lines(6, 'ap'), '2026-11-30'), ('projects/sameday/s.py', lines(6, 's'), '2026-12-01'))
+          ('skills/skills/ap/a.md', lines(6, 'ap'), '2026-11-30'), ('projects/sameday/s.py', lines(6, 's'), '2026-12-01'),
+          ('projects/feedback-loop/fl.py', lines(6, 'fl'), '2026-12-03'))
 with open(os.path.join(NEW8, 'kit-history.tsv'), 'a', encoding='utf-8') as f:
     for rel, body, day in EXTRA8:
         wr(os.path.join(NEW8, rel), body)
@@ -291,6 +293,9 @@ check('⑧ 지휘자 자리(conductor-project 첫 줄) · 기본 자리(폴더 �
 check('⑧ 깔린 묶음은 올리고, 깐 뒤 새로 생긴 묶음(깐 날과 같은 날 나온 것 · 키트 기록에 아직 없는 것 포함)만 따로(묻기용), 전부터 있던 안 깐 묶음은 그대로',
       d8.get('installed_items') == ['global', 'conductor', 'research'] and [x['item'] for x in d8.get('new_items', [])] == ['newbot', 'sameday', 'fresh']
       and [x['item'] for x in d8.get('other_items', [])] == ['oldapp', 'skills', 'app-installer'], (d8.get('installed_items'), d8.get('new_items'), d8.get('other_items')))
+check('⑧ 깐 뒤 새로 생긴 필수 묶음(피드백 루프)은 묻는 줄이 아니라 필수 줄로 따로(묻지 않고 처음 깔기)',
+      [x['item'] for x in d8.get('must_items', [])] == ['feedback-loop'] and '깐 뒤 새로 생긴 필수 묶음' in o
+      and 'feedback-loop' not in [x['item'] for x in d8.get('new_items', [])], (d8.get('must_items'), d8.get('new_items')))
 check('⑧ 기본 자리에 이름만 같은 남의 폴더(내용이 키트와 다름)는 깔린 것으로 안 봄', 'oldapp' not in d8.get('installed_items', []), d8.get('installed_items'))
 check('⑧ 다른 컴퓨터용 줄(os)은 깔린 · 새로 생긴 · 안 깐 묶음 어디에도 안 나옴', all('otheros' not in [x if isinstance(x, str) else x['item'] for x in d8.get(k, [])]
       for k in ('installed_items', 'new_items', 'other_items')), d8.get('installed_items'))
@@ -422,6 +427,14 @@ qn = subprocess.run([sys.executable, '-B', '-I', TOOL, 'record', '--kit', NEW8, 
 rc, o, d8n = detect(ENV8N)
 check('⑧ 처음 설치 기록은 그 판 목록을 다 본 것으로: 같은 판에서는 새로 생긴 묶음 없음(같은 날 판이어도)', qn.returncode == 0 and d8n.get('base') == 'record'
       and d8n.get('new_items') == [], (qn.returncode, d8n.get('new_items'), qn.stderr[-160:]))
+HOME8V = os.path.join(T, 'home8v')
+shutil.copytree(HOME3, HOME8V)
+qv = subprocess.run([sys.executable, '-B', '-I', TOOL, 'record', '--kit', NEW8, '--only', 'global,conductor,research', '--var', 'CONDUCTOR=' + os.path.join(HOME8V, 'orca/projects/my-agents'),
+                     '--made-new', MADE_NEW, '--root', T], capture_output=True, text=True, encoding='utf-8', errors='replace', env=dict(ENV, HOME=HOME8V, USERPROFILE=HOME8V), stdin=subprocess.DEVNULL)
+rv = json.load(open(os.path.join(HOME8V, '.conductor-kit', 'installed.json'), encoding='utf-8')) if os.path.isfile(os.path.join(HOME8V, '.conductor-kit', 'installed.json')) else {}
+check('⑧ 처음 설치 기록: --var 를 안 준 묶음도 기본 자리(폴더 있음)에서 찾아 적음(명세 예가 두 변수만 적어 빠지던 것)',
+      qv.returncode == 0 and any(v.get('item') == 'research' for v in rv.get('files', {}).values()) and 'RESEARCH' in rv.get('vars', {}),
+      (qv.returncode, sorted({v.get('item') for v in rv.get('files', {}).values()}), qv.stdout[-200:]))
 q = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', NEW8, '--only', 'otheros', '--var', 'OTHEROS=' + os.path.join(HOME3, 'orca', 'projects', 'otheros'),
                     '--out', os.path.join(T, 'plan8o.json'), '--root', T], capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV3, stdin=subprocess.DEVNULL)
 p8o = json.load(open(os.path.join(T, 'plan8o.json'), encoding='utf-8')) if os.path.isfile(os.path.join(T, 'plan8o.json')) else {'files': ['?']}
@@ -586,6 +599,48 @@ p = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', KIT, '--o
 p11 = json.load(open(P11, encoding='utf-8')) if os.path.isfile(P11) else {'files': [], 'skipped_entries': ['?']}
 check('⑦ --var 를 일부만 줘도 기록의 자리 값과 합침(지휘자 층을 건너뛰지 않음)', p.returncode == 0 and not p11['skipped_entries'] and len(p11['files']) > 20
       and p11['vars'].get('CONDUCTOR') == COND6, (len(p11['files']), p11['skipped_entries'][:2]))
+
+# ⑨ 사람이 끝(또는 앞)에 덧붙이기만 했고 새 판도 그 끝(앞)을 바꿈: 맞닿은 변경이지만 겹친 것이 아니니 묻지 않고 합침(12-06 9판 업데이트 시험)
+OLDA, NEWA, HOMEA = os.path.join(T, 'kit-old-a'), os.path.join(T, 'kit-new-a'), os.path.join(T, 'home-a')
+MAPA = {'entries': [{'item': 'global', 'kit': 'global/hooks/', 'dest': '~/.claude/hooks/'},
+                    {'item': 'global', 'kit': 'global/CLAUDE.md.template', 'made': 'CLAUDE.md', 'dest': '~/.claude/CLAUDE.md'}]}
+for k, v2 in ((OLDA, False), (NEWA, True)):
+    wr(os.path.join(k, 'update-map.json'), json.dumps(MAPA))
+    wr(os.path.join(k, 'CHANGES.md'), '# 판마다\n\n## 시험 (%s)\n' % ('2026-12-06' if v2 else '2026-11-12'))
+    wr(os.path.join(k, 'global/CLAUDE.md.template'), 'template\n')
+    wr(os.path.join(k, 'global/hooks/g.mjs'), lines(10, 'g', edits={10: 'kit new last line'} if v2 else None))   # 끝을 바꿈
+    wr(os.path.join(k, 'global/hooks/h.mjs'), lines(10, 'h', edits={1: 'kit new first line'} if v2 else None))  # 앞을 바꿈
+    wr(os.path.join(k, 'global/hooks/i.mjs'), lines(10, 'i', edits={10: 'kit new last i'} if v2 else None))     # 끝을 바꿈, 사람은 끝 줄을 고침
+MOA, MNA = os.path.join(T, 'made-old-a'), os.path.join(T, 'made-new-a')
+wr(os.path.join(MOA, 'CLAUDE.md'), lines(12, 'rule') + '\n## 할 일 안내\n- old tail\n')
+wr(os.path.join(MNA, 'CLAUDE.md'), lines(12, 'rule'))   # 새 판이 끝 절을 하위 문서로 옮김
+CLA = os.path.join(HOMEA, '.claude')
+wr(os.path.join(CLA, 'hooks', 'g.mjs'), lines(10, 'g') + '// my appended note\n')
+wr(os.path.join(CLA, 'hooks', 'h.mjs'), '// my top comment\n' + lines(10, 'h'))
+wr(os.path.join(CLA, 'hooks', 'i.mjs'), lines(10, 'i', edits={10: 'my last i'}) + '// more\n')
+wr(os.path.join(CLA, 'CLAUDE.md'), rd(os.path.join(MOA, 'CLAUDE.md')).decode() + '\n## 내가 더한 규칙\n- my rule A\n')
+ENVA = dict(ENV, HOME=HOMEA, USERPROFILE=HOMEA)
+
+
+def runa(*args):
+    q = subprocess.run([sys.executable, '-B', '-I', TOOL, *args, '--root', T], capture_output=True, text=True,
+                       encoding='utf-8', errors='replace', env=ENVA, stdin=subprocess.DEVNULL)
+    return q.returncode, q.stdout + q.stderr
+
+
+PA = os.path.join(T, 'plan-a.json')
+rc, o = runa('plan', '--kit', NEWA, '--old', OLDA, '--made-new', MNA, '--made-base', MOA, '--out', PA)
+pa, bya = plan_kinds(PA)
+ka = {k: (x['kind'], x.get('how')) for k, x in bya.items()}
+check('⑨ 끝 · 앞에 덧붙이기만 한 것은 합침(g.mjs append · h.mjs prepend · CLAUDE.md append), 옛 줄을 고친 것은 그대로 물음(i.mjs)',
+      rc == 0 and ka.get('g.mjs') == ('merge', 'append') and ka.get('h.mjs') == ('merge', 'prepend')
+      and ka.get('CLAUDE.md') == ('merge', 'append') and ka.get('i.mjs', ('',))[0] == 'ask', ka)
+rc, o = runa('apply', PA, '--backup', os.path.join(T, 'backup-a'))
+ga, ha, ca = (rd(os.path.join(CLA, *p)).decode() for p in (('hooks', 'g.mjs'), ('hooks', 'h.mjs'), ('CLAUDE.md',)))
+check('⑨ 합친 글: 새 판 + 사람이 덧붙인 줄 그대로, 새 판이 뺀 옛 끝 절은 안 돌아옴',
+      rc == 0 and ga == lines(10, 'g', edits={10: 'kit new last line'}) + '// my appended note\n'
+      and ha == '// my top comment\n' + lines(10, 'h', edits={1: 'kit new first line'})
+      and ca == lines(12, 'rule') + '\n## 내가 더한 규칙\n- my rule A\n' and 'old tail' not in ca, (ga[-40:], ha[:40], ca[-60:]))
 
 ok = sum(RES)
 print('합계 통과 %d · 실패 %d' % (ok, len(RES) - ok))
