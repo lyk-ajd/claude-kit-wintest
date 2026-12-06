@@ -345,7 +345,7 @@ print(('ok' if ok else 'bad') + ' 목록 없음 ' + str(before) + ' → 따로 �
         if ($r.Code -ne 0 -or $o -notmatch '^ok ') { Fail ($o + ' ' + (Get-Tail $r.Err 3)) } else { Pass $o }
     }
 
-    Check '키트 설치 꼴(윈도우): Git Bash 로 계정 목록(번호 · 조직 · 도메인, 개인 계정은 가림)을 보이고, 「넣지 않음」으로 고른 계정을 echo >> 로 적으면 밤 실행이 그 계정 대화를 안 읽음' {
+    Check '키트 설치 꼴(윈도우): 키트 global.md 의 블록 그대로 Git Bash 로 계정 목록(개인 계정 두 꼴 가림) · 답 전 임시 목록(평소 계정만 읽음) · 답 뒤 고른 계정만 뺌 · 마지막 대화 때' {
         $gb = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
         if (-not $OnWin) { Skip '윈도우가 아님' }
         elseif (-not (Test-Path $gb)) { Skip ('Git Bash 없음: ' + $gb) }
@@ -353,14 +353,33 @@ print(('ok' if ok else 'bad') + ' 목록 없음 ' + str(before) + ' → 따로 �
             $unit = Join-Path $Root 'unit_kitskip.py'
             Write-Utf8 $unit (@'
 import json, os, re, subprocess, sys
-src, root, bash = sys.argv[1], sys.argv[2], sys.argv[3]
+src, root, bash, gmd = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 home = os.path.join(root, 'home')
 os.makedirs(home, exist_ok=True)
 os.environ['HOME'] = os.environ['USERPROFILE'] = home
 os.environ['APPDATA'] = os.path.join(home, 'AppData', 'Roaming')
-os.environ.pop('CLAUDE_CONFIG_DIR', None)
+for k in ('CLAUDE_CONFIG_DIR', 'PYTHONIOENCODING', 'PYTHONUTF8'):
+    os.environ.pop(k, None)   # 한글이 안 깨지는 것은 블록의 PYTHONUTF8=1 덕이어야 한다
 sys.path.insert(0, src)
 import common as C
+blocks = re.findall(r'```bash\n(.*?)```', open(gmd, encoding='utf-8').read(), re.S)
+def blk(marker):
+    m = [b for b in blocks if marker in b]
+    if len(m) != 1:
+        raise SystemExit('bad 블록 찾기 ' + marker + ' ' + str(len(m)))
+    return '\n'.join(x[2:] if x.startswith('  ') else x for x in m[0].split('\n'))
+py = sys.executable.replace('\\', '/')
+MAC = '"$HOME"/Library/Application\\ Support/orca/claude-profiles/*/home'
+WIN = '"$(cygpath "$APPDATA")"/orca/claude-profiles/*/home'
+def win(b):
+    # 키트 글 그대로. for 줄은 주석의 윈도우 꼴, python3 는 그 PC 에서 되는 이름으로만 바꾼다
+    if MAC not in b:
+        raise SystemExit('bad for 줄 없음')
+    return b.replace(MAC, WIN, 1).replace('python3 -c', '"' + py + '" -c')
+LIST = win(blk('CLAUDE_CONFIG_DIR="$(cygpath -w'))
+LAST = win(blk('마지막 대화'))
+PEND = win(blk('echo "$id" >> ~/.claude/state/profile-skip-pending.txt'))
+FIN = blk("awk 'NR==FNR{p[$0]=1;next}")
 def session(projdir, sid, text):
     os.makedirs(projdir, exist_ok=True)
     row = {'type': 'user', 'message': {'role': 'user', 'content': text}, 'timestamp': '2026-12-05T02:00:00.000Z',
@@ -371,7 +390,8 @@ prof = C.orca_profiles_dir()
 session(os.path.join(home, '.claude', 'projects', '-w-a'), '11111111-1111-1111-1111-111111111111', '그게 아니라 표로 해 줘')
 session(os.path.join(prof, 'pA', 'home', 'projects', '-w-b'), '22222222-2222-2222-2222-222222222222', '왜 또 안 보여줘')
 session(os.path.join(prof, 'pD', 'home', 'projects', '-w-d'), '44444444-4444-4444-4444-444444444444', '다른 회사 계정 대화')
-os.makedirs(os.path.join(prof, 'pP', 'home'), exist_ok=True)   # 개인 계정: 조직 이름에 메일이 든 꼴, 대화 없음
+for p in ('pP', 'pQ'):
+    os.makedirs(os.path.join(prof, p, 'home'), exist_ok=True)   # 개인 계정 두 꼴(조직 이름에 메일 · 사람 이름), 대화 없음
 binp = os.path.join(root, 'bin')
 os.makedirs(binp, exist_ok=True)
 seen = os.path.join(root, 'seen.txt')
@@ -380,50 +400,49 @@ fake = (
     'printf "%s\\n" "$CLAUDE_CONFIG_DIR" >> "$SEEN_FILE"\n'
     'p=$(cygpath -u "$CLAUDE_CONFIG_DIR" 2>/dev/null || printf %s "$CLAUDE_CONFIG_DIR")\n'
     'n=$(basename "$(dirname "$p")")\n'
-    'if [ "$n" = pP ]; then o="me@pP.example Organization"; else o="Org-$n"; fi\n'
+    'case "$n" in pP) o="me@pP.example Organization";; pQ) o="Kim Lee\'s Organization";; *) o="Org-$n";; esac\n'
     'printf \'{"loggedIn":true,"orgName":"%s","email":"me@%s.example"}\\n\' "$o" "$n"\n')
 with open(os.path.join(binp, 'claude'), 'w', encoding='utf-8', newline='\n') as f:
     f.write(fake)
 os.chmod(os.path.join(binp, 'claude'), 0o755)
+env = dict(os.environ)
+env['PATH'] = binp + os.pathsep + env.get('PATH', '')
+env['SEEN_FILE'] = seen
+def sh(code):
+    return subprocess.run([bash, '-c', code], env=env, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
 def count():
     files = C.session_files()
     return len(files), len(C.messages_for(files))
+def rd(name):
+    p = os.path.join(home, '.claude', 'state', name)
+    return open(p, encoding='utf-8').read().split() if os.path.isfile(p) else []
 before = count()
-py = sys.executable.replace('\\', '/')
-# 키트 parts/global.md 의 (차)에 딸린 질문 블록 그대로. for 줄은 주석의 윈도우 꼴, python3 는 그 PC 에서 되는 이름으로만 바꾼다
-block = r'''setopt null_glob 2>/dev/null || true
-n=0
-for h in "$HOME"/Library/Application\ Support/orca/claude-profiles/*/home; do   # 윈도우는 "$(cygpath "$APPDATA")"/orca/claude-profiles/*/home
-  [ -d "$h" ] || continue
-  n=$((n+1)); printf '%s. ' "$n"
-  CLAUDE_CONFIG_DIR="$(cygpath -w "$h" 2>/dev/null || printf %s "$h")" claude auth status --json 2>/dev/null | python3 -c 'import json,sys;t=sys.stdin.read();d=json.loads(t) if t.strip().startswith("{") else {};e=d.get("email") or "";o=d.get("orgName") or "";o="개인 계정" if "@" in o or (e and e in o) else (o or "조직 없음");print(o if d else "로그인 정보 못 읽음", ("@"+e.split("@")[-1]) if "@" in e else "", end="")'
-  printf '  (id %s)\n' "$(basename "$(dirname "$h")")"
-done
-'''
-script = (block.replace('"$HOME"/Library/Application\\ Support/orca/claude-profiles/*/home', '"$(cygpath "$APPDATA")"/orca/claude-profiles/*/home', 1)
-          .replace('| python3 -c', '| "' + py + '" -c', 1)
-          + "mkdir -p ~/.claude/state && echo 'pD' >> ~/.claude/state/profile-links-skip.txt\n")
-env = dict(os.environ)
-env['PATH'] = binp + os.pathsep + env.get('PATH', '')
-env['PYTHONIOENCODING'] = 'utf-8'
-env['SEEN_FILE'] = seen
-r = subprocess.run([bash, '-c', script], env=env, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
-listing = [x.strip() for x in r.stdout.splitlines() if x.strip()]
+r1 = sh(LIST)
+listing = [x.strip() for x in r1.stdout.splitlines() if x.strip()]
 got = [x for x in open(seen, encoding='utf-8').read().splitlines() if x.strip()] if os.path.isfile(seen) else []
-winpath = len(got) == 3 and all(re.match(r'^[A-Za-z]:\\', x) for x in got)
-after = count()
-skip_ok = os.path.isfile(C.PROFILE_SKIP)
+winpath = len(got) == 4 and all(re.match(r'^[A-Za-z]:\\', x) for x in got)
+r2 = sh(PEND)
+mid, pend = count(), sorted(rd('profile-skip-pending.txt'))
+r3 = sh(FIN + "\nmkdir -p ~/.claude/state && echo 'pD' >> ~/.claude/state/profile-links-skip.txt\n")
+after, skip = count(), rd('profile-links-skip.txt')
+r4 = sh(LAST)
+last = [x.strip() for x in r4.stdout.splitlines() if x.strip()]
 line = C.accounts_line() if hasattr(C, 'accounts_line') else ''
-want = ['1. Org-pA @pA.example  (id pA)', '2. Org-pD @pD.example  (id pD)', '3. 개인 계정 @pP.example  (id pP)']
-ok = (r.returncode == 0 and listing == want and winpath and 'me@pP' not in r.stdout
-      and skip_ok and before == (3, 3) and after == (2, 2) and '건너뜀 1(프로필 pD)' in line)
+want = ['1. Org-pA @pA.example  (id pA)', '2. Org-pD @pD.example  (id pD)', '3. 개인 계정 @pP.example  (id pP)', '4. 개인 계정 @pQ.example  (id pQ)']
+t = r'\d{4}-\d\d-\d\d \d\d:\d\d'
+lastok = (len(last) == 4 and bool(re.match(r'1\. 마지막 대화 ' + t + r'  \(id pA\)$', last[0])) and bool(re.match(r'2\. 마지막 대화 ' + t + r'  \(id pD\)$', last[1]))
+          and last[2] == '3. 마지막 대화 없음  (id pP)' and last[3] == '4. 마지막 대화 없음  (id pQ)')
+rcs = [r.returncode for r in (r1, r2, r3, r4)]
+ok = (rcs == [0, 0, 0, 0] and listing == want and winpath and 'me@' not in r1.stdout and 'Kim' not in r1.stdout
+      and before == (3, 3) and mid == (1, 1) and pend == ['pA', 'pD', 'pP', 'pQ'] and after == (2, 2) and skip == ['pD']
+      and lastok and '건너뜀 1(프로필 pD)' in line)
 print(('ok' if ok else 'bad') + ' 계정 목록 ' + ' / '.join(listing) + ' · claude 가 받은 경로 윈도우 꼴 ' + str(winpath)
-      + ' · 적은 목록 파일 ' + str(skip_ok)
-      + ' · 세션 · 사람 메시지 적기 전 ' + str(before) + ' → 뒤 ' + str(after) + '(3,3 → 2,2 여야) · 보고서 줄: ' + line
-      + ('' if r.returncode == 0 else ' · bash rc ' + str(r.returncode) + ' ' + r.stderr[-300:]))
+      + ' · 세션 · 사람 메시지 처음 ' + str(before) + ' → 임시 목록 뒤 ' + str(mid) + '(1,1 이어야, 임시 ' + ','.join(pend) + ')'
+      + ' → 답(pD) 뒤 ' + str(after) + '(2,2 이어야, 목록 ' + ','.join(skip) + ') · 마지막 대화 ' + ' / '.join(last)
+      + ' · 보고서 줄: ' + line + ('' if rcs == [0, 0, 0, 0] else ' · bash rc ' + str(rcs) + ' ' + (r1.stderr + r2.stderr + r3.stderr + r4.stderr)[-300:]))
 '@)
             $env:AGENT_HOME = Join-Path $Root 'unit'
-            try { $r = Invoke-Py @($unit, (Join-Path $Src 'tools'), (Join-Path $Root 'kitskip'), $gb) 90 } finally { Set-Env 'AGENT_HOME' '' }
+            try { $r = Invoke-Py @($unit, (Join-Path $Src 'tools'), (Join-Path $Root 'kitskip'), $gb, (Join-Path $Here 'global.md')) 120 } finally { Set-Env 'AGENT_HOME' '' }
             $o = ([string]$r.Out).Trim()
             if ($r.Code -ne 0 -or $o -notmatch '^ok ') { Fail ($o + ' ' + (Get-Tail $r.Err 3)) } else { Pass $o }
         }
