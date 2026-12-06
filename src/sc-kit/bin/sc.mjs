@@ -31,6 +31,7 @@ import { checkRequest, cmdHash, decisionOk, readKey, saidOf, showHidden, signed,
 import { addSecret, findSecret, findPii, MAX_NOTICE, MAX_DETAIL } from '../bot/lib/text.mjs';
 import { todoGaps, sendAwayOf, TODO_SHAPE, userOnlyGap, pastBtn } from '../bot/lib/todo.mjs';
 import { stepsGap, stepsOkProblem } from '../bot/lib/steps.mjs';
+import { tabListed, ORCA_BIN } from '../bot/lib/orca.mjs';
 import { checkImage, imageType, sha256, MAX_IMAGE, MAX_IMAGES } from '../bot/lib/image.mjs';
 import { allowOf, checkChoices, checkVoice, guideFor, jargonOf, missingTargets, needsAnswer, slackSendOf, SLACK_SEND_ERR, splitDetail, targetsOf, userShareOf } from '../bot/lib/voice.mjs';
 import { LONG_SENTENCE, longSentences } from '../bot/lib/tidy.mjs';
@@ -207,6 +208,28 @@ function stepsGate(text, what, opts) {
   if (g) fail(`${what}: ${g}`);
 }
 // --steps-ok "<까닭>": 100자 안 한 줄, 비밀값 · 개인정보 꼴 없이
+// 답 · 승인을 이 탭으로 받는 명령(ask · take · say --question)은 이 탭 번호가 지금 Orca 목록에 있어야 냄(지휘자 12-06).
+//   연결이 끊겼다 이어지면 Orca 는 탭에 새 번호를 주는데 세션은 옛 번호를 들고 있어, 봇이 그 탭을 닫힌 탭으로 보고 승인 · 답을 못 전함
+//   (12-06 설치 승인 a943c91c3a 가 그렇게 사라짐). 목록을 못 읽을 때도 줄을 못 전하니 실패.
+//   탭 번호가 없으면 안 봄(그 질문의 답은 처음부터 지휘자에게 감). ask up 은 지휘자 탭이 요청한 탭(other)을 봄.
+//   Orca 명령은 봇과 같은 것: SC_ORCA_BIN, 없으면 설치 때 적은 state/orca-path(Orca 를 다른 곳에 깐 맥 · 윈도우, 작업 끝 검토 12-06)
+function orcaBin() {
+  if (process.env.SC_ORCA_BIN) return ORCA_BIN;
+  try {
+    const o = readFileSync(join(STATE(), 'orca-path'), 'utf8').trim();
+    if (o && existsSync(o)) return o;
+  } catch {}
+  return ORCA_BIN;
+}
+async function liveTab(what, other = '') {
+  const tab = other || process.env.ORCA_TERMINAL_HANDLE || '';
+  if (!tab) return;
+  const r = await tabListed(tab, { bin: orcaBin() });
+  if (r.ok) return;
+  if (other && r.state !== 'error') fail(`${what}: 요청한 탭(${tab.slice(0, 14)}…)이 지금 Orca 목록에 없어요(연결이 끊겼다 이어지며 탭 번호가 바뀌었을 수 있음). 카드로 올려도 승인 줄이 그 탭에 가지 않아 올리지 않았어요. 그 세션에 탭 다시 열기(같은 대화로 claude --resume)를 하고 승인 요청을 다시 내게 해 주세요`);
+  if (r.state === 'error') fail(`${what}: 이 탭에 답을 전할 수 있는지 몰라요(${String(r.why || 'Orca 탭 목록을 읽지 못함').trim().slice(0, 120)}). 아무것도 올리지 않았어요. Orca 가 켜져 있는지 보고 다시 내 주세요`);
+  fail(`${what}: 이 탭 번호(${tab.slice(0, 14)}…)가 Orca 목록에 없어요. 연결이 끊겼다 이어지며 탭 번호가 바뀌었을 수 있고, 이대로 내면 승인 · 답이 이 탭에 오지 못해요. 아무것도 올리지 않았어요. 지휘자에게 이 탭 다시 열기(같은 대화로 claude --resume)를 부탁하세요(지휘자 탭이면 사용자에게)`);
+}
 function stepsOkOf(args) {
   const v = opt(args, '--steps-ok');
   if (v === undefined) return '';
@@ -316,6 +339,7 @@ async function say(ts, args) {
   const images = await takeImages(id, opts(args, '--image'), sort);
   ensureDirs();
   const file = join(P.outbox(), `${Date.now()}-${id}.json`);
+  if (sort === 'question') await liveTab('질문');
   if (sort !== 'progress' && sort !== 'note' || COND) stepsOkSaid(sort === 'result' ? '결과 글' : sort === 'question' ? '질문' : '글', stepsOk);
   writeJson(file, { id, kind: 'say', sort, thread: ts, body, ...(images ? { images } : {}), ...(args.includes('--no-buttons') ? { buttons: false } : {}), ...(choices ? { choices } : {}), ...(sort === 'question' && args.includes('--user-share') ? { userShare: true } : {}), ...(stepsOk ? { stepsOk } : {}), ...topic, ...sidOf(), tab: process.env.ORCA_TERMINAL_HANDLE || '', cwd: process.cwd(), created: Date.now() });
   const r = await waitItem(id, () => readJson(join(P.outboxDone(), `${id}.json`)) || readJson(join(P.outboxFailed(), `${id}.json`)) || (readJson(file)?.held ? { held: true } : null));
@@ -469,6 +493,7 @@ async function askUp(rid) {
   const q = readJson(join(P.requests(), `${rid}.json`));
   if (!q || q.status !== 'pending') fail(`승인 요청 ${rid} 은 열려 있지 않음(이미 끝났거나 없는 번호)`);
   if (q.cardTs) fail(`승인 요청 ${rid} 은 이미 카드로 올라가 있어요`);
+  await liveTab('카드로 올리기', q.tab || '');
   ensureDirs();
   const id = newId();
   writeJson(join(P.outbox(), `${Date.now()}-${id}.json`), { id, kind: 'askup', rid, tab, created: Date.now(), ...sidOf() });
@@ -548,6 +573,7 @@ async function ask(ts, args) {
     if (j.length) fail(`--what 에 ${j[0].what} 「${j[0].hit}」이 있어요. 무엇을 승인하는지 쉬운 말 한 줄로 쓰고, 명령 · 경로는 --cmd · 설명의 「## 자세한 내용」 아래로 옮겨 주세요`);
     if (detail) voice(detail, '승인', '설명', { first: false, allow });
   }
+  await liveTab('승인 요청');
   stepsOkSaid('승인 설명', stepsOk, '승인 요청 기록 · 봇 기록');
   const now = Date.now();
   const q = { id: newId(), status: 'pending', thread: fresh ? '' : ts, ...(fresh ? { newThread: true } : {}), tab, what: what || '', created: now, expires: now + ttl * 60000, detail, ...topicOf(args), ...sidOf(), ...(replaces ? { replaces } : {}), ...(stepsOk ? { stepsOk } : {}) };
@@ -672,6 +698,7 @@ async function take(ts, args = []) {
   const topic = topicOf(args);
   const tab = process.env.ORCA_TERMINAL_HANDLE || '';
   if (!tab) fail('Orca 탭 안의 세션에서만 맡을 수 있음(ORCA_TERMINAL_HANDLE 없음)');
+  await liveTab('맡기');
   ensureDirs();
   const id = newId();
   writeJson(join(P.outbox(), `${Date.now()}-${id}.json`), { id, kind: 'take', thread: ts, tab, ...topic, ...sidOf(), cwd: process.cwd(), created: Date.now() });

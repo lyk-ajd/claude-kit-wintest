@@ -7,6 +7,7 @@ goal.test.mjs
 guard.test.mjs
 guard-key.test.mjs
 incoming.test.mjs
+livetab.test.mjs
 notice.test.mjs
 outgoing.test.mjs
 perm.test.mjs

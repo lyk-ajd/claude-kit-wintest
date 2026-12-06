@@ -158,6 +158,14 @@ async function list(bin) {
 //   · dialog(허용 · 질문 창) · none(입력 칸도 창도 못 알아봄, screen 에 그 화면 아래 줄) · many(어느 탭인지 모름) · error(Orca 목록 실패)
 const SCREEN_STATE = { typing: 'input', dialog: 'dialog', unknown: 'none' };
 const WAIT_WHY = { input: '탭 입력 칸에 쓰던 글이 있음', dialog: '탭에 허용 창 · 질문 창이 떠 있음', none: '탭 화면을 알아보지 못함(입력 칸도 창도 아님)' };
+// 이 탭 번호가 지금 Orca 목록에 있는지(sc 가 답 · 승인을 받을 탭을 적기 전에, 지휘자 12-06).
+//   돌려주는 것: { ok: true } · { ok: false, state: 'closed' }(목록에 없음) · { ok: false, state: 'error', why }(목록을 못 읽음)
+export async function tabListed(handle, { bin = ORCA_BIN } = {}) {
+  const { terms, why } = await list(bin);
+  if (!terms) return { ok: false, state: 'error', why };
+  return terms.some((x) => x.handle === handle) ? { ok: true } : { ok: false, state: 'closed', why: '' };
+}
+
 export async function findTab({ handle = '', worktree = '', title = '', bin = ORCA_BIN } = {}) {
   const { terms, why } = await list(bin);
   if (!terms) return { tab: null, why, busy: true, state: 'error' };
