@@ -1,0 +1,10 @@
+# whisper.cpp 가 쓰는 C++ 런타임 꾸러미. PyPI 의 윈도우용(파이썬 3.12 ~ 3.15, amd64 · arm64) 바퀴 파일 해시. 이 목록에 없는 파일은 깔지 않는다(pip --require-hashes).
+msvc-runtime==14.51.36231 \
+    --hash=sha256:89f70d1a37bb64164cdb09d02dd82d6b1400e1310be2995b4ed5a9f23efe2222 \
+    --hash=sha256:348e6adaa9a9e3b41fcd6e7bf2990da266d8f5bc6a1aaed9dab201c2c0f2d748 \
+    --hash=sha256:f3c3ac4f733a774f6ae209567e533bfde6f72dc1c10977733bfe09ce01e5b624 \
+    --hash=sha256:52f9fd6e089eac9d72607d3ac4ffebcd5f0d6f940fca83db8a9c12ca11b1c26c \
+    --hash=sha256:55a017355394fa78f87dbab6967cf2131398671ca0a77f8c97dadfc6c6f3de38 \
+    --hash=sha256:5def206b61611097a03a64a3c2f8e0fa7e78e5e57ccd310fc1c83c8e2b75cafa \
+    --hash=sha256:41060d877f76a259700d7f96f673c0873109a01d4e68c6712c48146b81772c61 \
+    --hash=sha256:b47f05e71b681ac5f92dd4b940797afa3e6407cc872016c24adc881938b77ca2

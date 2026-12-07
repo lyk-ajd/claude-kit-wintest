@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 아이폰일 때만(state/iphone 이 있을 때 install.sh 가 등록): 1분마다 iCloud 로 온 음성 메모를 state/vm-stage 로 복사만 한다.
+     음성 메모 폴더는 macOS 가 막아 두므로 전체 디스크 접근 권한을 받는 전용 실행 파일(bin/voice-archive-vmcopy, lib/vm-copy.c)이 직접 돈다.
+     그 파일은 다른 프로그램을 실행하지 않고 인자도 받지 않으며, install.sh 가 hardened runtime 으로 서명한다(코드 끼워 넣기 막음). 옮기기 · 받아쓰기는 process 예약(run.sh)이 권한 없이 한다. -->
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.user.agents.voice-archive.voicememo</string>
+  <key>ProgramArguments</key><array><string>__VMCOPY__</string></array>
+  <key>StartInterval</key><integer>60</integer>
+  <key>LowPriorityIO</key><true/>
+  <key>Nice</key><integer>10</integer>
+</dict></plist>

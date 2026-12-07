@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 매일 08:30 내 할 일 리포트 (rclone 원격이 없으면 run.sh 가 아무것도 안 하고 끝남. 잠자기 중이었으면 깨어난 뒤 실행) -->
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.user.agents.voice-archive.morning</string>
+  <key>ProgramArguments</key><array><string>/bin/zsh</string><string>__AGENT_HOME__/run.sh</string><string>morning</string></array>
+  <key>EnvironmentVariables</key><dict><key>AGENT_HOME</key><string>__AGENT_HOME__</string></dict>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>30</integer></dict>
+  <key>LowPriorityIO</key><true/>
+  <key>Nice</key><integer>10</integer>
+</dict></plist>

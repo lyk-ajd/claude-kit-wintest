@@ -1,0 +1,408 @@
+<!doctype html>
+<!-- 업무 비서 화면(윈도우). 자료는 web.py 의 /api 로만 받고, 받은 글은 모두 글자로 넣는다(받아쓰기 내용이 태그 · 스크립트로 해석되지 않게). -->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>업무 비서</title>
+<style nonce="__NONCE__">
+:root { --bg:#f6f7f9; --panel:#fff; --soft:#f0f2f5; --line:#e2e6eb; --ink:#1f2429; --text:#353a3f; --muted:#6e757c; --accent:#2f6be0; --accent-soft:#e8f0fe;
+  --red:#d33a2f; --orange:#c96a00; --green:#1f8a4c; --purple:#7a4fd0; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root { --bg:#111418; --panel:#1a1e24; --soft:#222831; --line:#2e353e; --ink:#eceff3; --text:#d5dae0; --muted:#9ba4ae; --accent:#86acf6;
+  --accent-soft:#24344f; --red:#ff8a80; --orange:#ffb35c; --green:#6ad19a; --purple:#b79bf5; color-scheme: dark; } }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font: 15px/1.6 "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; word-break: keep-all; overflow-wrap: break-word;
+  display: grid; grid-template-columns: 188px minmax(0, 1fr); }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { background: none; border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px; cursor: pointer; background: var(--panel); }
+button:hover { border-color: var(--accent); } button:disabled { opacity: .45; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; } @media (prefers-color-scheme: dark) { button.primary { color: #10151c; } }
+button.plain { border: 0; background: none; padding: 2px 6px; } button.plain:hover { background: var(--soft); }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+input[type=text], input[type=date], textarea, select { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; min-width: 0; }
+nav { border-right: 1px solid var(--line); background: var(--panel); padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; height: 100vh; }
+nav h1 { font-size: 16px; margin: 0 8px 12px; color: var(--ink); }
+nav button.tab { border: 0; text-align: left; padding: 7px 10px; border-radius: 8px; display: flex; justify-content: space-between; background: none; }
+nav button.tab[aria-selected=true] { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+nav .badge { color: var(--muted); font-variant-numeric: tabular-nums; } nav .badge.hot { color: var(--red); font-weight: 700; }
+#status { margin-top: auto; font-size: 12.5px; color: var(--muted); display: grid; gap: 4px; padding: 10px 8px 0; border-top: 1px solid var(--line); }
+#status .bad { color: var(--orange); }
+main { min-width: 0; height: 100vh; overflow: auto; }
+.two { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); height: 100vh; } .two > .list { overflow: auto; border-right: 1px solid var(--line); } .two > .detail { overflow: auto; }
+.page { max-width: 900px; margin: 0 auto; padding: 22px 24px 60px; } .detail .page { margin: 0; }
+h2 { color: var(--ink); font-size: 21px; line-height: 1.4; margin: 0 0 6px; } h3 { color: var(--ink); font-size: 16px; margin: 22px 0 6px; } h4 { color: var(--ink); font-size: 15px; margin: 16px 0 4px; }
+.muted { color: var(--muted); } .small { font-size: 13px; }
+.rowline { margin: 5px 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.chip { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 0 9px; font-size: 12.5px; line-height: 22px; background: var(--soft); white-space: nowrap; }
+.chip.red { color: var(--red); } .chip.orange { color: var(--orange); } .chip.green { color: var(--green); } .chip.purple { color: var(--purple); } button.chip { cursor: pointer; }
+.group { display: flex; gap: 8px; align-items: baseline; margin: 20px 0 4px; padding-bottom: 4px; border-bottom: 1px solid var(--line); } .group b { color: var(--ink); } .group.late b { color: var(--red); } .group span:last-child { margin-left: auto; }
+.todo { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 6px; padding: 7px 4px; border-bottom: 1px solid var(--line); align-items: start; }
+.todo[draggable=true] { cursor: grab; } .todo.over { box-shadow: inset 0 2px 0 var(--accent); } .todo.done .t { color: var(--muted); text-decoration: line-through; }
+.todo .box { width: 20px; height: 20px; padding: 0; border-radius: 6px; margin-top: 2px; line-height: 16px; text-align: center; } .todo .t { color: var(--ink); cursor: pointer; } .todo .sub { font-size: 13px; color: var(--muted); }
+.ev { display: block; width: 100%; text-align: left; font-size: 13px; margin-top: 3px; padding: 3px 8px; border-radius: 8px; }
+.item { display: block; width: 100%; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; text-align: left; padding: 9px 14px; background: none; } .item[aria-selected=true] { background: var(--accent-soft); } .item b { color: var(--ink); font-weight: 600; display: block; }
+.day { padding: 12px 14px 4px; font-size: 13px; color: var(--muted); font-weight: 600; } .hit { display: block; width: 100%; text-align: left; border: 0; background: none; font-size: 13px; padding: 2px 14px 2px 26px; color: var(--muted); } .hit i { color: var(--accent); font-style: normal; margin-right: 6px; }
+.search { position: sticky; top: 0; background: var(--bg); padding: 12px; border-bottom: 1px solid var(--line); z-index: 2; } .search input { width: 100%; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; margin: 14px 0 4px; } .seg button { border: 0; border-radius: 0; } .seg button[aria-selected=true] { background: var(--accent-soft); font-weight: 600; }
+.utt { display: grid; grid-template-columns: 62px 92px minmax(0, 1fr); gap: 8px; width: 100%; text-align: left; border: 0; background: none; padding: 4px 6px; border-radius: 6px; } .utt:hover, .utt.now { background: var(--soft); } .utt.now { box-shadow: inset 3px 0 0 var(--accent); } .utt.sus { opacity: .55; }
+.utt .ts, .ts { color: var(--accent); font-variant-numeric: tabular-nums; font-size: 13px; } .utt b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frag { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 8px; padding: 4px 0; } button.link { border: 0; background: none; padding: 0; color: var(--accent); text-align: left; } button.link:hover { text-decoration: underline; }
+.player { position: sticky; bottom: 0; background: var(--panel); border-top: 1px solid var(--line); padding: 8px 24px; display: flex; gap: 10px; align-items: center; } .player audio { flex: 1; min-width: 0; height: 36px; }
+.md table { border-collapse: collapse; width: 100%; margin: 8px 0; } .md td, .md th { border: 1px solid var(--line); padding: 5px 9px; vertical-align: top; text-align: left; } .md .tbl { overflow-x: auto; } .md p { margin: 6px 0; } .md ul, .md ol { margin: 4px 0; padding-left: 1.3em; } .md blockquote { margin: 6px 0; padding: 2px 12px; border-left: 3px solid var(--line); color: var(--muted); } .md pre { background: var(--soft); padding: 10px; border-radius: 8px; overflow-x: auto; } .md code { background: var(--soft); border-radius: 4px; padding: 0 4px; }
+.qa { margin: 0 0 22px; } .qa .q { background: var(--accent-soft); border-radius: 12px; padding: 8px 14px; color: var(--ink); white-space: pre-wrap; } .qa .a { padding: 8px 4px; }
+.ask { position: sticky; bottom: 0; background: var(--bg); padding: 12px 0 18px; } .ask textarea { width: 100%; min-height: 76px; resize: vertical; }
+#toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); background: var(--ink); color: var(--panel); padding: 8px 16px; border-radius: 10px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; max-width: 90vw; } #toast.on { opacity: 1; }
+dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); width: min(520px, calc(100vw - 32px)); padding: 20px; } dialog::backdrop { background: rgba(0,0,0,.35); } dialog .end { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; } dialog label { display: grid; gap: 4px; margin: 10px 0; }
+.empty { text-align: center; color: var(--muted); padding: 70px 20px; } [hidden] { display: none !important; }
+@media (max-width: 820px) { body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); } nav { flex-direction: row; flex-wrap: wrap; height: auto; position: static; border-right: 0; border-bottom: 1px solid var(--line); } nav h1 { display: none; } #status { margin: 0; border: 0; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 12px; } main { height: auto; } .two { grid-template-columns: 1fr; height: auto; } .two > .list { max-height: 40vh; } .page { padding: 16px; } .utt { grid-template-columns: 52px minmax(0, 1fr); } .utt .x { grid-column: 1 / -1; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<nav aria-label="메뉴">
+  <h1>업무 비서</h1>
+  <button class="tab" data-tab="todo">할 일 <span class="badge" id="b-todo"></span></button>
+  <button class="tab" data-tab="rec">기록 <span class="badge" id="b-rec"></span></button>
+  <button class="tab" data-tab="flow">흐름 <span class="badge" id="b-flow"></span></button>
+  <button class="tab" data-tab="rep">리포트</button>
+  <button class="tab" data-tab="ask">물어보기</button>
+  <div id="status" aria-live="polite"></div>
+</nav>
+<main id="main"></main>
+<div id="toast" role="status"></div>
+<dialog id="dlg"></dialog>
+<script nonce="__NONCE__">
+'use strict'
+// 주소의 # 뒤(#k=…)는 한 번짜리 표. 열쇠로 바꿔 이 탭에만 두고 주소에서는 지운다
+let TOKEN = '', okAt = 0
+try { TOKEN = sessionStorage.getItem('va-token') || '' } catch (e) {}
+const mt = location.hash.match(/k=([0-9a-f.]+)/)
+if (mt) history.replaceState(null, '', location.pathname)
+const entered = !mt ? Promise.resolve() : (async () => {
+  const r = await fetch('/api/enter', { method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticket: mt[1] }) })
+  const j = await r.json().catch(() => ({}))
+  if (j.token) { TOKEN = j.token; try { sessionStorage.setItem('va-token', TOKEN) } catch (e) {} }
+})().catch(() => {})
+// 열쇠를 보내기 전에 상대가 진짜 서버인지: 서버가 꺼진 사이 다른 프로그램 · 다른 사용자가 이 포트를 잡았을 수 있다
+async function prove() {
+  const n = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('')
+  const e = new TextEncoder()
+  const j = await (await fetch('/api/ping?n=' + n, { redirect: 'error' })).json()
+  const key = await crypto.subtle.importKey('raw', e.encode(TOKEN), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const want = [...new Uint8Array(await crypto.subtle.sign('HMAC', key, e.encode('ping:' + location.host + ':' + n)))].map(b => b.toString(16).padStart(2, '0')).join('')
+  return j.proof === want
+}
+const $ = s => document.querySelector(s)
+const S = { tab: 'todo', rec: null, flow: null, rep: null, q: '', detail: false, showDone: false, view: '회의록', follow: true, rate: 1, records: [], todos: null }
+
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag)
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v)
+    else if (k === 'class') el.className = v
+    else el.setAttribute(k, v === true ? '' : v)
+  }
+  for (const c of kids.flat(9)) if (c !== null && c !== undefined && c !== false) el.append(c.nodeType ? c : String(c))
+  return el
+}
+async function api(path, body) {
+  await entered
+  if (Date.now() - okAt > 5000 && !(TOKEN && await prove().catch(() => false))) { okAt = 0; throw new Error('시작 메뉴의 업무 비서로 다시 열어 주세요') }
+  const r = await fetch(path, body === undefined ? { redirect: 'error', headers: { 'X-VA-Token': TOKEN } } : { method: 'POST', redirect: 'error', headers: { 'X-VA-Token': TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(j.error || ('오류 ' + r.status))
+  okAt = Date.now()
+  return j
+}
+const enc = encodeURIComponent
+let toastT
+function toast(m) { if (!m) return; const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 3600) }
+async function run(fn) { try { const r = await fn(); if (r && r.msg) toast(r.msg); return r } catch (e) { toast(e.message) } }
+async function copy(text) { try { await navigator.clipboard.writeText(text) } catch (e) { const a = h('textarea', {}, text); document.body.append(a); a.select(); document.execCommand('copy'); a.remove() } toast('복사했어요') }
+const pad = n => String(n).padStart(2, '0')
+const iso = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+const today = () => iso(new Date())
+const plus = n => { const d = new Date(); d.setDate(d.getDate() + n); return iso(d) }
+const WD = '일월화수목금토'
+function dayName(s) { const d = new Date(s + 'T00:00:00'); return isNaN(d) ? s : (d.getMonth() + 1) + '월 ' + d.getDate() + '일 (' + WD[d.getDay()] + ')' }
+function dayHead(s) { return s === today() ? '오늘' : s === plus(-1) ? '어제' : dayName(s) }
+const daysTo = s => Math.round((new Date(s + 'T00:00:00') - new Date(today() + 'T00:00:00')) / 864e5)
+function ago(t, now) { if (!t) return '기록 없음'; const s = Math.max(0, now - t); return s < 60 ? Math.floor(s) + '초 전' : s < 3600 ? Math.floor(s / 60) + '분 전' : s < 86400 ? Math.floor(s / 3600) + '시간 전' : Math.floor(s / 86400) + '일 전' }
+const sec = ts => { const p = String(ts || '').split(':').map(Number); return p.length === 2 ? p[0] * 60 + p[1] : p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : null }
+const clock = t => { t = Math.floor(t); const H = Math.floor(t / 3600), M = Math.floor(t % 3600 / 60), s = t % 60; return H ? H + ':' + pad(M) + ':' + pad(s) : pad(M) + ':' + pad(s) }
+
+// ── 마크다운(글자로만 넣음) ────────────────────────────────
+function inline(text, rec) {
+  const out = []
+  const re = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|`?(records\/[^\s`()\]]+?\.md)`?((?:[\s,·]*`?\(?\d{1,2}:\d\d(?::\d\d)?\)?`?)*)|\*\*([^*]+)\*\*|`([^`]+)`|(?<![\d:])(\d{1,2}:\d\d(?::\d\d)?)(?![\d:])/g
+  text = text.replace(/<!--.*?-->/g, '')
+  let last = 0, m
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index))
+    last = re.lastIndex
+    if (m[1]) {
+      const isRec = m[1].startsWith('records/') || /^\d{4}-\d\d-\d\d-\d{4}/.test(m[1]), id = m[1].split('/').pop().replace(/\.md$/, '')
+      const label = m[2] || (S.records.find(r => r.id === id) || {}).title || id
+      out.push(isRec ? h('button', { class: 'link', onclick: () => openRecord(id) }, label) : m[1].startsWith('flows/') ? h('button', { class: 'link', onclick: () => openFlow(id) }, label) : label)
+    } else if (m[3]) {
+      const id = m[3].split('/').pop().replace(/\.md$/, ''), ts = (m[4] || '').match(/\d{1,2}:\d\d(?::\d\d)?/g) || [], title = (S.records.find(r => r.id === id) || {}).title || id
+      out.push(h('button', { class: 'link', onclick: () => openRecord(id, ts[0]) }, title + (ts[0] ? ' · ' + ts[0] : '')))
+      ts.slice(1).forEach(t => out.push(', ', h('button', { class: 'link', onclick: () => openRecord(id, t) }, t)))
+    } else if (m[5]) out.push(h('b', {}, m[5]))
+    else if (m[6]) out.push(h('code', {}, m[6]))
+    else out.push(rec ? h('button', { class: 'link', onclick: () => seek(sec(m[7])) }, m[7]) : m[7])
+  }
+  if (last < text.length) out.push(text.slice(last))
+  return out
+}
+function md(text, rec) {
+  const root = h('div', { class: 'md' }), L = String(text || '').split('\n')
+  let i = 0, list = null
+  const add = el => { list = null; root.append(el) }
+  while (i < L.length) {
+    const l = L[i].trim()
+    if (l.startsWith('```')) { const c = []; i++; while (i < L.length && !L[i].trim().startsWith('```')) c.push(L[i++]); i++; add(h('pre', {}, c.join('\n'))); continue }
+    if (l.startsWith('|')) {
+      const rows = []
+      while (i < L.length && L[i].trim().startsWith('|')) { const r = L[i++].trim(); if (!/^\|[\s:\-|]+\|$/.test(r)) rows.push(r.split('|').slice(1, -1).map(x => x.trim())) }
+      add(h('div', { class: 'tbl' }, h('table', {}, rows.map((r, n) => h('tr', {}, r.map(c => h(n ? 'td' : 'th', {}, inline(c, rec)))))))); continue
+    }
+    let m
+    if (!l) list = null
+    else if ((m = l.match(/^(#{1,4}) (.*)$/))) add(h(m[1].length <= 2 ? 'h3' : 'h4', {}, inline(m[2], rec)))
+    else if (l === '---' || l === '***') add(h('hr'))
+    else if ((m = l.match(/^(?:[-*]|\d+[.)]) (.*)$/))) {
+      const ol = /^\d/.test(l)
+      if (!list || list.tagName !== (ol ? 'OL' : 'UL')) { list = h(ol ? 'ol' : 'ul'); root.append(list) }
+      const indent = Math.floor((L[i].match(/^ */)[0].length) / 2), li = h('li', {}, inline(m[1].replace(/^\[ \] /, '☐ ').replace(/^\[[xX]\] /, '☑ '), rec))
+      if (indent) li.style.marginLeft = (indent * 18) + 'px'
+      list.append(li)
+    } else if (l.startsWith('>')) add(h('blockquote', {}, inline(l.replace(/^> ?/, ''), rec)))
+    else add(h('p', {}, inline(l, rec)))
+    i++
+  }
+  return root
+}
+
+// ── 할 일 ────────────────────────────────────────────────
+function groups(open) {
+  const g = [], by = {}
+  for (const t of open) {
+    const n = t.due ? daysTo(t.due) : null
+    const k = t.due === null ? 'z' : n < 0 ? '0' : t.due
+    if (!by[k]) g.push(by[k] = { k, late: n !== null && n < 0, title: t.due === null ? '기한 없음' : n < 0 ? '기한 지남' : n === 0 ? '오늘' : n === 1 ? '내일' : dayName(t.due), sub: n !== null && n > 1 ? n + '일 뒤' : n === 0 || n === 1 ? dayName(t.due) : '', items: [] })
+    by[k].items.push(t)
+  }
+  return g.sort((a, b) => a.k < b.k ? -1 : 1)
+}
+async function todoPost(b) { const r = await run(() => api('/api/todo', b)); await load('todo'); poll(); return r }
+function todoRow(t, group) {
+  const n = t.due && !t.done ? daysTo(t.due) : null
+  const sub = [t.project, t.requested_by && '요청 ' + t.requested_by, t.mentions > 1 && '언급 ' + t.mentions + '번', t.guess && '담당 추정', t.done && t.done_at && '✅ ' + t.done_at, t.canceled && '취소', t.auto && '자동 완료'].filter(Boolean)
+  const row = h('div', { class: 'todo' + (t.done ? ' done' : ''), draggable: !!group },
+    h('button', { class: 'box', title: t.done ? '다시 열기' : '끝냄', 'aria-label': (t.done ? '다시 열기: ' : '끝냄: ') + t.text, onclick: () => todoPost(t.done ? { op: 'reopen', id: t.id, raw: t.raw, text: t.text, due: t.due || t.state_due } : { op: 'done', id: t.id, raw: t.raw }) }, t.done ? '✓' : ''),
+    h('div', {}, h('span', { class: 't', role: 'button', tabindex: 0, onclick: () => todoInfo(t), onkeydown: e => { if (e.key === 'Enter') todoInfo(t) } }, t.text), t.priority === '높음' && !t.done ? h('span', { class: 'chip red' }, '높음') : null,
+      sub.length ? h('div', { class: 'sub' }, sub.join(' · ')) : null, S.detail && !t.done ? evs(t) : null),
+    h('div', { class: 'rowline' }, t.done ? null : h('button', { class: 'plain small', title: '기한 바꾸기', onclick: () => dueDlg(t) }, t.due ? (n < 0 ? -n + '일 지남' : n === 0 ? '오늘' : n === 1 ? '내일' : t.due.slice(5).replace('-', '/')) : '기한')))
+  if (group) {
+    row.addEventListener('dragstart', e => { e.dataTransfer.setData('text/plain', t.id); e.dataTransfer.effectAllowed = 'move' })
+    row.addEventListener('dragover', e => { e.preventDefault(); row.classList.add('over') })
+    row.addEventListener('dragleave', () => row.classList.remove('over'))
+    row.addEventListener('drop', e => {
+      e.preventDefault(); row.classList.remove('over')
+      const from = e.dataTransfer.getData('text/plain'), g = group.map(x => x.id)
+      if (!g.includes(from) || from === t.id) return
+      const ng = g.filter(x => x !== from); ng.splice(ng.indexOf(t.id), 0, from)
+      const all = S.todos.open.map(x => x.id), slots = all.map((x, i) => g.includes(x) ? i : -1).filter(i => i >= 0)
+      slots.forEach((i, k) => { all[i] = ng[k] })
+      todoPost({ op: 'order', ids: all })
+    })
+  }
+  return row
+}
+function evs(t) { return t.evidence.map(e => h('button', { class: 'ev', title: '이 회의의 이 시각부터 듣기', onclick: () => { $('#dlg').close(); openRecord(e.id, e.ts) } }, '▶ ' + e.title + (e.ts ? ' · ' + e.ts : ''), e.quote ? h('div', { class: 'muted' }, '“' + e.quote + '”') : null)) }
+function dlg(...kids) { const d = $('#dlg'); d.replaceChildren(...kids.flat(9).filter(Boolean)); d.showModal(); return d }
+const close = () => $('#dlg').close()
+function todoInfo(t) {
+  dlg(h('h3', {}, t.text), h('div', { class: 'small muted' }, [t.due && '기한 ' + t.due, t.project, t.type, t.requested_by && '요청 ' + t.requested_by, t.created && '생긴 날 ' + t.created].filter(Boolean).join(' · ')),
+    t.evidence.length ? [h('h4', {}, '근거'), evs(t)] : h('p', { class: 'muted small' }, '직접 적은 할 일이에요'),
+    h('div', { class: 'end' }, h('button', { onclick: () => removeDlg(t) }, '지우기'), h('button', { onclick: () => editDlg(t) }, '고치기'), h('button', { onclick: close }, '닫기')))
+}
+function editDlg(t) {
+  const tx = h('textarea', { rows: 3, 'aria-label': '문구' }, t.text), du = h('input', { type: 'date', value: t.due || '', 'aria-label': '기한' })
+  dlg(h('h3', {}, '할 일 고치기'), h('label', {}, '문구', tx), h('label', {}, '기한 (비우면 없음)', du), h('p', { class: 'small muted' }, '고친 문구 · 기한은 다음 정리 때도 그대로 지켜져요.'),
+    h('div', { class: 'end' }, h('button', { onclick: close }, '취소'), h('button', { class: 'primary', onclick: () => { close(); todoPost({ op: 'update', id: t.id, raw: t.raw, text: tx.value, due: du.value || null }) } }, '저장')))
+}
+function dueDlg(t) {
+  const du = h('input', { type: 'date', value: t.due || '', 'aria-label': '기한' }), set = v => { close(); todoPost({ op: 'update', id: t.id, raw: t.raw, text: t.text, due: v }) }
+  dlg(h('h3', {}, '기한'), h('div', { class: 'small muted' }, t.text), h('div', { class: 'rowline' }, [['오늘', 0], ['내일', 1], ['모레', 2], ['일주일 뒤', 7]].map(([l, n]) => h('button', { onclick: () => set(plus(n)) }, l))), h('label', {}, '날짜', du),
+    h('div', { class: 'end' }, t.due ? h('button', { onclick: () => set(null) }, '기한 없애기') : null, h('button', { onclick: close }, '취소'), h('button', { class: 'primary', onclick: () => set(du.value || null) }, '저장')))
+}
+function removeDlg(t) { dlg(h('h3', {}, '지울까요?'), h('p', {}, t.text), h('p', { class: 'small muted' }, '안 하기로 한 일로 기록돼요(되돌리려면 다시 추가).'), h('div', { class: 'end' }, h('button', { onclick: close }, '아니오'), h('button', { class: 'primary', onclick: () => { close(); todoPost({ op: 'remove', id: t.id, raw: t.raw }) } }, '예, 지우기'))) }
+function drawTodo() {
+  const d = S.todos; if (!d) return
+  const tx = h('input', { type: 'text', id: 'newtodo', placeholder: '할 일 추가', 'aria-label': '할 일 추가' }), du = h('input', { type: 'date', 'aria-label': '기한' })
+  const add = () => { const v = tx.value.trim(), d2 = du.value || null; if (v) { tx.value = ''; todoPost({ op: 'add', text: v, due: d2 }) } }
+  tx.style.flex = '1'; tx.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) add() })
+  $('#main').replaceChildren(h('div', { class: 'page' }, h('div', { class: 'rowline' }, h('h2', {}, '할 일'), h('span', { class: 'muted' }, d.open.length + '개'), d.waiting ? h('span', { class: 'chip orange' }, '저장 기다리는 고침 ' + d.waiting) : null,
+      h('label', { class: 'small' }, h('input', { type: 'checkbox', id: 'detail', checked: S.detail, onchange: e => { S.detail = e.target.checked; api('/api/pref', { detail: S.detail }).catch(() => {}); drawTodo() } }), ' 자세히(근거)')),
+    h('div', { class: 'rowline' }, tx, du, h('button', { class: 'primary', onclick: add }, '추가')),
+    d.open.length || d.done.length ? null : h('div', { class: 'empty' }, '아직 할 일이 없어요. 녹음에서 "제가 할게요" 같은 말이 나오면 여기에 저절로 쌓여요.'),
+    groups(d.open).map(g => [h('div', { class: 'group' + (g.late ? ' late' : '') }, h('b', {}, g.title), h('span', { class: 'muted small' }, g.sub), h('span', { class: 'muted' }, g.items.length)), g.items.map(t => todoRow(t, g.items))]),
+    d.done.length ? [h('div', { class: 'group' }, h('button', { class: 'plain', onclick: () => { S.showDone = !S.showDone; drawTodo() } }, (S.showDone ? '▾' : '▸') + ' 끝난 일 ' + d.done.length)), S.showDone ? d.done.map(t => todoRow(t)) : null] : null))
+}
+
+// ── 기록 ────────────────────────────────────────────────
+let audio = null
+const SRC = { 회의: 'purple', 통화: 'green', 메모: 'orange' }
+function recItem(r) { return h('button', { class: 'item', 'aria-selected': String(S.rec && S.rec.id === r.id), onclick: () => openRecord(r.id) }, h('b', {}, r.title), h('span', { class: 'small muted' }, h('span', { class: 'chip ' + (SRC[r.source] || '') }, r.source), ' ' + r.date.slice(11) + ' · ' + r.duration + ' · ' + r.people, r.sensitive ? h('span', { class: 'chip red' }, '민감') : null), (r.hits || []).map(x => null)) }
+async function drawRec() {
+  const box = h('input', { type: 'text', value: S.q, placeholder: '제목 · 요약 · 전문에서 찾기', 'aria-label': '기록 찾기' }), list = h('div')
+  let t
+  box.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { S.q = box.value; fill() }, 250) })
+  async function fill() {
+    const rows = await run(() => api('/api/records' + (S.q.trim() ? '?q=' + enc(S.q) : ''))) || []
+    if (!S.q.trim()) S.records = rows
+    list.replaceChildren()
+    if (S.q.trim()) { list.append(h('div', { class: 'day' }, rows.length + '건')); for (const r of rows) list.append(recItem(r), ...r.hits.map(x => h('button', { class: 'hit', onclick: () => openRecord(r.id, x.t) }, h('i', {}, x.t), x.who + ': ' + x.text))) }
+    else { let day = ''; for (const r of rows) { if (r.date.slice(0, 10) !== day) { day = r.date.slice(0, 10); list.append(h('div', { class: 'day' }, dayHead(day))) } list.append(recItem(r)) } }
+    if (!rows.length) list.append(h('div', { class: 'empty' }, S.q ? '찾은 기록이 없어요' : '아직 기록이 없어요'))
+  }
+  S.fillRec = fill
+  $('#main').replaceChildren(h('div', { class: 'two' }, h('div', { class: 'list' }, h('div', { class: 'search' }, box), list), h('div', { class: 'detail', id: 'detail-pane' })))
+  await fill()
+  if (S.rec) drawRecord(); else if (S.records[0]) openRecord(S.records[0].id)
+}
+async function openRecord(id, ts) {
+  const r = await run(() => api('/api/record?id=' + enc(id))); if (!r) return
+  const same = S.rec && S.rec.id === r.id
+  S.rec = r; if (!same) { S.view = r.minutes ? '회의록' : '요약'; audio = null }
+  if (S.tab !== 'rec') { await setTab('rec') } else { drawRecord(); if (S.fillRec) S.fillRec() }
+  if (ts) { S.view = '전문'; drawRecord(); seek(sec(ts)) }
+}
+function seek(t, play = true) { if (t === null || !audio) return; audio.currentTime = Math.max(0, t - 1); if (play) audio.play().catch(() => {}) }
+function renameDlg(r, s) {
+  const nm = h('input', { type: 'text', value: s.name === '미상' ? '' : s.name, 'aria-label': '이름' }), known = [...new Set([...r.speakers.map(x => x.name), ...(r.people || [])].filter(x => x !== '미상' && x !== '나'))]
+  dlg(h('h3', {}, '화자 ' + s.label + ' 이름'), h('p', { class: 'small muted' }, '지금: ' + s.name + ' (' + s.confidence + (s.basis ? ' · ' + s.basis : '') + ')'), nm,
+    h('div', { class: 'rowline' }, ['나', ...known].map(x => h('button', { onclick: () => { nm.value = x } }, x))), h('p', { class: 'small muted' }, '고치면 이 목소리를 배워서 지난 기록까지 바로잡아요.'),
+    h('div', { class: 'end' }, h('button', { onclick: close }, '취소'), h('button', { class: 'primary', onclick: async () => { const name = nm.value.trim(); if (!name) return; close(); const x = await run(() => api('/api/rename', { id: r.id, label: s.label, name })); if (x && x.result !== 'lost') { s.name = name; s.confidence = '확정'; r.names[s.label] = name; drawRecord() } } }, '저장')))
+}
+async function text(kind) { const r = await api('/api/text?id=' + enc(S.rec.id) + '&kind=' + kind); return r }
+function shareDlg() {
+  const r = S.rec, act = (label, fn) => h('button', { class: 'item', onclick: () => { close(); run(fn) } }, label)
+  dlg(h('h3', {}, '공유 · 복사'),
+    r.layout ? [act('Claude 에서 아티팩트로 만들기', async () => { const p = '업무 비서(work-assistant 연결)의 minutes_html 로 기록 ' + r.id + ' 회의록을 받아서, 업무 비서 문서 DS · 회의록 틀대로 만든 그 HTML 을 고치지 말고 그대로 HTML 아티팩트로 만들어 줘. Claude Docs 는 쓰지 마.'; await copy(p); location.href = 'claude://claude.ai/new?q=' + enc(p); return { msg: 'Claude 에 요청을 넣었어요. 안 보이면 입력창에 붙여 넣고 보내세요' } }),
+      act('공유용 파일 만들기 (브라우저로 열림)', () => api('/api/share', { id: r.id }))] : null,
+    act('회의록 복사', async () => copy((await text('minutes')).text)), act('회의록 복사 (전문 포함)', async () => copy((await text('full')).text)),
+    act('회의록 파일로 저장 (.md)', async () => { const x = await text('minutes'), u = URL.createObjectURL(new Blob([x.text], { type: 'text/markdown' })); const a = h('a', { href: u, download: x.name.replace(/[\\/:*?"<>|]/g, ' ') }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000) }),
+    act('전문만 복사', async () => copy((await text('transcript')).text)), h('div', { class: 'end' }, h('button', { onclick: close }, '닫기')))
+}
+function drawRecord() {
+  const r = S.rec, pane = $('#detail-pane'); if (!r || !pane) return
+  const by = Object.fromEntries(r.speakers.map(s => [s.label, s])), nameOf = l => r.names[l] || l
+  const chips = r.main.map(l => h('button', { class: 'chip ' + ({ 확정: 'green', 추정: 'orange' }[by[l].confidence] || ''), title: by[l].confidence + ' · ' + by[l].basis + ' · 눌러서 이름 고치기', onclick: () => renameDlg(r, by[l]) }, l + ' ' + by[l].name))
+  const body = h('div'), views = [...(r.minutes ? ['회의록'] : []), '요약', '전문']
+  const seg = h('div', { class: 'seg', role: 'tablist' }, views.map(v => h('button', { role: 'tab', 'aria-selected': String(S.view === v), onclick: () => { S.view = v; drawRecord() } }, v === '요약' ? '요약 · 항목' : v)))
+  if (S.view === '회의록') body.append(md(r.minutes, r.id))
+  else if (S.view === '요약') {
+    if (r.summary.length) body.append(h('h3', {}, '요약'), h('ul', {}, r.summary.map(x => h('li', {}, x))))
+    for (const k of ['결정', '할 일', '사실', '아이디어', '미결 질문']) {
+      const f = r.fragments.filter(x => x.kind === k); if (!f.length) continue
+      body.append(h('h3', {}, k), ...f.map(x => h('div', { class: 'frag' }, x.ts ? h('button', { class: 'link ts', onclick: () => seek(sec(x.ts)) }, '▶ ' + x.ts) : h('span'), h('div', {}, x.text, ' ', [x.who, x.due && '📅 ' + x.due, x.requested_by && '요청 ' + x.requested_by].filter(Boolean).map(t => h('span', { class: 'small muted' }, t + ' ')), x.mine && x.todo ? h('button', { class: 'chip orange', onclick: () => setTab('todo') }, '내 할 일 ' + x.todo) : null))))
+    }
+    if (!body.children.length) body.append(h('p', { class: 'muted' }, '뽑힌 항목이 없어요'))
+  } else {
+    body.append(h('div', { class: 'rowline small muted' }, '문장을 누르면 그 시각부터 들려요', h('label', {}, h('input', { type: 'checkbox', checked: S.follow, onchange: e => { S.follow = e.target.checked } }), ' 재생 따라가기')))
+    r.utts.forEach((u, i) => body.append(h('button', { class: 'utt' + (u.suspect ? ' sus' : ''), 'data-i': i, title: u.suspect ? '받아쓰기가 의심스러운 구간' : clock(u.s) + ' 부터 듣기', onclick: () => seek(u.s + 1) }, h('span', { class: 'ts' }, clock(u.s)), h('b', {}, nameOf(u.spk)), h('span', { class: 'x' }, u.t))))
+    if (!r.utts.length) body.append(h('p', { class: 'muted' }, '받아쓴 문장이 없어요'))
+  }
+  let player = pane.querySelector('.player')
+  if (!player || player.dataset.id !== r.id) {
+    player = h('div', { class: 'player', 'data-id': r.id })
+    if (r.has_audio) {
+      audio = h('audio', { controls: true, preload: 'metadata', src: '/audio?id=' + enc(r.id) + '&k=' + r.audio_key }); audio.playbackRate = S.rate
+      audio.addEventListener('timeupdate', () => { if (S.view !== '전문') return; let now = -1; r.utts.forEach((u, i) => { if (u.s <= audio.currentTime + .05) now = i }); document.querySelectorAll('.utt.now').forEach(x => x.classList.remove('now')); const el = document.querySelector('.utt[data-i="' + now + '"]'); if (el) { el.classList.add('now'); if (S.follow && !audio.paused) el.scrollIntoView({ block: 'nearest' }) } })
+      player.append(audio, h('select', { 'aria-label': '빠르기', onchange: e => { S.rate = Number(e.target.value); audio.playbackRate = S.rate } }, [.75, 1, 1.25, 1.5, 2].map(x => h('option', { value: x, selected: x === S.rate }, x + '배'))))
+    } else { audio = null; player.append(h('span', { class: 'muted small' }, '원본 음성 없음')) }
+  }
+  pane.replaceChildren(h('div', { class: 'page' }, h('h2', {}, r.title), h('div', { class: 'rowline small muted' }, h('span', { class: 'chip ' + (SRC[r.source] || '') }, r.source), dayHead(r.date.slice(0, 10)) + ' ' + r.date.slice(11) + ' · ' + r.length + (r.kind ? ' · ' + r.kind : ''), r.sensitive ? h('span', { class: 'chip red' }, '민감') : null),
+    h('div', { class: 'rowline' }, r.projects.map(p => h('span', { class: 'chip' }, p)), r.flows.map(f => h('button', { class: 'chip purple', title: '업무 흐름: ' + f, onclick: () => openFlow(f) }, '↗ ' + f))),
+    h('div', { class: 'rowline' }, chips, r.speakers.length > r.main.length ? h('span', { class: 'small muted' }, '외 ' + (r.speakers.length - r.main.length) + '명 (말한 시간 짧음)') : null),
+    h('div', { class: 'rowline' }, h('button', { onclick: shareDlg }, '공유 · 복사'), h('button', { onclick: () => run(() => api('/api/reveal', { id: r.id })) }, '탐색기에서 보기')), seg, body), player)
+}
+
+// ── 흐름 · 리포트 ───────────────────────────────────────
+async function openFlow(name) { S.flow = name; if (S.tab === 'flow') drawFlow(); else setTab('flow') }
+async function drawFlow() {
+  const fs = await run(() => api('/api/flows')) || [], list = h('div', { class: 'list' }), pane = h('div', { class: 'detail' })
+  const row = f => h('button', { class: 'item', 'aria-selected': String(S.flow === f.name || S.flow === f.file), onclick: () => openFlow(f.name) }, h('b', {}, f.name, f.sensitive ? h('span', { class: 'chip red' }, '민감') : null), h('span', { class: 'small muted' }, '기록 ' + f.n + '건 · 마지막 ' + dayHead(f.updated.slice(0, 10))), f.state ? h('div', { class: 'small muted' }, f.state.slice(0, 90)) : null)
+  const live = fs.filter(f => f.status !== '끝남'), done = fs.filter(f => f.status === '끝남')
+  if (live.length) list.append(h('div', { class: 'day' }, '진행 중 ' + live.length), ...live.map(row))
+  if (done.length) list.append(h('div', { class: 'day' }, '끝남 ' + done.length), ...done.map(row))
+  if (!fs.length) list.append(h('div', { class: 'empty' }, '아직 흐름이 없어요. 회의가 쌓이면 일 단위로 묶여요.'))
+  $('#main').replaceChildren(h('div', { class: 'two' }, list, pane))
+  if (!S.flow && fs[0]) S.flow = fs[0].name
+  if (S.flow) { const f = await run(() => api('/api/flow?name=' + enc(S.flow))); if (f) pane.append(h('div', { class: 'page' }, md(f.body))) }
+}
+async function drawRep() {
+  const rs = await run(() => api('/api/reports')) || [], list = h('div', { class: 'list' }), pane = h('div', { class: 'detail' })
+  rs.forEach(x => list.append(h('button', { class: 'item', 'aria-selected': String(S.rep === x.kind + x.date), onclick: () => { S.rep = x.kind + x.date; drawRep() } }, h('b', {}, x.kind + ' 리포트'), h('span', { class: 'small muted' }, dayHead(x.date)))))
+  if (!rs.length) list.append(h('div', { class: 'empty' }, '아직 리포트가 없어요. 아침 8시 30분에 할 일 리포트가 쌓여요.'))
+  $('#main').replaceChildren(h('div', { class: 'two' }, list, pane))
+  const cur = rs.find(x => S.rep === x.kind + x.date) || rs[0]
+  if (cur) { S.rep = cur.kind + cur.date; const t = await run(() => api('/api/report?kind=' + enc(cur.kind) + '&date=' + enc(cur.date))); if (t) pane.append(h('div', { class: 'page' }, md(t.text))) }
+}
+
+// ── 물어보기 ────────────────────────────────────────────
+let askT
+async function drawAsk() {
+  const d = await run(() => api('/api/ask')); if (!d || S.tab !== 'ask') return
+  const keep = $('#askbox') ? $('#askbox').value : (S.askDraft || ''), foc = document.activeElement && document.activeElement.id === 'askbox'
+  const box = h('textarea', { id: 'askbox', placeholder: '예: 지난 회의에서 정한 것과 내 할 일은?  (Enter 보내기 · Shift+Enter 줄바꿈)', 'aria-label': '질문' }); box.value = keep
+  const send = async () => { const q = box.value.trim(); if (!q || d.running) return; box.value = ''; S.askDraft = ''; await run(() => api('/api/ask', { q })); drawAsk() }
+  box.addEventListener('input', () => { S.askDraft = box.value })
+  box.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send() } })
+  const ex = ['이번 주 내 할 일 알려줘', '최근에 정한 결정 중 아직 안 된 것', '어제 회의에서 나온 이야기 정리', '요즘 가장 많이 나온 프로젝트는?']
+  $('#main').replaceChildren(h('div', { class: 'page' },
+    d.history.length ? h('div', { class: 'rowline' }, h('h2', {}, '물어보기'), h('button', { class: 'plain small', disabled: d.running, onclick: async () => { await run(() => api('/api/ask-clear', {})); drawAsk() } }, '대화 지우기')) : h('div', { class: 'empty' }, h('h2', {}, '쌓인 녹음 지식에 물어보세요'), h('p', {}, 'Claude 가 저장소를 읽기만 해서 답하고, 근거 기록을 붙여요. 근거를 누르면 그 기록의 그 시각으로 가요.'), h('div', { class: 'rowline' }, ex.map(e => h('button', { onclick: () => { box.value = e; box.focus() } }, e)))),
+    d.history.map(x => h('div', { class: 'qa' }, h('div', { class: 'q' }, x.q), x.a ? h('div', { class: 'a' }, x.failed ? h('p', { class: 'muted' }, x.a) : md(x.a), h('div', { class: 'rowline small muted' }, h('button', { class: 'plain', onclick: () => copy(x.a) }, '복사'), h('button', { class: 'plain', onclick: () => copy(x.q) }, '질문 복사'), x.seconds ? x.seconds + '초' : null)) : h('p', { class: 'muted' }, '기록을 찾아 읽는 중… ' + Math.max(0, Math.floor(Date.now() / 1000 - x.at)) + '초'))),
+    h('div', { class: 'ask' }, box, h('div', { class: 'rowline' }, d.running ? h('button', { onclick: () => run(() => api('/api/ask-stop', {})) }, '멈추기') : h('button', { class: 'primary', onclick: send }, '보내기'), h('span', { class: 'small muted' }, d.engine)))))
+  if (foc) box.focus()
+  clearTimeout(askT); if (d.running) askT = setTimeout(() => { if (S.tab === 'ask') drawAsk() }, 1500)
+  if (d.running || !S.askSeen) $('#main').scrollTo(0, 1e9); S.askSeen = true
+}
+
+// ── 상태 · 탭 ───────────────────────────────────────────
+async function poll() {
+  let s; try { s = await api('/api/status') } catch (e) { $('#status').replaceChildren(h('span', { class: 'bad' }, e.message)); return }
+  $('#b-todo').textContent = s.urgent || ''; $('#b-todo').classList.toggle('hot', s.urgent > 0)
+  document.title = (s.urgent ? '(' + s.urgent + ') ' : '') + '업무 비서'
+  const min = s.since ? Math.floor((s.now - s.since) / 60) : 0
+  $('#status').replaceChildren(s.todo_error ? h('span', { class: 'bad', title: s.todo_error }, '할 일 파일을 다루지 못했어요(' + s.todo_error.slice(0, 60) + ')') : '', s.crash ? h('span', { class: 'bad', title: s.crash }, '처리가 멈췄어요(' + s.crash.slice(0, 60) + ')') : '', h('span', {}, s.busy ? '정리 중' + (min ? ' ' + min + '분째' : '') : '확인 ' + ago(s.last, s.now)), h('span', {}, '오늘 정리 ' + s.done + '건'), s.inbox ? h('button', { class: 'link', title: '받은 녹음 폴더 열기', onclick: () => run(() => api('/api/reveal', { what: 'inbox' })) }, '기다리는 녹음 ' + s.inbox + '개') : '',
+    s.failed ? h('button', { class: 'link bad', title: '처리하지 못한 녹음 폴더 열기', onclick: () => run(() => api('/api/reveal', { what: 'failed' })) }, '처리 못 한 녹음 ' + s.failed + '개') : '', h('button', { onclick: () => run(() => api('/api/check', {})) }, '지금 확인'), h('button', { class: 'link', title: '이 화면을 끄기. 녹음 정리는 계속 돌아요', onclick: quitDlg }, '화면 끄기'))
+  if (S.lastDone !== undefined && s.done !== S.lastDone) load(S.tab)
+  S.lastDone = s.done
+}
+function quitDlg() {
+  dlg(h('h3', {}, '화면 끄기'), h('p', { class: 'small muted' }, '녹음 정리는 계속 돌고, 화면만 꺼져요. 다시 열려면 시작 메뉴의 「업무 비서」를 누르세요.'),
+    h('div', { class: 'end' }, h('button', { onclick: close }, '취소'), h('button', { class: 'primary', onclick: async () => { close(); clearInterval(pollT); await api('/api/quit', {}).catch(() => {}); $('#status').replaceChildren(h('span', {}, '화면을 껐어요')); $('#main').replaceChildren(h('div', { class: 'empty' }, '화면을 껐어요. 시작 메뉴의 「업무 비서」로 다시 열 수 있어요.')) } }, '끄기')))
+}
+let pollT
+async function load(tab) {
+  if (tab === 'todo') { const d = await run(() => api('/api/todos')); if (d) { if (S.detailSet === undefined) { S.detailSet = true; S.detail = !!d.detail } S.todos = d; if (S.tab === 'todo' && !(document.activeElement && document.activeElement.id === 'newtodo' && document.activeElement.value)) drawTodo() } }
+  else if (tab === 'rec' && S.fillRec) S.fillRec()
+}
+async function setTab(t) {
+  S.tab = t
+  document.querySelectorAll('nav .tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === t)))
+  $('#main').scrollTo(0, 0)
+  if (t === 'todo') await load('todo'); else if (t === 'rec') await drawRec(); else if (t === 'flow') await drawFlow(); else if (t === 'rep') await drawRep(); else await drawAsk()
+}
+document.querySelectorAll('nav .tab').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)))
+document.addEventListener('keydown', e => { if (!e.altKey) return; const t = { 1: 'todo', 2: 'rec', 3: 'flow', 4: 'rep', 5: 'ask' }[e.key]; if (t) { e.preventDefault(); setTab(t) } })
+;(async () => { try { S.records = await api('/api/records') } catch (e) { $('#main').replaceChildren(h('div', { class: 'empty' }, e.message)); return } $('#b-rec').textContent = S.records.length || ''; await setTab('todo'); poll(); pollT = setInterval(poll, 3000); setInterval(() => { if (S.tab === 'todo' && !$('#dlg').open && $('#todos, #newtodo')) load('todo') }, 15000) })()
+</script>
+</body>
+</html>

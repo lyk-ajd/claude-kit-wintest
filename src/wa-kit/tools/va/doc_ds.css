@@ -1,0 +1,192 @@
+/* doc-ds 4 */
+:root { --white: #ffffff; --black: #000000; --gray-900: #292929; --gray-800: #353a3f; --gray-700: #575e64; --gray-600: #6e757c; --gray-500: #8c939a; --gray-400: #acb3ba; --gray-300: #cfd4d9; --gray-200: #dee2e6; --gray-100: #ecf0f4; --gray-50: #f4f6fa; --gray-025: #f7fbff; --primary-900: #0a2f75; --primary-800: #0d3e9b; --primary-700: #114dc0; --primary-600: #145ce6; --primary-500: #3574ed; --primary-400: #5b8ef1; --primary-300: #80a8f4; --primary-200: #b2caf8; --primary-100: #cfdefb; --primary-50: #e9f1ff; --red-900: #9b0d0d; --red-800: #c01111; --red-700: #e61414; --red-600: #ed3535; --red-500: #f15b5b; --red-400: #f48080; --red-300: #f7a6a6; --red-200: #ffcfcf; --red-100: #fdecec; --yellow-600: #eeab00; --yellow-500: #ffcc00; --yellow-400: #ffd633; --yellow-300: #ffe066; --yellow-200: #fff0b3; --yellow-100: #fff7d9; --green-600: #009645; --green-500: #0cb459; --green-400: #31d17b; --green-300: #71e6a7; --green-200: #b1f2cf; --green-100: #e4fbea; --teal-600: #0f88c8; --teal-500: #00afe5; --teal-400: #29d1ff; --teal-300: #7fe3ff; --teal-200: #a9edff; --teal-100: #e4f9ff; --purple-600: #6b3cc9; --purple-500: #8556e3; --purple-400: #a17df5; --purple-300: #bd9ff5; --purple-200: #d4c4f5; --purple-100: #f5ebff; --doc-bg: #ecf0f4; --doc-paper: #ffffff; --doc-soft: #f4f6fa; --doc-line: #dee2e6; --doc-ink: #292929; --doc-text: #353a3f; --doc-muted: #6e757c; --doc-accent: #145ce6; --doc-accent-soft: #e9f1ff; --status-done-fg: #00733a; --status-done-bg: #e4fbea; --status-hold-fg: #805a00; --status-hold-bg: #fff7d9; --status-check-fg: #114dc0; --status-check-bg: #e9f1ff; --status-open-fg: #6b3cc9; --status-open-bg: #f5ebff; --status-risk-fg: #c01111; --status-risk-bg: #fdecec; --space-4: 4px; --space-8: 8px; --space-12: 12px; --space-16: 16px; --space-20: 20px; --space-24: 24px; --space-32: 32px; --space-40: 40px; --radius-xxs: 6px; --radius-xs: 8px; --radius-s: 10px; --radius-m: 12px; --radius-l: 16px; --radius-xl: 20px; --radius-xxl: 24px; --radius-full: 999px; --font-sans: Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --doc-bg: #111418; --doc-paper: #1a1e24; --doc-soft: #222831; --doc-line: #2e353e; --doc-ink: #eceff3; --doc-text: #d5dae0; --doc-muted: #9ba4ae; --doc-accent: #86acf6; --doc-accent-soft: #1d2b45; --status-done-fg: #62d396; --status-done-bg: #15301f; --status-hold-fg: #f1c24f; --status-hold-bg: #322810; --status-check-fg: #94b5f8; --status-check-bg: #1d2b45; --status-open-fg: #c6aaf8; --status-open-bg: #2a2142; --status-risk-fg: #f4a0a0; --status-risk-bg: #3a1d1e; color-scheme: dark; } }
+:root[data-theme="dark"] { --doc-bg: #111418; --doc-paper: #1a1e24; --doc-soft: #222831; --doc-line: #2e353e; --doc-ink: #eceff3; --doc-text: #d5dae0; --doc-muted: #9ba4ae; --doc-accent: #86acf6; --doc-accent-soft: #1d2b45; --status-done-fg: #62d396; --status-done-bg: #15301f; --status-hold-fg: #f1c24f; --status-hold-bg: #322810; --status-check-fg: #94b5f8; --status-check-bg: #1d2b45; --status-open-fg: #c6aaf8; --status-open-bg: #2a2142; --status-risk-fg: #f4a0a0; --status-risk-bg: #3a1d1e; color-scheme: dark; }
+/* 보이스 아카이브 문서 DS: 문서 부품. tokens.css 의 변수(--doc-*, --status-*, --space-*, --radius-*, --font-sans)만 쓴다 */
+.vd-page { background: var(--doc-bg); color: var(--doc-text); font-family: var(--font-sans); font-size: 15px; line-height: 24px; }
+/* 한글은 낱말(띄어쓰기) 단위로 꺾고, 한 줄보다 긴 영문 · 경로만 글자 단위로 꺾는다. 문서 전체에 물려준다(11-14: 흐름 그림 갈래 상자에서 「스노우플레/이크」).
+   anywhere 가 아니라 break-word 인 까닭: 표 칸 최소 폭을 줄여 버려 표 안 한글이 다시 음절로 꺾임(기획 공유 회의록 폰 390: 꺾인 낱말 94 → anywhere 80 · break-word 8) */
+.vd-page { word-break: keep-all; overflow-wrap: break-word; }
+.vd-doc { max-width: 880px; margin: 0 auto; background: var(--doc-paper); border: 1px solid var(--doc-line); border-radius: var(--radius-m);
+  padding: var(--space-32) clamp(18px, 4vw, var(--space-40)); display: grid; gap: var(--space-24); }
+.vd-eyebrow { display: flex; flex-wrap: wrap; gap: var(--space-8); align-items: center; font-size: 13px; line-height: 20px; color: var(--doc-muted); }
+.vd-eyebrow b { color: var(--doc-accent); font-weight: 600; }
+.vd-brand { display: inline-flex; align-items: center; padding-right: var(--space-12); margin-right: 4px; border-right: 1px solid var(--doc-line); }
+.vd-logo { display: block; height: 20px; width: auto; }
+.vd-logo .b { fill: var(--primary-600); } .vd-logo .w { fill: var(--doc-accent); } .vd-logo .bg { fill: #ffffff; }
+.vd-head { display: grid; gap: var(--space-12); }
+.vd-title { margin: 0; color: var(--doc-ink); font-size: 24px; line-height: 34px; font-weight: 700; text-wrap: balance; letter-spacing: -0.01em; }
+.vd-meta { margin: 0; display: flex; flex-wrap: wrap; gap: 6px 24px; font-size: 13px; line-height: 20px; }
+.vd-meta > div { display: flex; gap: var(--space-8); min-width: 0; }
+.vd-meta dt { color: var(--doc-muted); flex: none; } .vd-meta dd { margin: 0; color: var(--doc-text); min-width: 0; }
+.vd-meta .wide { flex-basis: 100%; }
+.vd-people { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.vd-person { display: inline-flex; align-items: center; padding: 0 8px; border: 1px solid var(--doc-line); border-radius: var(--radius-full);
+  background: var(--doc-soft); color: var(--doc-text); font-size: 12px; line-height: 20px; white-space: nowrap; }
+.vd-roles { margin-top: 4px; }
+.vd-roles .vd-list { margin-top: 4px; } .vd-roles b { color: var(--doc-ink); font-weight: 600; }
+.vd-section { display: grid; gap: var(--space-12); min-width: 0; }
+/* 장 제목: 20px + 아래 진한 2px 선. 장 제목이 작으면 장끼리 잘 구분되지 않는다(소제목을 16px 로 올리며 장 제목 16px 와 같아졌음).
+   단계: 문서 제목 24 > 장 20 > 소제목 16(강조 막대) · 카드 제목 16(테두리 상자) > 본문 15 */
+.vd-section-title { margin: 0; padding-bottom: var(--space-8); border-bottom: 2px solid var(--doc-ink); color: var(--doc-ink);
+  font-size: 20px; line-height: 28px; font-weight: 700; letter-spacing: -0.01em; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.vd-section-title .n { color: var(--doc-accent); font-size: 18px; font-variant-numeric: tabular-nums; }
+.vd-section-title .sub { color: var(--doc-muted); font-size: 13px; font-weight: 500; letter-spacing: 0; }
+.vd-list { margin: 0; padding-left: 1.15em; display: grid; gap: 4px; }
+.vd-list li::marker { color: var(--doc-muted); }
+.vd-list .vd-list { margin-top: 4px; }
+.vd-summary { background: var(--doc-soft); border-radius: var(--radius-xs); padding: var(--space-16) 18px; color: var(--doc-ink); font-weight: 500; }
+.vd-summary .vd-list { gap: 6px; }
+.vd-agenda { display: grid; gap: var(--space-16); }
+.vd-item { display: grid; gap: var(--space-8); min-width: 0; }
+.vd-item.is-card { gap: var(--space-12); padding: var(--space-16) 18px; border: 1px solid var(--doc-line); border-radius: var(--radius-s); background: var(--doc-paper); }
+.vd-item-title { margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-8); align-items: center; color: var(--doc-ink); font-size: 16px; line-height: 22px; font-weight: 700; }
+.vd-num { flex: none; box-sizing: border-box; display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: var(--radius-full);
+  background: var(--doc-accent); color: var(--doc-paper); font-size: 12px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
+/* 칸 이름(현황 · 문제 · 논점 · 방향) + 내용. 칸 사이 가는 선으로 덩어리를 나눈다(11-06: 펼친 안건이 한 덩어리 줄글로 보였음) */
+.vd-rows { display: grid; grid-template-columns: 68px 1fr; }
+.vd-rows > .k, .vd-rows > .v { padding: 10px 0; min-width: 0; }
+.vd-rows > .k:first-child, .vd-rows > .k:first-child + .v { padding-top: 0; }
+.vd-rows > .k:not(:first-child), .vd-rows > .k:not(:first-child) + .v { border-top: 1px solid var(--doc-line); }
+.vd-rows > .k { color: var(--doc-ink); font-size: 13px; line-height: 22px; font-weight: 700; }
+.vd-rows > .v { font-size: 14px; line-height: 22px; }
+.vd-rows > .k { padding-right: var(--space-12); }
+.vd-callout { display: flex; gap: var(--space-12); align-items: baseline; padding: var(--space-12) 14px; border-radius: var(--radius-xs);
+  background: var(--doc-accent-soft); color: var(--doc-ink); }
+.vd-callout > .k { flex: none; width: 44px; color: var(--doc-accent); font-size: 13px; line-height: 22px; font-weight: 700; }
+.vd-callout > p { margin: 0; min-width: 0; font-weight: 600; }
+.vd-chip { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: var(--radius-full); font-size: 12px; line-height: 16px; font-weight: 600; white-space: nowrap; }
+.vd-chip.is-done { color: var(--status-done-fg); background: var(--status-done-bg); }
+.vd-chip.is-hold { color: var(--status-hold-fg); background: var(--status-hold-bg); }
+.vd-chip.is-check { color: var(--status-check-fg); background: var(--status-check-bg); }
+.vd-chip.is-open { color: var(--status-open-fg); background: var(--status-open-bg); }
+.vd-chip.is-risk { color: var(--status-risk-fg); background: var(--status-risk-bg); }
+.vd-table-wrap { overflow-x: auto; border: 1px solid var(--doc-line); border-radius: var(--radius-xs); }
+.vd-table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 22px; }
+.vd-table th { text-align: left; padding: var(--space-8) var(--space-12); background: var(--doc-soft); color: color-mix(in srgb, var(--doc-muted) 70%, var(--doc-ink));
+  font-size: 13px; line-height: 20px; font-weight: 500; white-space: nowrap; }
+.vd-table td { padding: 9px var(--space-12); border-top: 1px solid var(--doc-line); vertical-align: top; color: var(--doc-text); }
+.vd-table td.nowrap { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.vd-table .sub { display: block; font-size: 13px; line-height: 20px; color: var(--doc-muted); }
+.vd-table .muted { color: var(--doc-muted); }
+.vd-table tr.is-mine > td:first-child { box-shadow: inset 3px 0 0 var(--doc-accent); }
+.vd-table tr.is-mine .owner { color: var(--doc-accent); font-weight: 600; }
+.vd-decisions { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-12); }
+.vd-decisions li { display: grid; gap: 2px; padding-left: var(--space-16); position: relative; }
+.vd-decisions li::before { content: ""; position: absolute; left: 0; top: 9px; width: 6px; height: 6px; border-radius: 50%; background: var(--doc-accent); }
+.vd-decisions .what { color: var(--doc-ink); font-weight: 600; }
+.vd-decisions .why { color: var(--doc-muted); font-size: 13px; line-height: 20px; }
+/* 보조 줄이 둘 이상(div.why > ul.vd-list): 위 결정의 강조색 점 · 들여쓰기(목록 15 + 16)를 물려받지 않게 흐린 작은 점 · 얕은 들여쓰기 12 (11-14) */
+.vd-decisions .why .vd-list { padding-left: 0; list-style: none; }
+.vd-decisions .why li { display: block; padding-left: var(--space-12); }
+.vd-decisions .why li::before { top: 8px; width: 4px; height: 4px; background: var(--doc-muted); }
+.vd-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-16); }
+.vd-box { border: 1px solid var(--doc-line); border-radius: var(--radius-xs); padding: 14px var(--space-16); display: grid; gap: var(--space-8); align-content: start; min-width: 0; }
+.vd-box > .vd-section-title { border: 0; padding: 0; font-size: 16px; line-height: 24px; }   /* 테두리 상자 안 제목은 카드 제목 크기 */
+.vd-box > .vd-section-title .n { font-size: 15px; }
+.vd-flow { display: grid; grid-template-columns: 1fr auto 1fr; gap: 14px; align-items: stretch; }
+.vd-flow > .arrow { align-self: center; color: var(--doc-accent); font-size: 20px; font-weight: 700; }
+/* 흐름 그림(Steps, 11-14 사용자: 손으로 그린 SVG 는 글자 11~12px · 투박한 화살표 · 좌우 배치라 폰에서 좁았음).
+   HTML 이라 글자가 본문 크기를 따르고 폭에 맞게 꺾이며 다크 토큰이 그대로 먹는다. 옛 .vd-flow(지금 → 바꾼 뒤 두 상자)는 그대로 둔다 */
+.vd-figure { margin: 0; display: grid; gap: var(--space-12); min-width: 0; }
+.vd-figure > figcaption { color: var(--doc-muted); font-size: 13px; line-height: 20px; }
+.vd-figure > figcaption > span { display: block; }
+.vd-steps { margin: 0; padding: 0; list-style: none; display: grid; max-width: 560px; min-width: 0; }
+.vd-steps > li { display: grid; min-width: 0; }
+/* 상자는 폭이 좁아(갈래 2열 200px 안팎) 한 줄보다 긴 영문 · 경로도 상자 안에서 꺾는다(anywhere). keep-all 은 .vd-page 밖에 옮겨 붙여도 지키게 다시 적음 */
+.vd-step { box-sizing: border-box; min-width: 0; padding: 10px 14px; border: 1px solid var(--doc-line); border-radius: var(--radius-xs); background: var(--doc-paper);
+  word-break: keep-all; overflow-wrap: anywhere; }
+.vd-step .t { display: block; color: var(--doc-ink); font-size: 15px; line-height: 22px; font-weight: 700; }
+.vd-step .d { display: block; color: var(--doc-muted); font-size: 13px; line-height: 20px; }
+.vd-step.is-risk { background: var(--status-risk-bg); border-color: color-mix(in srgb, var(--status-risk-fg) 45%, transparent); }
+.vd-step.is-new { background: var(--doc-accent-soft); border-color: color-mix(in srgb, var(--doc-accent) 45%, transparent); }
+.vd-step.is-risk .d, .vd-step.is-new .d { color: var(--doc-text); }
+/* 화살표: 얇은 선 · 작은 꺾쇠 머리 · 흐린 색(위험한 흐름만 리스크 색), 옆에 무엇이 넘어가는지 13px. CSS 선이라 화면 읽기에 안 읽히고 라벨 글만 읽힌다 */
+.vd-step-to { --to-line: color-mix(in srgb, var(--doc-muted) 55%, transparent); position: relative; box-sizing: border-box; min-height: 36px;
+  padding: 8px 0 11px 40px; color: var(--doc-muted); font-size: 13px; line-height: 20px; }
+.vd-step-to:empty { min-height: 30px; padding: 0; }
+.vd-step-to::before { content: ""; position: absolute; left: 23px; top: 3px; bottom: 4px; border-left: 1.5px solid var(--to-line); }
+.vd-step-to::after { content: ""; position: absolute; left: 20.5px; bottom: 5px; width: 5px; height: 5px; border-right: 1.5px solid var(--to-line); border-bottom: 1.5px solid var(--to-line); transform: rotate(45deg); }
+.vd-step-to.is-risk { --to-line: var(--status-risk-fg); color: var(--status-risk-fg); font-weight: 600; }
+/* 갈래: 한 단계에서 여러 곳으로(PC 2열, 폰 1열). 화살표가 묶음 전체로 들어가게 연한 면으로 감싼다 */
+.vd-step-branch { margin: 0; padding: var(--space-8); list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-8);
+  border: 1px solid var(--doc-line); border-radius: var(--radius-s); background: var(--doc-soft); }
+.vd-step-branch > .vd-step { padding: 8px 12px; }
+.vd-step-branch > .vd-step .t { font-size: 14px; line-height: 20px; }
+/* 지금 · 바꾼 뒤 비교: PC 두 열(사이 가는 선), 폰 위아래 */
+.vd-steps-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-24); }
+.vd-steps-compare > * { min-width: 0; }
+.vd-steps-compare > * + * { padding-left: var(--space-24); border-left: 1px solid var(--doc-line); }
+.vd-steps-compare .vd-steps { max-width: none; }
+.vd-foot { padding-top: var(--space-12); border-top: 1px solid var(--doc-line); color: var(--doc-muted); font-size: 12px; line-height: 18px; }
+/* 펼치기: 줄 전체가 누르는 막대, 오른쪽에 '펼치기 / 접기' 알약과 꺾쇠(11-06: 13px 회색 글자라 있는 줄 몰랐음) */
+.vd-details > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: var(--space-12);
+  padding: 14px var(--space-16); border: 1px solid var(--doc-line); border-radius: var(--radius-s); background: var(--doc-soft);
+  color: var(--doc-ink); font-size: 15px; line-height: 22px; font-weight: 700; transition: border-color .15s, background-color .15s; }
+.vd-details > summary::-webkit-details-marker { display: none; }
+.vd-details > summary:hover { border-color: var(--doc-accent); }
+.vd-details > summary .t { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+.vd-details > summary .hint { color: var(--doc-muted); font-size: 13px; font-weight: 500; }
+.vd-details[open] > summary { background: var(--doc-paper); }
+.vd-toggle { flex: none; display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: var(--radius-full);
+  background: var(--doc-accent-soft); color: var(--doc-accent); font-size: 13px; line-height: 20px; font-weight: 700; }
+.vd-toggle::after { content: ""; width: 6px; height: 6px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: translateY(-2px) rotate(45deg); transition: transform .15s; }
+details[open] > summary .vd-toggle::after { transform: translateY(2px) rotate(-135deg); }
+details:not([open]) > summary .opened, details[open] > summary .closed { display: none; }
+.vd-details-body { display: grid; gap: var(--space-20); padding-top: var(--space-20); }
+/* 소제목: 16px + 왼쪽 강조 막대. 첫 줄 제목과 그 아래 소제목이 같은 크기로 보이지 않게
+   (14px 700 이라 바로 아래 결정 목록 .what(15px 600)보다 작아 소제목으로 안 보였음) */
+.vd-sub-title { margin: 0 0 var(--space-8); padding-left: 10px; border-left: 3px solid var(--doc-accent); color: var(--doc-ink); font-size: 16px; line-height: 24px; font-weight: 700; }
+/* 섹션 · 펼치기 바로 아래 소제목: 위 24 · 아래 8(아래는 위의 1/3 이하). 감싼 grid 간격(섹션 12 · 펼치기 20)에 margin 을 더하고 뺀다.
+   11-14 사용자: "소제목 아래 패딩이 위보다 커서 디자인 문제"(섹션 안 위 12 · 아래 20, 펼치기 안 위 20 · 아래 28 이었음) */
+.vd-section > .vd-sub-title { margin: var(--space-12) 0 calc(-1 * var(--space-4)); }
+.vd-details-body > .vd-sub-title { margin: var(--space-4) 0 calc(-1 * var(--space-12)); }
+.vd-section > .vd-sub-title:first-child { margin-top: 0; }   /* 섹션 사이 space-24 가 이미 위 여백 */
+/* 표 사이 소제목: 앞 표에 붙지 않게(위 여백을 위 규칙보다 뒤에서 덮는다), 소제목 옆 공통 설명(.sub) */
+.vd-table-wrap + .vd-sub-title, .vd-table + .vd-sub-title { margin-top: var(--space-32); }
+.vd-sub-title .sub { margin-left: var(--space-8); color: var(--doc-muted); font-size: 13px; font-weight: 500; }
+/* 코드 블록: 복사할 명령 · 값(번호 · 불릿 줄 밖, 그 아래에 둔다) */
+.vd-code { margin: var(--space-8) 0 0; padding: var(--space-12) var(--space-16); background: var(--doc-soft); border: 1px solid var(--doc-line); border-radius: var(--radius-xs); overflow-x: auto; color: var(--doc-ink); font: 13px/20px ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
+/* 작은 펼치기(역할 보기): 강조색 글자 + 꺾쇠 */
+.vd-roles > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--doc-accent); font-size: 12px; line-height: 20px; font-weight: 600; }
+.vd-roles > summary::-webkit-details-marker { display: none; }
+.vd-roles > summary::after { content: ""; width: 5px; height: 5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: translateY(-2px) rotate(45deg); transition: transform .15s; }
+.vd-roles[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
+.vd-doc a { color: var(--doc-accent); }
+.vd-doc :focus-visible { outline: 2px solid var(--doc-accent); outline-offset: 2px; border-radius: 4px; }
+@media (max-width: 640px) {
+  .vd-item.is-card { padding: 14px; }
+  .vd-rows { grid-template-columns: 1fr; }
+  .vd-rows > .k { padding: 10px 0 2px; line-height: 20px; }
+  .vd-rows > .k + .v, .vd-rows > .k:not(:first-child) + .v { padding-top: 0; border-top: 0; }
+  .vd-callout { flex-direction: column; gap: 2px; }
+  .vd-details > summary { padding: 12px 14px; }
+  .vd-flow { grid-template-columns: 1fr; } .vd-flow > .arrow { justify-self: center; transform: rotate(90deg); }
+  .vd-step-branch { grid-template-columns: 1fr; }
+  .vd-steps-compare { grid-template-columns: 1fr; }
+  .vd-steps-compare > * + * { padding: var(--space-20) 0 0; border-left: 0; border-top: 1px solid var(--doc-line); }
+  /* 폰: 표를 줄마다 카드로. 첫 칸은 본문, 짧은 칸(td.nowrap)은 아래에 '머리글 값' 으로 (11-06: 390px 에서 할 일 칸이 한 줄 6자로 눌리고 이슈 표가 옆으로 넘쳤음) */
+  .vd-table-wrap { overflow: visible; }
+  .vd-table thead { display: none; }
+  .vd-table, .vd-table tbody, .vd-table tr { display: block; }
+  .vd-table tr { padding: 10px var(--space-12); }
+  .vd-table tr + tr { border-top: 1px solid var(--doc-line); }
+  .vd-table td { display: block; padding: 0; border: 0; }
+  .vd-table td.nowrap { display: inline-flex; flex-wrap: wrap; gap: 0 6px; margin: 6px 16px 0 0; font-size: 13px; line-height: 20px; white-space: normal; }
+  .vd-table td.nowrap:first-child { margin: 0 0 6px; }
+  .vd-table td[data-label]::before { content: attr(data-label); color: var(--doc-muted); margin-right: 6px; }
+  .vd-table td.nowrap[data-label]::before { margin-right: 0; }
+  .vd-table tr.is-mine { box-shadow: inset 3px 0 0 var(--doc-accent); } .vd-table tr.is-mine > td:first-child { box-shadow: none; }
+}
+/* 가로 흐름(단계 4개 이하 · 짧은 라벨일 때만): 넓은 화면에서만 가로, 640px 아래는 위 세로 규칙 그대로 */
+@media (min-width: 641px) {
+  .vd-steps.is-row { max-width: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .vd-steps.is-row > li { grid-template-columns: minmax(0, 1fr) 72px; }
+  /* 라벨은 선 위, 선(요소 아래 끝)은 상자 가운데 높이: 가운데 맞춘 뒤 자기 높이 절반만큼 올린다(라벨 줄 수 · 빈 라벨과 상관없이 선 높이가 같게) */
+  .vd-steps.is-row .vd-step-to { align-self: center; transform: translateY(-50%); min-height: 0; padding: 0 10px 8px 6px; text-align: center; font-size: 12px; line-height: 16px; }
+  .vd-steps.is-row .vd-step-to:empty { padding: 0; height: 0; }
+  .vd-steps.is-row .vd-step-to::before { left: 6px; right: 10px; top: auto; bottom: 0; border-left: 0; border-top: 1.5px solid var(--to-line); }
+  .vd-steps.is-row .vd-step-to::after { left: auto; right: 10.5px; bottom: -3px; transform: rotate(-45deg); }
+}

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 로그인하면 맥 앱을 메뉴 막대에 띄운다(창은 메뉴 막대에서 연다). 비정상 종료 때만 다시 띄우고, 직접 끄면(⌘Q) 그대로 둔다. -->
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.user.agents.voice-archive.app</string>
+  <key>ProgramArguments</key><array><string>/bin/zsh</string><string>__AGENT_HOME__/app/run.sh</string><string>--login</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardOutPath</key><string>__AGENT_HOME__/state/app.log</string>
+  <key>StandardErrorPath</key><string>__AGENT_HOME__/state/app.log</string>
+</dict></plist>
