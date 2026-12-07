@@ -245,6 +245,33 @@ try {
         elseif (-not (Read-SizesFile $t).Rows.ContainsKey((Join-Path $SzRoot 'projects\a'))) { Fail 'sizes-roots.txt 의 폴더를 안 잼' }
         else { Pass $last }
     }
+    Check 'daily.ps1: 7일 평균 하루 5GB 넘게 줄면 state\ISSUE.md 를 열고, 절반 아래로 내려오면 닫음' {
+        $H = Join-Path $AgentDir 'state\history.csv'; $I = Join-Path $AgentDir 'state\ISSUE.md'; $L = Join-Path $AgentDir 'state\issues.log'
+        $keep = $null; if (Test-Path -LiteralPath $H) { $keep = [System.IO.File]::ReadAllText($H, $script:Utf8NoBom) }
+        $av = (Get-DiskInfo).FreeGB
+        $old = (Get-Date).AddDays(-5).ToString('yyyy-MM-dd HH:mm', $script:Inv)
+        $head = "date,used_gb,avail_gb,free_mem_gb,mode`n"
+        try {
+            # 닷새 전보다 100GB 적음 = 하루 약 20GB 줄어듦 → 열림
+            [System.IO.File]::WriteAllText($H, $head + $old + ',0,' + (Format-Num ($av + 100) '0.0') + ",0,daily`n", $script:Utf8NoBom)
+            $r1 = Invoke-Child (Join-Path $AgentDir 'tools\daily.ps1')
+            $opened = Test-Path -LiteralPath $I
+            $text = ''; if ($opened) { $text = [System.IO.File]::ReadAllText($I, $script:Utf8NoBom) }
+            # 닷새 전과 같음 = 하루 0GB → 닫힘
+            [System.IO.File]::WriteAllText($H, $head + $old + ',0,' + (Format-Num $av '0.0') + ",0,daily`n", $script:Utf8NoBom)
+            $r2 = Invoke-Child (Join-Path $AgentDir 'tools\daily.ps1')
+            $closed = -not (Test-Path -LiteralPath $I)
+            $log = ''; if (Test-Path -LiteralPath $L) { $log = [System.IO.File]::ReadAllText($L, $script:Utf8NoBom) }
+        } finally {
+            if ($null -ne $keep) { [System.IO.File]::WriteAllText($H, $keep, $script:Utf8NoBom) }
+        }
+        if ($r1.Code -ne 0 -or $r2.Code -ne 0) { Fail ('끝 코드 ' + $r1.Code + ' · ' + $r2.Code + ': ' + $r1.Err + $r2.Err) }
+        elseif (-not $opened) { Fail 'ISSUE.md 가 안 열림(하루 약 20GB 줄어든 기록)' }
+        elseif ($text -notmatch '(?m)^- 처음 연 날: \d{4}-\d\d-\d\d' -or $text -notmatch '7일 평균 하루 \d+GB 줄어듦') { Fail ('ISSUE.md 글: ' + $text) }
+        elseif (-not $closed) { Fail 'ISSUE.md 가 안 닫힘(하루 0GB 기록)' }
+        elseif ($log -notmatch '닫음') { Fail ('issues.log: ' + $log) }
+        else { Pass '열림 → 닫힘, issues.log 닫음 줄' }
+    }
 
     # ── 3-2. 폴더별 크기: tools\sizes.ps1 · sizes-diff.ps1 ───────────────
     # 기준을 1MB · 4MB 로 작게 하고, 오늘 기록을 며칠 전 기록으로 옮겨 가며 하루 · 3~7일 기준을 본다
@@ -345,9 +372,9 @@ try {
         $s = Read-SizesFile (Join-Path $SzDir ((Get-Date -Format 'yyyy-MM-dd') + '.tsv'))
         $Diff = Join-Path $AgentDir 'tools\sizes-diff.ps1'
         $d = (& $Diff -Old $y -MinGB 0.001 | ForEach-Object { [string]$_ }) -join "`n"
-        $pa = $null; if ($s.Rows.ContainsKey($PA)) { $pa = $s.Rows[$PA] }
+        $rowA = $null; if ($s.Rows.ContainsKey($PA)) { $rowA = $s.Rows[$PA] }
         if ($o.Late -notmatch '프로젝트\(\d+곳 지난 값, 1곳 못 잼\)') { Fail ('시간 넘김: ' + $o.Late) }
-        elseif (-not $pa -or $pa.Stale -ne ('지난 값(' + $y + ')') -or $pa.KB -ne $prev.Rows[$PA].KB) { Fail ('projects\a 줄: ' + $(if ($pa) { [string]$pa.KB + ' ' + $pa.Stale } else { '없음' }) + ' / 어제 ' + $prev.Rows[$PA].KB) }
+        elseif (-not $rowA -or $rowA.Stale -ne ('지난 값(' + $y + ')') -or $rowA.KB -ne $prev.Rows[$PA].KB) { Fail ('projects\a 줄: ' + $(if ($rowA) { [string]$rowA.KB + ' ' + $rowA.Stale } else { '없음' }) + ' / 어제 ' + $prev.Rows[$PA].KB) }
         elseif ($s.Rows.ContainsKey($PD)) { Fail '지난 기록에 없는 폴더를 채움' }
         elseif (-not $s.Meta.ContainsKey('시간 넘김')) { Fail ('@ 줄: ' + (@($s.Meta.Keys) -join ', ')) }
         elseif ($o.Grown -or ($o.Why -join ' | ') -match [regex]::Escape($SA)) { Fail ('지난 값 줄이 늘어난 곳 · 알림에 들어감: ' + $o.Grown + ' / ' + ($o.Why -join ' | ')) }

@@ -63,10 +63,11 @@ try {
     if ($null -ne $soon -and $soon -le $SoonDays) { $why += ('이 속도(하루 ' + (Format-Num $rate '0') + 'GB)면 ' + $soon + '일 뒤 ' + $FloorPct + '% 아래') }
 
     # 논의 필요: 열 때는 ISSUE_GB 이상, 이미 열려 있으면 절반 아래로 내려올 때까지 유지
-    $issue = $false
+    #   ($needIssue 이름: PowerShell 변수는 대소문자를 가리지 않아 $issue 로 쓰면 파일 경로 $Issue 를 덮어 ISSUE.md 를 못 열고 못 닫았다, 12-07 시험에서 찾음)
+    $needIssue = $false
     if ($days -ge 3) {
-        if ($rate -ge $IssueGB) { $issue = $true }
-        if ((Test-Path -LiteralPath $Issue) -and $rate -ge ($IssueGB / 2.0)) { $issue = $true }
+        if ($rate -ge $IssueGB) { $needIssue = $true }
+        if ((Test-Path -LiteralPath $Issue) -and $rate -ge ($IssueGB / 2.0)) { $needIssue = $true }
     }
 
     # 알림은 합계 기준 + 새로 걸린 원인별 기준(같은 곳을 며칠 안에 다시 띄우지 않음), disk.log 의 알림: 에는 원인별 기준을 매일 다 남긴다
@@ -85,11 +86,11 @@ try {
         if ($sz.DockerGB -gt 0) { $line += ' · Docker 안 쓰는 볼륨 ' + (Format-Num $sz.DockerGB '0') + 'GB' }
     }
     if ($why.Count -gt 0) { $line += ' · 알림: ' + ($why -join ', ') }
-    if ($issue) { $line += ' · 논의 필요' }
+    if ($needIssue) { $line += ' · 논의 필요' }
     Add-Utf8 $DiskLog ((Get-Date -Format 'yyyy-MM-dd') + ' ' + $line + "`n")
     Write-Log $Log ('[disk] ' + $line)
 
-    if ($issue) {
+    if ($needIssue) {
         $opened = Get-Date -Format 'yyyy-MM-dd'
         if (Test-Path -LiteralPath $Issue) {
             $m = [regex]::Match((Read-Utf8 $Issue), '(?m)^- 처음 연 날: (.+)$')
