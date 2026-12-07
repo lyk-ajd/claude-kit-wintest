@@ -80,7 +80,7 @@ try {
     $line = ('남은 {0}GB (전날 대비 {1}GB, 7일 평균 하루 {2}GB 줄어듦)' -f (Format-Num $avail '0'), (Format-Num (-1 * $drop) '+0;-0;0'), (Format-Num $rate '0'))
     if ($sz) {
         $line += ' · 늘어난 곳: ' + $grownText
-        if ($sz.Late) { $line += ' (' + $sz.Late + ' 묶음은 시간 안에 다 못 재서 일부만)' }
+        if ($sz.Late) { $line += ' (시간 넘김: ' + $sz.Late + ')' }
         $line += ' · 잰 곳 밖 ' + $sz.OutGB + 'GB' + $(if ($sz.OutDelta) { '(전날 ' + $sz.OutDelta + 'GB)' } else { '' })
         if ($sz.DockerGB -gt 0) { $line += ' · Docker 안 쓰는 볼륨 ' + (Format-Num $sz.DockerGB '0') + 'GB' }
     }

@@ -4,7 +4,8 @@
 # 쓰기: sizes-diff.ps1 [-Old 2026-11-30] [-New 2026-12-07]
 #   -New 를 빼면 가장 최근 기록, -Old 를 빼면 -New 7일 전(그날이 없으면 그 앞 가장 가까운 날, 그것도 없으면 가장 오래된 기록)
 # 두 날 모두 있는 폴더끼리 합을 견준다. 한쪽 날에만 있는 폴더(새로 생김 · 지워짐 · 재는 곳을 바꿈)는 따로 세고,
-#   시간 넘겨 일부만 잰 날 · 일부만 잰 폴더는 주의 줄로 알린다(그 숫자를 원인으로 쓰지 않게).
+#   시간 넘겨 일부만 잰 날 · 일부만 잰 폴더는 주의 줄로 알린다(그 숫자를 원인으로 쓰지 않게). 지난 값으로 채운 폴더(그날 못 재서 앞 기록 값을 옮김)는
+#   잰 곳 합에는 넣되 늘어난 곳 · 줄어든 곳에서 빼고 주의 줄로 알린다(그사이 바뀐 양이 잰 곳 밖 차이로 넘어가므로).
 param([string]$Old = '', [string]$New = '', [double]$MinGB = 0.8, [int]$Top = 8)
 $ErrorActionPreference = 'Continue'
 . (Join-Path $PSScriptRoot 'lib.ps1')
@@ -42,6 +43,7 @@ foreach ($p in $n.Order) {
         $q = $o.Rows[$p]
         if ($r.Part -or $q.Part) { $part++; continue }
         $both++; $oSum += $q.KB; $nSum += $r.KB
+        if ($r.Stale -or $q.Stale) { continue }
         [void]$ch.Add([pscustomobject]@{ D = $r.KB - $q.KB; Path = $p; A = $q.KB; B = $r.KB })
     } else { $onlyN++; $onlyNKB += $r.KB }
 }
@@ -63,7 +65,9 @@ foreach ($x in $up) { '  ' + (Sign $x.D) + ' ' + (Get-ShortPath $x.Path) + ' (' 
 foreach ($x in $down) { '  ' + (Sign $x.D) + ' ' + (Get-ShortPath $x.Path) + ' (' + (Format-SizeKB $x.A) + ' → ' + (Format-SizeKB $x.B) + ')' }
 foreach ($pair in @(@($Old, $o), @($New, $n))) {
     $t = $pair[1].Meta['시간 넘김']
-    if ($t) { '주의: ' + $pair[0] + ' 는 ' + $t.Text + ' → 그날 잰 곳 합은 실제보다 작고 잰 곳 밖은 부풀려짐. 그 차이를 원인으로 쓰지 않음' }
+    if ($t) { '주의: ' + $pair[0] + ' 시간 넘김 ' + $t.Text + ' → 그날 잰 곳 밖 차이는 원인으로 쓰지 않음' }
 }
+$os = @($o.Rows.Values | Where-Object { $_.Stale }).Count; $ns = @($n.Rows.Values | Where-Object { $_.Stale }).Count
+if ($os -or $ns) { '주의: 지난 값으로 채운 곳(그날 시간 안에 못 재서 앞 기록 값을 옮김) ' + $Old + ' ' + $os + '곳 · ' + $New + ' ' + $ns + '곳. 옛 값으로 잰 곳 합에 들어가 그사이 바뀐 양이 잰 곳 밖 차이로 넘어감. 늘어난 곳 · 줄어든 곳에서는 뺌' }
 if ($part) { '주의: 어느 한 날 일부만 잰 폴더 ' + $part + '곳은 견줌에서 뺌' }
 exit 0

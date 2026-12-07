@@ -277,13 +277,29 @@ function Get-TreeSize {
     [pscustomobject]@{ Bytes = $bytes; Count = $count; Complete = $script:TreeComplete }
 }
 
+# 바로가기 폴더(정션 · 심볼릭 링크)인지. OneDrive 처럼 클라우드와 맞추는 폴더 · 파일도 재분석 지점이지만 바로가기가 아니라 안으로 들어가 잰다
+#   (예전에는 재분석 지점을 다 건너뛰어 바탕화면 · 문서 백업을 켠 PC 에서 OneDrive 아래가 통째로 빠졌다).
+#   LinkType(Windows PowerShell 5.0 부터 폴더 · 파일에 붙는 속성)을 못 읽으면 바로가기로 친다(따라가서 두 번 세는 것보다 덜 재는 쪽)
+function Test-LinkDir {
+    param([System.IO.DirectoryInfo]$Dir)
+    if (-not ([int]$Dir.Attributes -band [int][System.IO.FileAttributes]::ReparsePoint)) { return $false }
+    $t = $null
+    try {
+        if (-not $Dir.PSObject.Properties['LinkType']) { return $true }
+        $t = $Dir.LinkType
+    } catch { return $true }
+    return ($t -eq 'Junction' -or $t -eq 'SymbolicLink')
+}
+
 # 폴더 하나의 파일 크기 합(읽기만, tools\sizes.ps1 이 씀). 파일을 파이프라인으로 넘기지 않고 바로 더한다(파일이 많아도 메모리를 덜 씀).
-# 바로가기(재분석 지점)는 따라가지 않고, OneDrive 처럼 클라우드에만 있는 파일(오프라인 · 열면 내려받음 표시)은 크기에 넣지 않는다.
+# 바로가기 폴더(정션 · 심볼릭 링크)는 따라가지 않는다. OneDrive 폴더는 안으로 들어가되 클라우드에만 있는 파일 · 폴더(오프라인 · 열면 내려받음 표시)는
+#   넣지 않는다(이 PC 에 내려받은 파일만 셈). $SkipNames 는 어느 깊이에서든 들어가지 않을 폴더 이름(예: node_modules).
 # $Clock 이 $LimitSec 를 넘기면 멈추고 Complete 가 거짓. 못 읽은 폴더 수는 Denied
 function Measure-Dir {
-    param([string]$Root, [System.Diagnostics.Stopwatch]$Clock, [double]$LimitSec = 60)
+    param([string]$Root, [System.Diagnostics.Stopwatch]$Clock, [double]$LimitSec = 60, [string[]]$SkipNames = @())
     $bytes = [double]0; $count = 0; $denied = 0; $complete = $true
     $cloud = 0x1000 -bor 0x40000 -bor 0x400000   # Offline · RecallOnOpen · RecallOnDataAccess
+    $rp = [int][System.IO.FileAttributes]::ReparsePoint
     $stack = New-Object System.Collections.Stack
     $stack.Push((New-Object System.IO.DirectoryInfo($Root)))
     while ($stack.Count -gt 0) {
@@ -292,15 +308,19 @@ function Measure-Dir {
         try { $entries = $d.GetFileSystemInfos() } catch { $denied++; continue }
         foreach ($e in $entries) {
             $a = [int]$e.Attributes
-            if ($a -band [int][System.IO.FileAttributes]::ReparsePoint) { continue }
-            if ($e -is [System.IO.DirectoryInfo]) { $stack.Push($e) }
-            elseif (-not ($a -band $cloud)) { $bytes += $e.Length; $count++ }
+            if ($a -band $cloud) { continue }
+            if ($e -is [System.IO.DirectoryInfo]) {
+                if (($a -band $rp) -and (Test-LinkDir $e)) { continue }
+                if ($SkipNames.Count -and $SkipNames -contains $e.Name) { continue }
+                $stack.Push($e)
+            } else { $bytes += $e.Length; $count++ }   # 파일 심볼릭 링크는 크기 0 으로 잡힌다
         }
     }
     [pscustomobject]@{ Bytes = $bytes; Count = $count; Complete = $complete; Denied = $denied }
 }
 
-# 폴더별 크기 기록 state\sizes\<날짜>.tsv 읽기(칸: KB<탭>경로<탭>파일 수<탭>일부만<탭>설명). 경로가 @ 로 시작하면 기록 줄(Meta)
+# 폴더별 크기 기록 state\sizes\<날짜>.tsv 읽기(칸: KB<탭>경로<탭>파일 수<탭>일부만<탭>설명). 경로가 @ 로 시작하면 기록 줄(Meta).
+#   폴더 줄의 설명이 「지난 값(날짜)」면 그날 시간 안에 못 재서 앞 기록 값을 옮긴 줄(Stale)
 function Read-SizesFile {
     param([string]$Path)
     $rows = @{}; $meta = @{}; $order = New-Object System.Collections.ArrayList
@@ -310,7 +330,9 @@ function Read-SizesFile {
         $kb = [double]0
         if (-not [double]::TryParse($c[0], [System.Globalization.NumberStyles]::Float, $script:Inv, [ref]$kb)) { continue }
         if ($c[1].StartsWith('@')) { $meta[$c[1].Substring(1)] = [pscustomobject]@{ KB = $kb; Text = $(if ($c.Count -ge 5) { $c[4] } else { '' }) }; continue }
-        $rows[$c[1]] = [pscustomobject]@{ KB = $kb; Part = ($c.Count -ge 4 -and $c[3] -eq '1') }
+        $cnt = 0; if ($c.Count -ge 3) { [void][int]::TryParse($c[2], [ref]$cnt) }
+        $stale = ''; if ($c.Count -ge 5 -and $c[4].StartsWith('지난 값')) { $stale = $c[4] }
+        $rows[$c[1]] = [pscustomobject]@{ KB = $kb; Part = ($c.Count -ge 4 -and $c[3] -eq '1'); Count = $cnt; Stale = $stale }
         [void]$order.Add($c[1])
     }
     [pscustomobject]@{ Rows = $rows; Meta = $meta; Order = $order }

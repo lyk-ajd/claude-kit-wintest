@@ -196,11 +196,12 @@ try {
     #   (작업 스케줄러로 돌 때는 이 셸의 환경 변수가 안 넘어가서 state\sizes-roots.txt 로 정함)
     function New-Blob { param([string]$Path, [double]$MB) [System.IO.File]::WriteAllBytes($Path, (New-Object byte[] ([int]($MB * 1048576)))) }
     $SzRoot = Join-Path $Root 'sz'
-    foreach ($d in @('projects\a', 'projects\b', 'home\docs', 'home\skipme')) { New-Item -ItemType Directory -Path (Join-Path $SzRoot $d) -Force | Out-Null }
+    foreach ($d in @('projects\a', 'projects\a\pkg\node_modules\dep', 'projects\b', 'home\docs', 'home\skipme')) { New-Item -ItemType Directory -Path (Join-Path $SzRoot $d) -Force | Out-Null }
     New-Blob (Join-Path $SzRoot 'projects\a\one.bin') 2
+    New-Blob (Join-Path $SzRoot 'projects\a\pkg\node_modules\dep\dep.bin') 3   # 프로젝트 묶음은 어느 깊이의 node_modules 도 안 잼(4째 칸)
     New-Blob (Join-Path $SzRoot 'home\skipme\big.bin') 3
     Write-Utf8 (Join-Path $SzRoot 'home\docs\note.txt') 'x'
-    Write-Utf8 (Join-Path $AgentDir 'state\sizes-roots.txt') ("# 시험`n프로젝트`t" + $SzRoot + "\projects\*`n홈`t" + $SzRoot + "\home\*`tskipme`n")
+    Write-Utf8 (Join-Path $AgentDir 'state\sizes-roots.txt') ("# 시험`n프로젝트`t" + $SzRoot + "\projects\*`t`tnode_modules`n홈`t" + $SzRoot + "\home\*`tskipme`n")
 
     # ── 3. 매일 작업 ─────────────────────────────────────────────────────
     $beforeN = Get-DailyCount
@@ -269,7 +270,7 @@ try {
     $PA = Join-Path $SzRoot 'projects\a'; $PC = Join-Path $SzRoot 'projects\c'
     $SA = Get-ShortPath $PA; $SC = Get-ShortPath $PC
 
-    Check 'sizes.ps1: 묶음별 폴더 크기를 sizes\<오늘>.tsv 에(뺄 이름 · 정션 안 따라감 · @잰 곳 밖), -Dry 는 아무것도 안 씀' {
+    Check 'sizes.ps1: 묶음별 폴더 크기를 sizes\<오늘>.tsv 에(뺄 이름 · 정션 안 따라감 · 깊은 node_modules 뺌 · @잰 곳 밖), -Dry 는 아무것도 안 씀' {
         $j = $null; try { $j = New-Item -ItemType Junction -Path (Join-Path $SzRoot 'home\docs\link') -Target (Join-Path $SzRoot 'projects') -ErrorAction Stop } catch { }
         $before = @(Get-ChildItem -LiteralPath (Join-Path $AgentDir 'state') -Recurse -Force).Count
         $dry = (& $SizesPs -Dry | ForEach-Object { [string]$_ }) -join "`n"
@@ -281,7 +282,7 @@ try {
         if ($before -ne $after) { Fail ('-Dry 가 state 를 바꿈: ' + $before + ' → ' + $after) }
         elseif ($dry -notmatch '늘어난 곳: 지난 기록 없음') { Fail ('-Dry 글: ' + $dry) }
         elseif (-not $s) { Fail '오늘 기록이 안 생김' }
-        elseif (-not $s.Rows.ContainsKey($PA) -or [math]::Abs($s.Rows[$PA].KB - 2048) -gt 1) { Fail ('projects\a 줄 KB: ' + $(if ($s.Rows.ContainsKey($PA)) { $s.Rows[$PA].KB } else { '없음' })) }
+        elseif (-not $s.Rows.ContainsKey($PA) -or [math]::Abs($s.Rows[$PA].KB - 2048) -gt 1) { Fail ('projects\a 줄 KB(node_modules 를 쟀으면 5120): ' + $(if ($s.Rows.ContainsKey($PA)) { $s.Rows[$PA].KB } else { '없음' })) }
         elseif ($s.Rows.ContainsKey((Join-Path $SzRoot 'home\skipme'))) { Fail '뺄 이름 skipme 를 잼' }
         elseif (-not $s.Rows.ContainsKey($docs) -or $s.Rows[$docs].KB -gt 100) { Fail ('home\docs 줄 KB(정션을 따라갔으면 2048 넘음): ' + $(if ($s.Rows.ContainsKey($docs)) { $s.Rows[$docs].KB } else { '없음' })) }
         elseif (-not $s.Meta.ContainsKey('잰 곳 밖') -or -not $s.Meta.ContainsKey('시스템 파일') -or -not $s.Meta.ContainsKey('권한')) { Fail ('@ 줄: ' + (@($s.Meta.Keys) -join ', ')) }
@@ -331,6 +332,51 @@ try {
         elseif ($d2 -notmatch ('-5MB ' + [regex]::Escape($SA))) { Fail ('sizes-diff 그제와: ' + $d2) }
         elseif ($bad -notmatch 'YYYY-MM-DD') { Fail ('틀린 날짜: ' + $bad) }
         else { Pass ('기준 ' + (Format-SizeKB $g0) + ' → ' + (Format-SizeKB $g1) + ' · ' + (($d -split "`n")[0])) }
+    }
+    Check 'sizes.ps1: 시간 넘긴 묶음의 못 잰 폴더는 지난 값(날짜)로 채우고(지난 기록에 없으면 못 잼) 늘어난 곳 · 알림에서 뺌, sizes-diff 는 주의 줄' {
+        Move-Day 1
+        $y = (Get-Date).Date.AddDays(-1).ToString('yyyy-MM-dd')
+        $prev = Read-SizesFile (Join-Path $SzDir ($y + '.tsv'))
+        New-Blob (Join-Path $PA 'five.bin') 5
+        $PD = Join-Path $SzRoot 'projects\d'; New-Item -ItemType Directory -Path $PD -Force | Out-Null; New-Blob (Join-Path $PD 'd.bin') 1
+        $env:PCOPT_LIMIT_SEC = '0'   # 묶음마다 0초: 첫 폴더부터 시간 넘김
+        $o = & $SizesPs | Select-Object -Last 1
+        Remove-Item Env:PCOPT_LIMIT_SEC -ErrorAction SilentlyContinue
+        $s = Read-SizesFile (Join-Path $SzDir ((Get-Date -Format 'yyyy-MM-dd') + '.tsv'))
+        $Diff = Join-Path $AgentDir 'tools\sizes-diff.ps1'
+        $d = (& $Diff -Old $y -MinGB 0.001 | ForEach-Object { [string]$_ }) -join "`n"
+        $pa = $null; if ($s.Rows.ContainsKey($PA)) { $pa = $s.Rows[$PA] }
+        if ($o.Late -notmatch '프로젝트\(\d+곳 지난 값, 1곳 못 잼\)') { Fail ('시간 넘김: ' + $o.Late) }
+        elseif (-not $pa -or $pa.Stale -ne ('지난 값(' + $y + ')') -or $pa.KB -ne $prev.Rows[$PA].KB) { Fail ('projects\a 줄: ' + $(if ($pa) { [string]$pa.KB + ' ' + $pa.Stale } else { '없음' }) + ' / 어제 ' + $prev.Rows[$PA].KB) }
+        elseif ($s.Rows.ContainsKey($PD)) { Fail '지난 기록에 없는 폴더를 채움' }
+        elseif (-not $s.Meta.ContainsKey('시간 넘김')) { Fail ('@ 줄: ' + (@($s.Meta.Keys) -join ', ')) }
+        elseif ($o.Grown -or ($o.Why -join ' | ') -match [regex]::Escape($SA)) { Fail ('지난 값 줄이 늘어난 곳 · 알림에 들어감: ' + $o.Grown + ' / ' + ($o.Why -join ' | ')) }
+        elseif ($d -notmatch '주의: 지난 값으로 채운 곳' -or $d -notmatch '시간 넘김' -or $d -notmatch '늘어난 곳\([^)]*\): 없음') { Fail ('sizes-diff: ' + $d) }
+        else { Pass $o.Late }
+        # 뒤 칸이 보는 오늘 기록은 다시 제대로 잰 것으로
+        Remove-Own (Join-Path $PA 'five.bin'); Remove-Item -LiteralPath $PD -Recurse -Force -ErrorAction SilentlyContinue
+        $null = & $SizesPs | Select-Object -Last 1
+    }
+    Check 'sizes.ps1: 기본 재는 곳(sizes-roots.txt 없음)을 -Dry 로, 묶음마다 2초면 시간 넘김을 묶음 이름으로 남기고 오래 안 걸림' {
+        $rf = Join-Path $AgentDir 'state\sizes-roots.txt'; $keep = Read-Utf8 $rf; Remove-Own $rf
+        $env:PCOPT_LIMIT_SEC = '2'
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        $dry = (& $SizesPs -Dry | ForEach-Object { [string]$_ }) -join "`n"
+        $sec = [int]$sw.Elapsed.TotalSeconds
+        Remove-Item Env:PCOPT_LIMIT_SEC -ErrorAction SilentlyContinue; Write-Utf8 $rf $keep
+        if ($dry -notmatch '(?m)^폴더 [1-9]\d*곳') { Fail ('-Dry 글: ' + $dry) }
+        elseif ($dry -notmatch 'Program Files') { Fail ('Program Files 를 안 잼: ' + $dry) }
+        elseif ($sec -gt 150) { Fail ('너무 오래 걸림 ' + $sec + '초') }
+        else { Pass ((($dry -split "`n")[0]) + ', ' + $sec + '초') }
+    }
+    Check 'sizes.ps1: Docker 안 쓰는 볼륨 줄(docker system df)을 읽어 기준을 넘으면 알림 조건에' {
+        $fd = Join-Path $Root 'fakedocker'; New-Item -ItemType Directory -Path $fd -Force | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $fd 'docker.cmd'), ("@echo off`r`necho Images`t1.2GB (50%%)`r`necho Local Volumes`t12.5GB (100%%)`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+        $oldPath = $env:PATH; $env:PATH = $fd + ';' + $env:PATH; $env:PCOPT_DOCKER_GB = '5'
+        $dry = (& $SizesPs -Dry | ForEach-Object { [string]$_ }) -join "`n"
+        $env:PATH = $oldPath; $env:PCOPT_DOCKER_GB = '1000000'
+        if ($dry -notmatch '알림 조건: .*Docker 안 쓰는 볼륨 1[23]GB') { Fail ('-Dry 글: ' + $dry) }
+        else { Pass (($dry -split "`n" | Where-Object { $_ -like '알림 조건*' }) -join '') }
     }
     Remove-Item Env:PCOPT_GROW_GB -ErrorAction SilentlyContinue; Remove-Item Env:PCOPT_GROW7_GB -ErrorAction SilentlyContinue; Remove-Item Env:PCOPT_DOCKER_GB -ErrorAction SilentlyContinue
 
