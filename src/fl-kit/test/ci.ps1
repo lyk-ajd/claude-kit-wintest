@@ -925,9 +925,10 @@ rc = run('--pending-only')
 fb = os.path.join(C.REPORTS, time.strftime('%F') + '-old-lines.md')
 fbt = open(fb, encoding='utf-8').read() if os.path.exists(fb) else ''
 r['25시간 보냄 · 31시간 · 모름 보고서'] = rc == 0 and sent == ['어젯밤 줄'] and '못 보낸 옛 줄 2개' in fbt and '만든 때 모름' in fbt
-# 이 판 전 줄(만든 때 기록 없음)은 줄 안 날짜로: 이틀 전 날짜는 옛 줄, 오늘 날짜는 보냄
+# 이 판 전 줄(만든 때 기록 없음)은 줄 안 날짜로: 사흘 전 날짜는 옛 줄, 오늘 날짜는 보냄
+#   (YYYY-MM-DD 는 그날 23:59 로 짐작해서 이틀 전이면 나이가 24시간 + 자정 뒤 지난 시간이라 06시 전에 돌면 30시간을 못 넘김, 12-07 윈도우 Actions 12:54 실패)
 sent.clear()
-d2 = time.strftime('%F', time.localtime(time.time() - 2 * 86400))
+d2 = time.strftime('%F', time.localtime(time.time() - 3 * 86400))
 with open(pend, 'w', encoding='utf-8') as f:
     f.write(f'[결정 요청] 피드백 루프 {d2} 안 1개\n[결정 요청] 피드백 루프 {time.strftime("%F")} 안 1개\n')
 bs.save_at({})
