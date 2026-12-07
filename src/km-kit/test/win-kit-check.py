@@ -184,6 +184,12 @@ rc, o, e = hook('guard-push-deploy.mjs', 'PreToolUse', 'Bash', {'command': 'git 
 check('3 훅 동작', 'git push 를 확인 없이 지나가게 두지 않음', ('deny' in o or 'ask' in o), tail(o + e))
 rc, o, e = hook('guard-push-deploy.mjs', 'PreToolUse', 'PowerShell', {'command': 'git push origin main'})
 check('3 훅 동작', 'PowerShell 도구의 git push 도 막음', ('deny' in o or 'ask' in o), tail(o + e))
+rc, o, e = hook('bg-stop-ok.mjs', 'PreToolUse', 'Bash', {'command': 'taskkill //IM node.exe //F'})
+check('3 훅 동작', 'Git Bash 의 taskkill //IM(이름으로 끄기)을 막음', '"deny"' in o, tail(o + e))
+rc, o, e = hook('bg-stop-ok.mjs', 'PreToolUse', 'PowerShell', {'command': 'Get-Process node | Stop-Process -Force'})
+check('3 훅 동작', 'PowerShell 의 Get-Process | Stop-Process 를 막음', '"deny"' in o, tail(o + e))
+rc, o, e = hook('bg-stop-ok.mjs', 'PreToolUse', 'PowerShell', {'command': 'Stop-Process -Id 1234 -Force'})
+check('3 훅 동작', 'PowerShell 의 Stop-Process -Id(숫자 pid)는 그대로', rc == 0 and '"deny"' not in o, tail(o + e))
 eng = os.path.join(F, 't-en.jsonl')
 with open(eng, 'w', encoding='utf-8') as fh:
     fh.write(json.dumps({'type': 'assistant', 'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': 'Done. I updated the configuration files, reran the whole test suite, and everything passed successfully on the first try.'}]}}) + '\n')
@@ -239,6 +245,10 @@ p = os.path.join(K, 'global', 'hooks', 'slack-type-guard.mjs')
 if os.path.isfile(p):
     rc, o, e = run(['node', p, '--selftest'], cwd=os.path.join(K, 'global', 'hooks'), timeout=120)
     selftest_out('slack-type-guard.mjs --selftest', rc, o, e)
+p = os.path.join(K, 'global', 'hooks', 'bg-stop-ok.mjs')
+if os.path.isfile(p):
+    rc, o, e = run(['node', p, '--selftest'], cwd=os.path.join(K, 'global', 'hooks'), timeout=120)
+    selftest_out('bg-stop-ok.mjs --selftest', rc, o, e)
 
 # ── 5. 묶음별 스크립트: 셸 문법 · 맥 전용 명령 · 파이썬 컴파일 ──────────────
 MAC = re.compile(r'\b(launchctl|osascript|pbcopy|pbpaste|caffeinate|ditto|sw_vers|defaults (?:read|write)|security (?:find|add|delete)-generic-password|open -a|mdfind|plutil|xattr|codesign|diskutil|tmutil|pmset|networksetup|scutil|brew)\b|/Applications/|~/Library/|\$HOME/Library/')
