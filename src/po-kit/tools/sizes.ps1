@@ -21,7 +21,9 @@
 # 재는 곳: 아래 $Default. state\sizes-roots.txt 가 있으면 그것으로 바꾼다. 한 줄에
 #   `묶음 이름<탭>경로<탭>뺄 이름(쉼표, 맨 위 단계만)<탭>어느 깊이에서든 들어가지 않을 폴더 이름(쉼표)`,
 #   경로 끝 \* 는 그 아래 폴더 하나하나, \*\* 는 두 단계 아래. %USERPROFILE% 같은 환경 변수를 쓴다. # 으로 시작하는 줄은 주석.
-#   묶음마다 $LimitSec 초, 모두 합쳐 $TotalSec 초 안에 잰다(매일 작업이 길어지면 그사이 PC 를 끌 때 남은 공간 경보까지 빠지므로).
+#   모두 합쳐 약 $TotalSec 초 안에 잰다(매일 작업이 길어지면 그사이 PC 를 끌 때 남은 공간 경보까지 빠지므로). 묶음마다 남은 시간을 남은 묶음 수로 나눠 받고
+#   (최대 $LimitSec 초), 앞 묶음이 시간을 다 써도 $MinSec 초는 받는다: 합계 한도만 두면 뒤쪽 묶음(시스템 쪽)이 날마다 한 번도 못 잴 수 있다.
+#   묶음 안에서는 지난번에 다 못 잰 폴더(지난 값 · 일부만 · 지난 기록에 없음)를 먼저 잰다. 같은 폴더가 날마다 시간 넘김으로 처음 지난 값만 이어받지 않고 돌아가며 잰다.
 #   넘기면 그 묶음의 남은 폴더(재다 멈춘 폴더 포함)는 지난 기록 값을 「지난 값(날짜)」로 옮기고, 지난 기록에도 없으면 못 잰 곳으로 둔다(잰 곳 밖으로 감).
 #   @시간 넘김에 묶음 이름과 몇 곳인지 남긴다. 시스템 쪽은 묶음을 나눠 Program Files 가 시간을 다 써도 다른 곳은 잰다.
 param([switch]$Dry)
@@ -31,8 +33,8 @@ $ErrorActionPreference = 'Continue'
 $AgentDir = Split-Path -Parent $PSScriptRoot
 $St = Join-Path $AgentDir 'state'
 $Sz = Join-Path $St 'sizes'
-$GrowGB = 3; $Grow7GB = 5; $DockerGB = 5; $QuietDays = 7; $KeepDays = 35; $LimitSec = 180; $TotalSec = 600
-# 시험용으로 기준을 작게 바꾸는 환경 변수(GB, 소수 가능. PCOPT_LIMIT_SEC 은 묶음마다 초)
+$GrowGB = 3; $Grow7GB = 5; $DockerGB = 5; $QuietDays = 7; $KeepDays = 35; $LimitSec = 180; $TotalSec = 600; $MinSec = 30
+# 시험용으로 기준을 작게 바꾸는 환경 변수(GB, 소수 가능. PCOPT_LIMIT_SEC 은 묶음마다 최대 초, $MinSec 보다 작아도 이 값을 넘지 않음)
 if ($env:PCOPT_LIMIT_SEC) { $LimitSec = [double]::Parse($env:PCOPT_LIMIT_SEC, $script:Inv) }
 if ($env:PCOPT_GROW_GB) { $GrowGB = [double]::Parse($env:PCOPT_GROW_GB, $script:Inv) }
 if ($env:PCOPT_GROW7_GB) { $Grow7GB = [double]::Parse($env:PCOPT_GROW7_GB, $script:Inv) }
@@ -103,31 +105,41 @@ foreach ($l in $lines) {
 }
 $rows = New-Object System.Collections.ArrayList
 $seen = @{}; $late = @(); $denied = 0; $filled = 0; $missed = 0
-$total = [System.Diagnostics.Stopwatch]::StartNew()
+$total = [System.Diagnostics.Stopwatch]::StartNew(); $left = $groups.Count
 foreach ($g in $groups) {
-    $clock = [System.Diagnostics.Stopwatch]::StartNew(); $over = $false; $n = 0; $u = 0
+    # 이 묶음에 줄 시간: 남은 합계 시간 ÷ 남은 묶음 수(최대 $LimitSec 초, 앞 묶음이 다 써도 $MinSec 초)
+    $budget = [math]::Min($LimitSec, [math]::Max($MinSec, ($TotalSec - $total.Elapsed.TotalSeconds) / $left)); $left--
+    # 폴더 차례: 지난번에 다 못 잰 폴더를 앞에, 지난번에 다 잰 폴더를 뒤에(각각 원래 차례)
+    $first = New-Object System.Collections.ArrayList; $then = New-Object System.Collections.ArrayList
     foreach ($ent in $gmap[$g]) {
         foreach ($d in (Expand-Root $ent[0] $ent[1])) {
             if ($seen.ContainsKey($d.FullName)) { continue }   # 두 묶음에 겹치는 폴더는 한 번만
             $seen[$d.FullName] = 1
-            if (-not $over -and ($clock.Elapsed.TotalSeconds -gt $LimitSec -or $total.Elapsed.TotalSeconds -gt $TotalSec)) { $over = $true }
-            $part = $null
-            if (-not $over) {
-                $m = Measure-Dir -Root $d.FullName -Clock $clock -LimitSec $LimitSec -SkipNames $ent[2]
-                $denied += $m.Denied
-                $row = [pscustomobject]@{ KB = [math]::Round($m.Bytes / 1024); Path = $d.FullName; Count = $m.Count; Part = (-not $m.Complete); Stale = '' }
-                if ($m.Complete) { [void]$rows.Add($row); continue }
-                $over = $true; $part = $row
-            }
-            # 시간 넘겨 못 잰 폴더: 지난 기록 값을 옮긴다(이미 옮긴 값이면 처음 날짜 그대로). 지난 기록에도 없으면 재다 멈춘 값(일부만)만 남긴다
             $o = $null; if ($last -and $last.Rows.ContainsKey($d.FullName)) { $o = $last.Rows[$d.FullName] }
-            if ($o -and -not $o.Part) {
-                [void]$rows.Add([pscustomobject]@{ KB = $o.KB; Path = $d.FullName; Count = $o.Count; Part = $false; Stale = $(if ($o.Stale) { $o.Stale } else { '지난 값(' + $lastFile.BaseName + ')' }) })
-                $n++
-            } else {
-                if ($part) { [void]$rows.Add($part) }
-                $u++
-            }
+            $it = [pscustomobject]@{ Dir = $d; Nm = $ent[2] }
+            if ($o -and -not $o.Part -and -not $o.Stale) { [void]$then.Add($it) } else { [void]$first.Add($it) }
+        }
+    }
+    $clock = [System.Diagnostics.Stopwatch]::StartNew(); $over = $false; $n = 0; $u = 0
+    foreach ($it in @($first) + @($then)) {
+        $d = $it.Dir
+        if (-not $over -and $clock.Elapsed.TotalSeconds -gt $budget) { $over = $true }
+        $part = $null
+        if (-not $over) {
+            $m = Measure-Dir -Root $d.FullName -Clock $clock -LimitSec $budget -SkipNames $it.Nm
+            $denied += $m.Denied
+            $row = [pscustomobject]@{ KB = [math]::Round($m.Bytes / 1024); Path = $d.FullName; Count = $m.Count; Part = (-not $m.Complete); Stale = '' }
+            if ($m.Complete) { [void]$rows.Add($row); continue }
+            $over = $true; $part = $row
+        }
+        # 시간 넘겨 못 잰 폴더: 지난 기록 값을 옮긴다(이미 옮긴 값이면 처음 날짜 그대로). 지난 기록에도 없으면 재다 멈춘 값(일부만)만 남긴다
+        $o = $null; if ($last -and $last.Rows.ContainsKey($d.FullName)) { $o = $last.Rows[$d.FullName] }
+        if ($o -and -not $o.Part) {
+            [void]$rows.Add([pscustomobject]@{ KB = $o.KB; Path = $d.FullName; Count = $o.Count; Part = $false; Stale = $(if ($o.Stale) { $o.Stale } else { '지난 값(' + $lastFile.BaseName + ')' }) })
+            $n++
+        } else {
+            if ($part) { [void]$rows.Add($part) }
+            $u++
         }
     }
     if ($over) {
@@ -156,7 +168,7 @@ if ($last -and $last.Meta.ContainsKey('잰 곳 밖') -and -not $last.Meta.Contai
 $meta = New-Object System.Collections.ArrayList
 [void]$meta.Add(@($sysKB, '시스템 파일', $(if ($sysNames.Count) { ($sysNames -join ' · ') + ' ' + (Format-SizeKB $sysKB) + '(잰 곳 밖 계산에서 뺌, 메모리 상황에 따라 크기가 바뀜)' } else { '없음 또는 못 읽음' })))
 [void]$meta.Add(@(0, '권한', $(if ($denied) { '못 읽은 폴더 ' + $denied + '곳(관리자 전용 등, 그 안은 잰 곳 밖으로 셈)' } else { '다 읽음' })))
-if ($late.Count) { [void]$meta.Add(@(0, '시간 넘김', (($late -join ' · ') + ': 묶음마다 ' + $LimitSec + '초 · 모두 ' + $TotalSec + '초 안에 다 못 잼. 지난 값은 앞 기록을 옮긴 것, 못 잰 곳은 잰 곳 밖으로 셈'))) }
+if ($late.Count) { [void]$meta.Add(@(0, '시간 넘김', (($late -join ' · ') + ': 시간 안에 다 못 잼(모두 약 ' + $TotalSec + '초를 묶음마다 나눠 씀, 묶음마다 최대 ' + $LimitSec + '초). 지난 값은 앞 기록을 옮긴 것, 못 잰 곳은 잰 곳 밖으로 셈'))) }
 [void]$meta.Add(@($outKB, '잰 곳 밖', ((Format-SizeKB $outKB) + ' = 쓰는 공간 ' + (Format-SizeKB $usedKB) + ' - 잰 곳 합 ' + (Format-SizeKB $inKB) + ' - 시스템 파일 ' + (Format-SizeKB $sysKB) +
     $(if ($outD) { ', 전날 ' + $outD + 'GB' } else { '' }) + $(if ($missed) { ', 시간 넘겨 ' + $missed + '곳 못 잰 날이라 부풀려짐' } else { '' }) + $(if ($filled) { ', ' + $filled + '곳은 지난 값' } else { '' }))))
 
