@@ -1,0 +1,34 @@
+#!/bin/sh
+# 공개 윈도우 시험 저장소(claude-kit-wintest) 사본에 까는 pre-push 지킴이(맥 · 윈도우 Git 공통, Git for Windows 는 sh 로 돌림).
+# 올릴 커밋(올리는 ref 에서 닿는 기록 전체)의 작성자 · 커밋한 사람 메일이 GitHub noreply(@users.noreply.github.com)가 아니면
+# 아무것도 올리지 않고 멈춘다. 12-07 사본 git 설정이 실명이라 공개 가지 셋에 실명 · 회사 메일 커밋 8개가 올라간 일 뒤에 만듦.
+# git 이 부름: $1 = 원격 이름, $2 = 주소, 표준 입력 = "<로컬 ref> <로컬 sha> <원격 ref> <원격 sha>" 줄들.
+# 까는 법: setup.sh(맥) · setup.ps1(윈도우). 메일은 화면에 찍지 않는다(어느 칸이 noreply 가 아닌지만).
+bad=0
+tab=$(printf '\t')
+while read -r lref lsha rref rsha; do
+  [ -n "$lsha" ] || continue
+  case "$lsha" in *[!0]*) ;; *) continue ;; esac   # 지우기 push: 올릴 커밋 없음
+  list=$(git log --format="%h${tab}%ae${tab}%ce" "$lsha" 2>/dev/null) || {
+    echo "[wintest 지킴이] $lref 의 기록을 못 읽어 멈춰요." >&2; exit 1; }
+  while IFS="$tab" read -r h ae ce; do
+    [ -n "$h" ] || continue
+    for pair in "작성자:$ae" "커밋한 사람:$ce"; do
+      who=${pair%%:*}; mail=$(printf '%s' "${pair#*:}" | tr 'A-Z' 'a-z')
+      case "$mail" in
+        *@users.noreply.github.com) ;;
+        *) echo "[wintest 지킴이] $lref 커밋 $h: $who 메일이 GitHub noreply 가 아니에요." >&2; bad=$((bad + 1)) ;;
+      esac
+    done
+  done <<EOF
+$list
+EOF
+done
+if [ "$bad" -gt 0 ]; then
+  echo "[wintest 지킴이] noreply 가 아닌 칸 $bad 곳: 아무것도 올리지 않았어요(공개 저장소라 올리면 실명 · 회사 메일이 드러나요)." >&2
+  echo "  고치는 법: 사본에 setup 을 다시 돌린 뒤(user.email = kit-test@users.noreply.github.com)," >&2
+  echo "  마지막 커밋이면 git commit --amend --reset-author --no-edit, 여럿이면 git rebase <바탕> --exec 'git commit --amend --reset-author --no-edit'." >&2
+  echo "  이미 공개된 가지를 고치는 덮어 올리기는 사용자 승인 뒤." >&2
+  exit 1
+fi
+exit 0
