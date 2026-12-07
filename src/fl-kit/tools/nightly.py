@@ -34,6 +34,7 @@ MEM_RETRY = os.path.join(C.STATE, 'memory-retry.txt')  # 안이 버려져 한 �
 INBOX = os.path.join(C.STATE, 'inbox.jsonl')
 DECISIONS = os.path.join(C.STATE, 'decisions.jsonl')
 NIGHTLY = os.path.join(C.STATE, 'nightly')
+SLACK_SINCE = os.path.join(C.STATE, 'slack-since.txt')  # 슬랙 지휘 봇 글을 처음 읽은 날
 ISSUED_IN_PROMPT = 40  # 지시문에는 답 전 안 모두와 최근 40개(안 하나 약 450자). 코드 거름은 전부로. 글자 합은 pipeline.fit_ctx 가 다시 줄임
 DUP_RATIO = 0.6  # 같은 파일에서 바꿀 글이 이만큼 닮으면 같은 안(작성자 맥에서 이틀 동안 낸 안 8개끼리 최대 0.37)
 YES_RATIO = 0.9  # 예로 받은 안은 반영 전 밤에 거의 같은 글이 다시 나올 때만 같은 안
@@ -69,6 +70,16 @@ def log(s):
     os.makedirs(C.STATE, exist_ok=True)
     with open(os.path.join(C.STATE, 'nightly.log'), 'a') as f:
         f.write(line + '\n')
+
+
+def read_first(path):
+    """파일 첫 줄이 날짜(YYYY-MM-DD)면 그 날, 아니면 ''."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            v = f.readline().strip()
+    except OSError:
+        return ''
+    return v if re.fullmatch(r'\d{4}-\d{2}-\d{2}', v) else ''
 
 
 def read_set(path):
@@ -548,6 +559,13 @@ def attach_judge(cls, b, log, byid, names, judge=None):
     return cls
 
 
+def where(m):
+    """보고서의 프로젝트 칸. 슬랙 글은 「슬랙」, 봇이 넣은 탭을 찾았으면 그 탭 프로젝트도."""
+    if m.get('via') != 'slack':
+        return C.short_proj(m['proj'])
+    return '슬랙' + (f' → {C.short_proj(m["proj"])}' if m.get('sid') else '')
+
+
 def render_report(day, ctx, dry):
     msgs, res, cls, cost, extra = ctx['msgs'], ctx['res'], ctx['cls'], ctx['cost'], ctx['extra']
     byid = {m['id']: m for m in msgs}
@@ -559,6 +577,13 @@ def render_report(day, ctx, dry):
     kinds = collections.Counter(p.get('cause') for p in props)
     title = f'# 피드백 루프 아침 보고: {day} 대화' + (' (시험 실행)' if dry else '')
     rate = f'{len(conf) / len(msgs) * 100:.0f}%' if msgs else '0%'
+    # 슬랙 지휘 봇으로 온 글은 따로 센다. 봇이 없는 PC 는 적지 않음
+    nsl = sum(1 for m in msgs if m.get('via') == 'slack')
+    sl = extra.get('slack') or {}
+    src = (f'(대화 기록 {len(msgs) - nsl} · 슬랙 {nsl}' + (f', 따로 두기 PC 라 탭을 못 찾아 뺀 슬랙 {sl["sep"]}' if sl.get('sep') else '')
+           + ')') if sl.get('dir') else ''
+    csl = sum(1 for m in conf if m.get('via') == 'slack')
+    csrc = f'(슬랙 {csl})' if src else ''
     # 알림판 종류(지휘자 docs/inbox.md 2절): 이 에이전트는 위험만 보낸다(안은 지휘자 탭, 안 0 밤은 run.log 에만).
     # 판정 · 원인 단계 실패 · 미판정 · 상한이면 위험(로그인 만료처럼 모두 실패해도 rc 0 이라 여기서 드러내야 함, 11-21 작업 끝 검토)
     # 모델 부르기가 모두 실패한 밤(로그인 만료 등)은 「0건 · 0개」만 보면 왜 위험인지 몰라 까닭을 요약에 넣는다(키트 Orca 없는 맥 시험).
@@ -610,7 +635,7 @@ def render_report(day, ctx, dry):
     if not risks and not (props or reask):
         ctx['quiet'] = f'알림판 안 보냄(안 0 · 위험 없음, 사용자 할 것 없음): {summary}'
     L = [title, '', *([board, ''] if board else []), *([ask, ''] if ask else []), '## 한눈에', '',
-         f'- 사람 메시지 {len(msgs)}건 → 1차 후보 {cand}건 → 확정 정정 · 불만 {len(conf)}건 (사람 메시지 중 {rate})',
+         f'- 사람 메시지 {len(msgs)}건{src} → 1차 후보 {cand}건 → 확정 정정 · 불만 {len(conf)}건{csrc} (사람 메시지 중 {rate})',
          f'- 원인: 지켜지지않음 {causes.get("지켜지지않음", 0)} · 규칙없음 {causes.get("규칙없음", 0)} · 방향틀림 {causes.get("방향틀림", 0)}',
          f'- 비용: 가중 {cost["w"] / 1e6:.2f}M (상한 {cost["cap"] / 1e6:.1f}M) · 호출 {cost["n"]}번 · {cost["secs"] / 60:.0f}분' +
          (' · **상한에 걸려 남은 메시지는 다음 밤으로**' if cost.get('stopped') else ''),
@@ -618,7 +643,7 @@ def render_report(day, ctx, dry):
            [f'- 판정 못 한 메시지 {extra["undecided"]}건: 다음 밤에 다시 봄'] if extra.get('undecided') else []),
          *([f'- 버린 안 {extra["dropped"]}개: 규칙 파일(CLAUDE.md · ~/.claude/docs/*.md)이 아닌 곳을 고치자는 안(state/nightly.log)'] if extra.get('dropped') else []),
          *([f'- 버린 안 {extra["loosen"]}개: 권한 · 승인 · 비밀값을 느슨하게 하는 안(이 루프로 내지 않음, 필요하면 사람이 직접 씀, state/nightly.log)'] if extra.get('loosen') else []),
-         f'- 기록 훅 받은편지: {extra.get("inbox", "없음(윈도우, 판정에는 영향 없음)" if C.WIN else "설치 전")} · 기록 파일 낱말 적중 {sum(1 for m in msgs if m["fam"])}건',
+         f'- 기록 훅 받은편지: {extra.get("inbox", "없음(윈도우, 판정에는 영향 없음)" if C.WIN else "설치 전")} · 기록 파일 낱말 적중 {sum(1 for m in msgs if m["fam"] and m.get("via") != "slack")}건',
          *([f'- {extra["accounts"]}'] if extra.get('accounts') else []),
          '']
     L += ['## 고칠 안 (안마다 예 · 아니오, 사용자가 정함)', '']
@@ -632,7 +657,7 @@ def render_report(day, ctx, dry):
                 ev.append(f'지침 기억 {i[4:]}')
             elif i in byid:
                 m = byid[i]
-                ev.append(f'`{i}` ({C.short_proj(m["proj"])}) "{m["text"].replace(chr(10), " ")[:80]}"')
+                ev.append(f'`{i}` ({where(m)}) "{m["text"].replace(chr(10), " ")[:80]}"')
             else:
                 ev.append(f'`{i}`')
         L.append('- 근거: ' + ' · '.join(ev))
@@ -694,7 +719,7 @@ def render_report(day, ctx, dry):
     L += ['', '## 확정된 정정 · 불만', '', '| 위치 | 프로젝트 | 갈래 | 원인 | 근거 구절 |', '|---|---|---|---|---|']
     for m in conf:
         r, it = res[m['id']], items.get(m['id'], {})
-        L.append(f'| `{m["id"]}` | {C.short_proj(m["proj"])} | {r.get("kind", "")} | {it.get("cause", "")} | {r.get("evidence", "")} |')
+        L.append(f'| `{m["id"]}` | {where(m)} | {r.get("kind", "")} | {it.get("cause", "")} | {r.get("evidence", "")} |')
     L += ['', '## 에이전트 개선 제안 (근거 있는 것만)', '']
     tips = []
     if msgs and cand / len(msgs) > 0.5:
@@ -728,14 +753,27 @@ def main():
     files = C.session_files(since_day=min(days))
     if not os.path.exists(DONE):  # 첫 밤: 그날만
         days = {day}
+    inj = {}
+    sess = [m for m in C.messages_for(files, inj=inj) if m['day'] in days]
+    # 슬랙 지휘 봇 스레드의 사용자 글도 사람 메시지로. 봇이 없는 PC 는 빈 목록.
+    # 슬랙 글을 처음 읽은 날(SLACK_SINCE) 앞은 보지 않는다: 첫 밤이나 그다음 밤에 앞 이틀치(작성자 맥은 하루에 100건 넘음)가
+    # 「앞날 안 본 것」으로 한꺼번에 들어와 상한을 먹지 않게. 정규 밤(--date 없음)만 적고 시험 실행 · 셈만(--plan) · 손으로 준
+    # 지난 날(--date)은 적지 않음: 지난 날이 적히면 다음 정규 밤에 그 뒤 날들이 몰림(오전엔 「오늘 밤」도 어제라 날짜로 못 막음)
+    since = min(read_first(SLACK_SINCE) or day, day)  # 지난 날을 다시 돌려도(--date · 시험 실행) 그날 슬랙 글은 봄
+    slack, sinfo = C.slack_messages({d for d in days if d >= since}, inj, {(m['day'], C.norm_key(m['text'])) for m in sess})
+    if sinfo['dir'] and not (a.dry or a.plan or a.date) and not os.path.exists(SLACK_SINCE):
+        with open(SLACK_SINCE, 'w', encoding='utf-8') as f:
+            f.write(day + '\n')
     # 그날은 안 본 것(시험 실행이면 전부), 앞 날들은 안 본 것만
-    msgs = [m for m in C.messages_for(files) if m['day'] in days
-            and (m['id'] not in done or (a.dry and m['day'] == day))]
+    msgs = [m for m in sess + slack if m['id'] not in done or (a.dry and m['day'] == day)]
     if a.limit:
         msgs = msgs[:a.limit]
-    log(f'== {day} 시작: 볼 메시지 {len(msgs)}건(그날 {sum(1 for m in msgs if m["day"] == day)}) · 상한 {a.max_weight / 1e6:.1f}M' + (' · 시험 실행' if a.dry else ''))
+    nsl = sum(1 for m in msgs if m.get('via') == 'slack')
+    log(f'== {day} 시작: 볼 메시지 {len(msgs)}건(그날 {sum(1 for m in msgs if m["day"] == day)}'
+        + (f' · 슬랙 {nsl}, 대화 기록과 겹쳐 뺀 {sinfo["dup"]} · 봇이 넣은 탭을 찾아 앞뒤를 붙인 {sinfo["ctx"]}' + (f' · 따로 두기 PC 라 탭을 못 찾아 뺀 {sinfo["sep"]}' if sinfo['sep'] else '') if sinfo['dir'] else '')
+        + f') · 상한 {a.max_weight / 1e6:.1f}M' + (' · 시험 실행' if a.dry else ''))
     if a.plan:
-        print(json.dumps({'day': day, 'msgs': len(msgs), 'by_day': collections.Counter(m['day'] for m in msgs)}, ensure_ascii=False))
+        print(json.dumps({'day': day, 'msgs': len(msgs), 'by_day': collections.Counter(m['day'] for m in msgs), 'slack': nsl}, ensure_ascii=False))
         return
     tag = f'nightly-{day}' + ('-dry' if a.dry else '')
     b1 = C.Budget(a.max_weight * 0.7, USAGE, tag)  # 원인 · 안 단계 몫을 남겨 둔다
@@ -830,7 +868,7 @@ def main():
     ib = inbox_count(days)
     # 윈도우는 기록 훅을 걸지 않는다(node 가 없을 수 있음). 「설치 전」이면 안 깔린 것처럼 읽혀 따로 적는다(12-06 지휘자 F2)
     extra = {'inbox': f'{ib.get(day, 0)}건' if os.path.exists(INBOX) else ('없음(윈도우, 판정에는 영향 없음)' if C.WIN else '설치 전'), 'failed': len(failed), 'undecided': undecided,
-             'dropped': len(extra_dropped), 'loosen': len(extra_loosen), 'conflicts': conflicts}
+             'dropped': len(extra_dropped), 'loosen': len(extra_loosen), 'conflicts': conflicts, 'slack': sinfo}
     # 모델 부르기가 한 번도 성공하지 못한 밤: 보고서 · 알림판 요약에 까닭을 넣고 끝 코드 3
     all_failed = C.CALLS['fail'] > 0 and C.CALLS['ok'] == 0
     if all_failed:
@@ -869,7 +907,7 @@ def main():
                'confirmed': [{'id': m['id'], 'sid': m['sid'], 'line': m['line'], 'proj': m['proj'], 'kind': v.get('kind'),
                               'cause': next((i.get('cause') for i in cls.get('items', []) if i.get('id') == m['id']), '')}
                              for m, v in conf_pairs],
-               'counts': {'msgs': len(msgs), 'cand': sum(1 for r in res.values() if r.get('stage') == 'verify'),
+               'counts': {'msgs': len(msgs), 'slack': sum(1 for m in msgs if m.get('via') == 'slack'), 'cand': sum(1 for r in res.values() if r.get('stage') == 'verify'),
                           'confirmed': len(conf_pairs)},
                'res': {i: {k: r.get(k) for k in ('label', 'stage', 'kind', 'evidence')} for i, r in res.items()},
                'classify': cls}

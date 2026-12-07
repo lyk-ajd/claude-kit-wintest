@@ -398,9 +398,39 @@ def kst_day(ts):
         return ''
 
 
-def parse_session(path):
+SLACK_MARK = '[슬랙 지휘 봇]'
+SLACK_REF = re.compile(r'threads[\\/](\d+\.\d+)[\\/]in-(\d+)\.md')
+
+
+def _slack_refs(o):
+    """슬랙 지휘 봇이 탭 입력 칸에 넣은 줄(「[슬랙 지휘 봇] …」, 사람 입력 꼴이라 human_text 가 중계로 빼는 줄)이면
+    그 줄이 가리킨 받은 글 [(스레드, 글 번호)], 아니면 []. 여러 글을 한 줄에 묶어 넣은 때도 있어 모두 모은다."""
+    typ = o.get('type')
+    if typ == 'user':
+        if o.get('isMeta') or o.get('isCompactSummary'):
+            return []
+        origin, src = (o.get('origin') or {}).get('kind'), o.get('promptSource')
+        if not ((origin == 'human' and src in ('typed', 'queued')) or (o.get('entrypoint') == 'orca' and src == 'sdk')):
+            return []
+        t = _text_of(o.get('message', {}).get('content'))
+    elif typ == 'attachment':
+        a = o.get('attachment') or {}
+        if a.get('type') != 'queued_command' or (a.get('origin') or {}).get('kind') != 'human':
+            return []
+        p = a.get('prompt')
+        t = p if isinstance(p, str) else _text_of(p)
+    else:
+        return []
+    t = (t or '').lstrip()
+    if not t.startswith(SLACK_MARK):
+        return []
+    return [(m.group(1), int(m.group(2))) for m in SLACK_REF.finditer(t)]
+
+
+def parse_session(path, marks=None):
     """세션 하나를 차례(턴) 목록으로: [{'role':'human'|'claude', 'line', 'ts', 'text', 'tools'}].
-    Claude 차례는 사람 메시지 사이의 assistant 글을 모은 것(도구 이름도 같이)."""
+    Claude 차례는 사람 메시지 사이의 assistant 글을 모은 것(도구 이름도 같이).
+    marks(목록)를 주면 슬랙 지휘 봇이 넣은 줄의 자리도 모은다(차례는 그대로: 슬랙 글 앞뒤 대화를 붙일 때만 씀)."""
     turns, cur, seen_q = [], None, set()
     cwd = ''
     try:
@@ -433,6 +463,12 @@ def parse_session(path):
                 continue
             text = human_text(o)
             if text is None:
+                if marks is not None and 'threads' in line:
+                    refs = _slack_refs(o)
+                    if refs:  # 넣은 때 하던 Claude 차례(cur)는 아직 turns 에 없다: 앞뒤를 나눌 자리(cut)를 같이 둔다
+                        marks.append({'refs': refs, 'line': i, 'cwd': o.get('cwd', ''), 'queued': typ == 'attachment',
+                                      'ts': o.get('timestamp') or (o.get('attachment') or {}).get('timestamp', ''),
+                                      'pos': len(turns), 'cur': cur, 'cut': (len(cur['text']), len(cur['tools'])) if cur else (0, 0)})
                 continue
             queued = typ == 'attachment'
             key = ' '.join(text.split())[:200]
@@ -461,13 +497,74 @@ def _head(s, n):
     return s if len(s) <= n else s[:n] + '...'
 
 
-def messages_for(files, day=None, max_len=1500):
-    """사람 메시지마다 앞뒤 대화를 붙인 레코드. day(YYYY-MM-DD, KST)가 있으면 그날 것만."""
+def _ctx(t):
+    return {'role': t['role'], 'text': t['text'], 'tools': sorted(set(t.get('tools', [])))}
+
+
+def _with_slack(turns, marks):
+    """차례 목록에 봇이 넣은 줄을 사람 차례로 끼운 것(슬랙 글 앞뒤 대화에만 씀). 하던 Claude 차례는 넣은 자리에서 나눈다.
+    지휘자 탭은 하루 내내 봇 줄로만 말이 오가 사람 차례가 몇 시간 전이라, 끼우지 않으면 앞 대화가 그 옛 차례가 된다."""
+    by_cur, by_pos = {}, {}
+    for mk in marks:
+        if mk['cur'] is not None:
+            by_cur.setdefault(id(mk['cur']), []).append(mk)
+        else:
+            by_pos.setdefault(mk['pos'], []).append(mk)
+    out = []
+
+    def put(mk):
+        mk['at'] = len(out)
+        out.append({'role': 'human', 'text': '', 'tools': [], 'refs': mk['refs']})
+
+    def piece(t, a, b):
+        x = {'role': 'claude', 'text': t['text'][a[0]:b[0]].strip(), 'tools': t['tools'][a[1]:b[1]]}
+        if x['text'] or x['tools']:
+            out.append(x)
+
+    for k in range(len(turns) + 1):
+        for mk in by_pos.get(k, []):
+            put(mk)
+        if k == len(turns):
+            break
+        t = turns[k]
+        a = (0, 0)
+        for mk in by_cur.get(id(t), []):  # 넣은 차례대로라 자르는 자리는 늘기만 한다
+            piece(t, a, mk['cut'])
+            a = mk['cut']
+            put(mk)
+        if a == (0, 0):
+            out.append(t)
+        else:
+            piece(t, a, (len(t['text']), len(t['tools'])))
+    return out
+
+
+def _slack_ctx(sid, proj, alt, mk):
+    """봇이 넣은 줄 하나의 자리: 그 탭에서 앞 두 주고받음과 그 줄을 받은 Claude 답(slack_messages 가 씀).
+    앞 대화 속 봇 줄은 refs 만 두고 글은 slack_messages 가 받은 글 파일에서 채운다."""
+    at = mk['at']
+    nxt = alt[at + 1] if at + 1 < len(alt) and alt[at + 1]['role'] == 'claude' else None
+    return {'sid': sid, 'line': mk['line'], 'ts': mk['ts'], 'proj': proj, 'cwd': mk['cwd'], 'queued': mk['queued'],
+            'prev': [dict(_ctx(p), refs=p.get('refs')) for p in alt[max(0, at - 4):at]],
+            'next': {'text': nxt['text'], 'tools': sorted(set(nxt.get('tools', [])))} if nxt else None}
+
+
+def messages_for(files, day=None, max_len=1500, inj=None):
+    """사람 메시지마다 앞뒤 대화를 붙인 레코드. day(YYYY-MM-DD, KST)가 있으면 그날 것만.
+    inj(dict)를 주면 슬랙 지휘 봇이 넣은 줄의 자리를 (스레드, 글 번호) → 앞뒤 대화로 채운다(같은 글은 먼저 넣은 곳)."""
     out = []
     for path in files:
         sid = os.path.basename(path)[:-6]
         proj = os.path.basename(os.path.dirname(path))
-        turns, _ = parse_session(path)
+        marks = [] if inj is not None else None
+        turns, _ = parse_session(path, marks)
+        alt = _with_slack(turns, marks) if marks else []
+        for mk in marks or []:
+            c = None
+            for ref in mk['refs']:
+                if ref not in inj or (mk['ts'] or '~') < (inj[ref]['ts'] or '~'):
+                    c = c or _slack_ctx(sid, proj, alt, mk)
+                    inj[ref] = c
         seen = set()
         for k, t in enumerate(turns):
             if t['role'] != 'human':
@@ -484,10 +581,161 @@ def messages_for(files, day=None, max_len=1500):
             out.append({
                 'id': f'{sid[:8]}:{t["line"]}', 'sid': sid, 'line': t['line'], 'ts': t['ts'], 'day': kst_day(t['ts']),
                 'proj': proj, 'cwd': t.get('cwd', ''), 'text': t['text'], 'fam': families(t['text']), 'queued': t.get('queued', False),
-                'prev': [{'role': p['role'], 'text': p['text'], 'tools': sorted(set(p.get('tools', [])))} for p in prev],
+                'prev': [_ctx(p) for p in prev],
                 'next': {'text': nxt['text'], 'tools': sorted(set(nxt.get('tools', [])))} if nxt else None,
             })
     return out
+
+
+# ---------- 슬랙 지휘 봇으로 온 사용자 글 ----------
+# 슬랙 지휘 봇을 깐 PC 는 사용자 주 창구가 슬랙인데, 봇이 탭에 넣는 「[슬랙 지휘 봇] …」 줄은 중계라 사람 메시지에서 빠진다.
+# (작성자 맥 어느 날: 보고서 사람 메시지 5건, 그날 봇이 받은 사용자 글 128건)
+# 그래서 봇이 받아 쓴 파일(state/threads/<스레드>/in-NNN.md)의 「사용자가 쓴 글」을 사람 메시지로 더한다. 봇 폴더는 읽기만.
+
+def slack_dir():
+    """슬랙 지휘 봇이 받은 글을 쓰는 폴더(맥 · 윈도우 모두 홈의 Agents/slack-conductor/state/threads). 없으면 ''."""
+    d = os.environ.get('FEEDBACK_LOOP_SLACK_DIR') or os.path.join(HOME, 'Agents', 'slack-conductor', 'state', 'threads')
+    return d if os.path.isdir(d) else ''
+
+
+# 봇은 받은 때를 그 PC 의 지역 시간으로 적는다(node toLocaleString ko-KR). ICU 에 따라 「2026/12/7 11:38:13」 · 「2026. 12. 7. 11:38:13」
+SLACK_WHEN = re.compile(r'(\d{4})\D{1,3}(\d{1,2})\D{1,3}(\d{1,2})\D{1,3}(\d{1,2}):(\d{2})(?::(\d{2}))?')
+SLACK_GOT = re.compile(r'^- 받은 때: (.*)$', re.M)
+SLACK_FENCE = re.compile(r'^(`{3,})\S*$')
+
+
+def _slack_when(s):
+    m = SLACK_WHEN.search(s or '')
+    if not m:
+        return None
+    y, mo, d, h, mi, se = (int(x or 0) for x in m.groups())
+    try:  # 24시 꼴(자정)도 받게 시 · 분 · 초는 더한다
+        return (dt.datetime(y, mo, d) + dt.timedelta(hours=h, minutes=mi, seconds=se)).astimezone()
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _slack_said(body):
+    """받은 글 파일의 「## 사용자가 쓴 글」 칸 안 글(봇 sc verify 의 saidOf 와 같은 법). 없으면 None.
+    울타리 밖 제목만 본다: 앞 칸(알림판 첫 글 등)은 세션이 쓴 값을 울타리에 넣어 그 안에 같은 제목이 있을 수 있어서."""
+    ls = body.split('\n')
+    fence = ''
+    for i, l in enumerate(ls):
+        if fence:
+            if l == fence:
+                fence = ''
+            continue
+        f = SLACK_FENCE.match(l)
+        if f:
+            fence = f.group(1)
+            continue
+        if not l.startswith('## 사용자가 쓴 글'):
+            continue
+        j = i + 1
+        while j < len(ls) and not ls[j].strip():
+            j += 1
+        m = re.match(r'^(`{3,})text$', ls[j] if j < len(ls) else '')
+        if not m:
+            return None
+        try:
+            end = ls.index(m.group(1), j + 1)
+        except ValueError:
+            return None
+        return '\n'.join(ls[j + 1:end])
+    return None
+
+
+def norm_key(text):
+    return ' '.join((text or '').split())[:200]
+
+
+def slack_messages(days, inj=None, seen=(), max_len=1500):
+    """그날들(KST) 슬랙 지휘 봇 스레드의 사용자 글을 messages_for 와 같은 꼴 레코드로. (레코드 목록, 셈).
+    - id 는 slack:<스레드>:<글 번호>(봇이 탭에 언제 넣었든 같은 글은 같은 id). 봇이 넣은 탭 줄을 찾으면(inj) 그 탭의 앞뒤 대화 · 세션 ·
+      프로젝트를 붙이고, 못 찾으면 같은 스레드 앞 사용자 글 둘만 앞 대화로.
+    - 뺌: 서명(.sig) 없는 파일 · 사용자 본인 글이 아닌 것, 단추로 보낸 답(친 글이 아님), 첨부만, 긴 글(대화 기록과 같은 거름),
+      같은 스레드 같은 글, 대화 기록 사람 메시지에 같은 날 같은 글이 있는 것(seen: {(날, norm_key)}, 한 번만 세기)."""
+    d = slack_dir()
+    info = {'dir': bool(d), 'n': 0, 'dup': 0, 'ctx': 0, 'sep': 0}
+    out = []
+    if not d or not days:
+        return out, info
+    try:
+        ths = sorted(os.listdir(d))
+    except OSError:  # 봇을 지우거나 다시 까는 사이 · 권한 막힘: 봇이 없는 것처럼 조용히(밤 실행이 죽지 않게)
+        info['dir'] = False
+        return out, info
+    # 따로 두기 계정이 있는 PC 는 봇이 넣은 줄을 읽은 대화 기록에서 찾은 글만 받는다. 봇은 받은 글을 탭 하나로만 보내고
+    # 스레드 폴더에는 어느 탭인지 적지 않아, 못 찾은 글은 따로 둔 계정 탭으로 간 것일 수 있다(그 대화를 밤 계정
+    # claude -p 로 넘기지 않는 경계). 맞는 계정 없는 목록 줄만 있어도 같은 쪽으로.
+    sep = any(profile_skip()[:2])
+    # 오래된 스레드 파일은 열지 않는다(스레드 · 파일이 계속 늘어서). 받은 때가 파일 시각보다 이를 수는 없어 하루 여유만
+    since = (dt.datetime.fromisoformat(min(days)).replace(tzinfo=KST) - dt.timedelta(days=1)).timestamp()
+    inj = inj or {}
+    texts = {}
+    for th in ths:
+        p = os.path.join(d, th)
+        if not re.fullmatch(r'\d+\.\d+', th) or not os.path.isdir(p):
+            continue
+        try:
+            names = os.listdir(p)
+        except OSError:
+            continue
+        nums = sorted((int(m.group(1)), m.group(0)) for m in (re.fullmatch(r'in-(\d+)\.md', x) for x in names) if m)
+        prior, said = [], set()
+        for n, name in nums:
+            f = os.path.join(p, name)
+            try:
+                if os.path.getmtime(f) < since or not os.path.exists(f + '.sig'):
+                    continue
+                with open(f, encoding='utf-8', errors='replace') as fh:
+                    body = fh.read()
+            except OSError:
+                continue
+            if '\n- 보낸 사람: 사용자 본인' not in body:
+                continue
+            text = (_slack_said(body) or '').strip()
+            texts[(th, n)] = text  # 다른 글의 앞 대화로는 단추 답 · 첨부만인 글도 씀
+            if not text or text == '(글 없이 첨부만)' or re.search(r'^- 보낸 길: 슬랙 글의 「', body, re.M):
+                continue
+            g = SLACK_GOT.search(body)
+            got = g.group(1) if g else ''
+            posted = re.search(r'슬랙에 올린 때 ([^,)]+)', got)  # 봇이 꺼져 있던 동안 온 글은 사용자가 올린 때로
+            when = _slack_when(posted.group(1) if posted else got)
+            if when is None:
+                try:
+                    when = dt.datetime.fromtimestamp(os.path.getmtime(f)).astimezone()
+                except OSError:
+                    continue
+            ts = when.astimezone(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+            day = kst_day(ts)
+            key = norm_key(text)
+            before = prior[-2:]
+            prior.append(text)
+            if day not in days or len(text) > max_len:
+                continue
+            if key in said or (day, key) in seen:
+                info['dup'] += (day, key) in seen
+                continue
+            c = inj.get((th, n))
+            if c is None and sep:
+                info['sep'] += 1
+                continue
+            said.add(key)
+            info['ctx'] += c is not None
+            out.append({
+                'id': f'slack:{th}:{n}', 'sid': c['sid'] if c else '', 'line': c['line'] if c else 0, 'ts': ts, 'day': day,
+                'proj': c['proj'] if c else 'slack', 'cwd': c['cwd'] if c else '', 'text': text, 'fam': families(text),
+                'queued': c['queued'] if c else False, 'via': 'slack',
+                'prev': c['prev'] if c else [{'role': 'human', 'text': x, 'tools': []} for x in before],
+                'next': c['next'] if c else None,
+            })
+    for r in out:  # 탭 앞 대화 속 봇 줄 자리에 그 줄이 가리킨 사용자 글(못 읽은 옛 글은 자리 표시)
+        r['prev'] = [{'role': p['role'], 'tools': p['tools'],
+                      'text': ('\n'.join(texts.get(x) or '' for x in p['refs']).strip() or '(슬랙 글)') if p.get('refs') else p['text']}
+                     for p in r['prev']]
+    info['n'] = len(out)
+    return out, info
 
 
 def memory_files():
@@ -537,7 +785,8 @@ def session_files(since_day=None, until_day=None):
 
 def msg_label(m):
     """일하는 중에 친 글은 앞 Claude 차례가 끝나기 전에 온 말이라 표시해 둔다."""
-    return '[판정할 사용자 메시지, Claude 가 일하는 중에 보냄]' if m.get('queued') else '[판정할 사용자 메시지]'
+    via = ', 슬랙으로 보냄' if m.get('via') == 'slack' else ''  # 슬랙 지휘 봇 스레드에 쓴 글
+    return f'[판정할 사용자 메시지{", Claude 가 일하는 중에 보냄" if m.get("queued") else ""}{via}]'
 
 
 def render_context(m, mode='full'):
