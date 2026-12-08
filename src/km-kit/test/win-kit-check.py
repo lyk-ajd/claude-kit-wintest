@@ -297,8 +297,8 @@ if os.path.isfile(ACK) and os.path.isfile(ACKF) and PY:
         rc1, o1, e1 = hk(areg['PreToolUse'][0], sample('PreToolUse', 'SendMessage', hand))
         ok1 = rc1 == 0 and '"deny"' in o1 and TH in o1
         if not ok1:   # 못 막았으면 훅 파일을 셸이 찾는지 같이 찍음(경로 꼴 문제인지 가르기)
-            _r, _o, _e = hk('f="$CLAUDE_PROJECT_DIR/.claude/hooks/conductor-slack-ack.mjs"; [ -f "$f" ] && echo 파일있음 || echo "파일없음 $f"; command -v node || echo node없음', '')
-            o1 += ' / 진단 ' + _o + _e
+            _r, _o, _e = hk('f="$CLAUDE_PROJECT_DIR/.claude/hooks/conductor-slack-ack.mjs"; [ -f "$f" ] && echo 파일있음 || echo "파일없음 $f"; command -v node || echo node없음; node -p "\'node 홈 \' + require(\'os\').homedir()"', '')
+            o1 += ' / 진단 ' + _o + _e + ' 받은 글 자리 ' + thd   # node 홈과 받은 글 자리가 다르면 홈 문제
         check('4b 받았다 훅', label + ': 받았다 글 없이 맡기면 막음', ok1, tail(o1 + e1, 400))
         post = sample('PostToolUse', 'Bash', sent, extra={'tool_response': {'stdout': '슬랙에 올림(note)', 'stderr': ''}})
         rc2, o2, e2 = hk(areg['PostToolUse'][0], post)
