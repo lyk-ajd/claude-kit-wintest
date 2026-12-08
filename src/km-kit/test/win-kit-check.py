@@ -279,7 +279,8 @@ if os.path.isfile(ACK) and os.path.isfile(ACKF) and PY:
 
         def hk(cmd, data):
             try:
-                pr = subprocess.run([BASH, '-c', cmd], input=json.dumps(data, ensure_ascii=False), capture_output=True, text=True,
+                # data 는 sample() 이 만든 JSON 글(다시 감싸지 않음: 두 번 감싸면 훅이 글자 하나로 읽어 아무것도 못 봄, 12-08 첫 윈도우 실행)
+                pr = subprocess.run([BASH, '-c', cmd], input=data, capture_output=True, text=True,
                                     encoding='utf-8', errors='replace', env=env_a, cwd=CA, timeout=60)
                 return pr.returncode, pr.stdout, pr.stderr
             except Exception as ex:
@@ -287,9 +288,12 @@ if os.path.isfile(ACK) and os.path.isfile(ACKF) and PY:
         if not (areg['PreToolUse'] and areg['PostToolUse']):
             check('4b 받았다 훅', label + ' 동작', None, '합친 줄이 없어 못 잼'); continue
         rc1, o1, e1 = hk(areg['PreToolUse'][0], sample('PreToolUse', 'SendMessage', hand))
-        check('4b 받았다 훅', label + ': 받았다 글 없이 맡기면 막음', rc1 == 0 and '"deny"' in o1 and TH in o1, tail(o1 + e1))
-        post = sample('PostToolUse', 'Bash', sent)
-        post['tool_response'] = {'stdout': '슬랙에 올림(note)', 'stderr': ''}
+        ok1 = rc1 == 0 and '"deny"' in o1 and TH in o1
+        if not ok1:   # 못 막았으면 훅 파일을 셸이 찾는지 같이 찍음(경로 꼴 문제인지 가르기)
+            _r, _o, _e = hk('f="$CLAUDE_PROJECT_DIR/.claude/hooks/conductor-slack-ack.mjs"; [ -f "$f" ] && echo 파일있음 || echo "파일없음 $f"; command -v node || echo node없음', '')
+            o1 += ' / 진단 ' + _o + _e
+        check('4b 받았다 훅', label + ': 받았다 글 없이 맡기면 막음', ok1, tail(o1 + e1, 400))
+        post = sample('PostToolUse', 'Bash', sent, extra={'tool_response': {'stdout': '슬랙에 올림(note)', 'stderr': ''}})
         rc2, o2, e2 = hk(areg['PostToolUse'][0], post)
         try:
             ok2 = TH in json.load(open(led, encoding='utf-8'))
