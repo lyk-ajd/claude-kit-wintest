@@ -272,6 +272,13 @@ if os.path.isfile(ACK) and os.path.isfile(ACKF) and PY:
     hand = {'to': 'worker', 'message': '먼저 ~/Agents/slack-conductor/bin/sc take ' + TH + ' --topic "시험" 을 돌리고 진행은 그 스레드에'}
     sent = {'command': '~/Agents/slack-conductor/bin/sc say ' + TH + ' --note "받았어요. 끝나면 여기로 올려요"'}
     led = os.path.join(CA, '.claude', 'conductor', 'state', 'slack-ack.json')
+    # 사용자가 슬랙에 쓴 받은 글(봇이 홈 아래 스레드 폴더에 in-001.md 로 둠). 받은 글이 있는 스레드만 막는다(원본 e6d379e, 12-08)
+    thd = os.path.join(F, 'Agents', 'slack-conductor', 'state', 'threads', TH)
+    os.makedirs(thd, exist_ok=True)
+    with open(os.path.join(thd, 'in-001.md'), 'w', encoding='utf-8') as fp:
+        fp.write('사용자가 쓴 글(시험)\n')
+    TH2 = '1796649999.000001'   # 지휘자가 탭 일로 연 목표 스레드(받은 글 없음)
+    goal = {'to': 'worker', 'message': '먼저 ~/Agents/slack-conductor/bin/sc take ' + TH2 + ' --topic "목표" 를 돌리고 진행은 그 스레드에'}
     for label, cpd in (('윈도우 꼴 경로', CA), ('슬래시 꼴 경로', CA.replace('\\', '/'))):
         if os.path.exists(led):
             os.remove(led)
@@ -304,6 +311,8 @@ if os.path.isfile(ACK) and os.path.isfile(ACKF) and PY:
         check('4b 받았다 훅', label + ': 받았다 글을 올린 뒤 맡기면 통과', rc3 == 0 and '"deny"' not in o3, tail(o3 + e3))
         rc4, o4, e4 = hk(areg['PreToolUse'][0], sample('PreToolUse', 'SendMessage', {'to': 'worker', 'message': '[지휘자] 일반 안내'}))
         check('4b 받았다 훅', label + ': 맡기는 글이 아니면 그대로', rc4 == 0 and not o4.strip(), tail(o4 + e4))
+        rc5, o5, e5 = hk(areg['PreToolUse'][0], sample('PreToolUse', 'SendMessage', goal))
+        check('4b 받았다 훅', label + ': 받은 글 없는 목표 스레드는 그대로', rc5 == 0 and '"deny"' not in o5, tail(o5 + e5))
 else:
     check('4b 받았다 훅', '키트에 훅 · 조각', None if not PY else False, '없음')
 
