@@ -112,7 +112,7 @@ const FRAME_RE = new RegExp(`^\\*{1,2}(?:\\(\\d+\\)\\s*)?(?:${FRAME_NAMES.join('
 export function frameIssues(list = globalThis.__slackCalls || []) {
   const bad = [];
   const roots = new Set(list.filter((c) => c.method === 'chat.postMessage' && !c.args?.thread_ts && c.ts).map((c) => c.ts));
-  const rootShape = (bs) => Array.isArray(bs) && bs.length <= 2 && bs[0]?.type === 'section' && /^\*[^*\n]+\* · /u.test(bs[0].text?.text || '') && bs.slice(1).every((b) => b?.type === 'context');
+  const rootShape = (bs) => Array.isArray(bs) && bs.length <= 2 && bs[0]?.type === 'section' && /^\*[^*\n]+\*(?: {2}_[^\n]+_)?$/u.test(bs[0].text?.text || '') && bs.slice(1).every((b) => b?.type === 'context');
   const look = (s) => { for (const raw of String(s || '').split('\n')) { const l = raw.replace(/^\s*(?:<@\w+>\s*)?(?:[-•◦]\s*)?/u, ''); if (FRAME_RE.test(l) || /^\*자세한 내용\* · /u.test(l)) bad.push(raw.slice(0, 120)); } };
   for (const { method, args: a = {} } of list) {
     if (!/^chat\.(?:postMessage|update|postEphemeral)$/.test(method) || (method === 'chat.postMessage' && !a.thread_ts)) continue;
@@ -126,11 +126,31 @@ export function frameIssues(list = globalThis.__slackCalls || []) {
   }
   return [...new Set(bad)];
 }
+// 종류 말 머리 검사(DESIGN 27): 스레드 제목(채널 뿌리 글 · 그 고침)과
+//   폰 알림 대체 글(text) · 작은 줄(context) · 남은 승인 목록 줄이 「결과 · 」 「*결정* · 」 「질문: 」 「허용함(12:00) · 허용 창 · 」 「(결과 이어서)」 꼴로 시작하지 않아야 함.
+//   세션이 쓴 본문(markdown 블록)과 들여쓴 목록 칸(「지금 하는 일」 답의 「    결과: 」 같은 칸 이름)은 보지 않음
+export const KIND_WORDS = ['결과', '결정', '할 일', '위험', '답', '승인 요청', '알림 묶음', '목표', '질문', '허용 창', '진행', '끝', '승인', '묶음'];
+const KIND_HEAD_RE = new RegExp(`^(?:[^\\s(]{1,6}\\(\\d\\d:\\d\\d\\) · )?\\*?(?:${KIND_WORDS.join('|')})\\*?(?: · |: |$)|^\\((?:${KIND_WORDS.join('|')}) 이어서\\)$`, 'u');
+export function kindHeadIssues(list = globalThis.__slackCalls || []) {
+  const bad = [];
+  const look = (s) => { for (const raw of String(s || '').split('\n')) { const l = raw.replace(/^(?:<@\w+>\s*)?(?:[-•◦]\s*)?/u, ''); if (KIND_HEAD_RE.test(l)) bad.push(raw.slice(0, 120)); } };
+  for (const { method, args: a = {} } of list) {
+    if (!/^chat\.(?:postMessage|update|postEphemeral)$/.test(method)) continue;
+    look(String(a.text || '').split('\n')[0]);
+    for (const b of a.blocks || []) {
+      if (b?.type === 'section') look(b.text?.text);
+      else if (b?.type === 'context') for (const e of b.elements || []) look(e?.text);
+    }
+  }
+  return [...new Set(bad)];
+}
 afterEach(() => {
   const bad = formIssues();
   if (bad.length) throw new Error(`한 줄에 문장이 둘 넘는 슬랙 글(봇이 공백만 고쳐 올려야 함):\n${bad.join('\n')}`);
   const fr = frameIssues();
   if (fr.length) throw new Error(`봇 글에 굵은 칸 이름 틀이 있음(지휘자 탭 답과 같은 꼴이어야 함):\n${fr.join('\n')}`);
+  const kh = kindHeadIssues();
+  if (kh.length) throw new Error(`스레드 제목 · 알림 대체 글에 종류 말 머리가 있음(스레드 이름만, DESIGN 27):\n${kh.join('\n')}`);
 });
 export function resetSlack() {
   globalThis.__slackCalls = [];

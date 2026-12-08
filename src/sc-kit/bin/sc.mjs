@@ -51,7 +51,7 @@ const USAGE = `쓰는 법:
                                     먼저 --check 로 닫힐 것을 보고, 하나만 닫을 때는 --item <번호>)
   sc show <스레드>
   sc verify <승인 번호 | 받은 글 파일>          (「맞음」일 때만 따름. 승인 번호는 승인 줄이 이 탭에 온 뒤 한 번만 「맞음」, 출력은 자르지 말고 그대로 보기)
-  (say · ask · notify · take · pass · goal new) --topic "<목표 이름, 30자 안>"   스레드 이름 「종류 · 목표」. 한 목표 동안 같은 말(세부 단계마다 바꾸지 않음)
+  (say · ask · notify · take · pass · goal new) --topic "<목표 이름, 30자 안>"   그 목표 이름이 스레드 제목(종류 말 없이). 한 목표 동안 같은 말(세부 단계마다 바꾸지 않음)
   (say · ask · notify · pass · goal new) --steps-ok "<까닭>"   사용자 할 일 안내 꼴 검사가 헛걸렸을 때만 넘김(까닭은 봇 기록에 남음)
 사용자가 직접 할 일을 번호 단계로 쓰면: 단계가 둘 이상이면 단계보다 앞에 전체 그림 줄(「전체 그림: A → B → C」), 첫 단계에 위치(https 주소 · 코드 칸 ·
   「단추 · 메뉴 이름」 · 「위치: …」) · 왜(「왜: 안 하면 어떻게 되는지」), 글 어딘가에 끝나면 남길 말(「끝나면 여기에 「했어」라고만 남겨 주세요」).
@@ -223,15 +223,23 @@ function orcaBin() {
   } catch {}
   return ORCA_BIN;
 }
-async function liveTab(what, other = '') {
+// 손잡이가 목록에 없어도 같은 터미널이 꼭 하나면 통과(연결이 끊겼다 이어져 주인 없는 탭이 된 것 DESIGN 26): 이 탭이면 세션 환경의
+//   칸 값, other 면 그 요청에 적힌 터미널 번호 · 칸 값으로 찾음. 돌려주는 것은 찾은 탭의 터미널 번호({ pty }): 기록에 적어 두면 봇이
+//   손잡이가 또 바뀌어도 그 터미널의 지금 손잡이로 답 · 승인을 넣음. 둘 이상 · 못 찾음이면 예전처럼 실패
+async function liveTab(what, other = '', { ptys = [], panes = [] } = {}) {
   const tab = other || process.env.ORCA_TERMINAL_HANDLE || '';
-  if (!tab) return;
-  const r = await tabListed(tab, { bin: orcaBin() });
-  if (r.ok) return;
-  if (other && r.state !== 'error') fail(`${what}: 요청한 탭(${tab.slice(0, 14)}…)이 지금 Orca 목록에 없어요(연결이 끊겼다 이어지며 탭 번호가 바뀌었을 수 있음). 카드로 올려도 승인 줄이 그 탭에 가지 않아 올리지 않았어요. 그 세션에 탭 다시 열기(같은 대화로 claude --resume)를 하고 승인 요청을 다시 내게 해 주세요`);
+  if (!tab) return {};
+  let r = await tabListed(tab, { bin: orcaBin(), ptys, panes: other ? panes : [paneOf().pane] });
+  // 주인 없는 지휘자 탭인데 봇이 지휘자로 알아보지 못하면(봇이 보통 탭일 때 그 터미널을 못 봄) 예전처럼 실패: 내면 봇이 다른 탭 글로 받아
+  //   지휘자의 넘기기가 막혀 질문이 조용히 멈춤(작업 끝 검토). 봇이 적는 지금 지휘자 탭의 터미널 번호(bot.json condPtys)와 견줌
+  const condPtys = readJson(P.bot(), {})?.condPtys;
+  if (r.ok && r.via === 'pty' && !other && !COND && Array.isArray(condPtys) && condPtys.includes(r.pty)) r = { ok: false, state: 'closed', why: '지휘자 탭인데 봇이 아직 알아보지 못함' };
+  if (r.ok) return r.pty ? { pty: r.pty } : {};
+  const why = r.why && r.state !== 'error' ? `(${r.why})` : '';
+  if (other && r.state !== 'error') fail(`${what}: 요청한 탭(${tab.slice(0, 14)}…)이 지금 Orca 목록에 없어요${why}(연결이 끊겼다 이어지며 탭 번호가 바뀌었을 수 있음). 카드로 올려도 승인 줄이 그 탭에 가지 않아 올리지 않았어요. 그 세션에 탭 다시 열기(같은 대화로 claude --resume)를 하고 승인 요청을 다시 내게 해 주세요`);
   // Orca 를 못 찾음(Orca 없는 컴퓨터 · 꺼 둠 · 목록을 못 읽음)과 탭만 목록에 없음은 할 일이 달라 안내를 가름(세팅 키트 검토)
   if (r.state === 'error') fail(`${what}: Orca 를 찾지 못해 이 탭에 답을 전할 수 있는지 몰라요(${String(r.why || 'Orca 탭 목록을 읽지 못함').trim().slice(0, 120)}). 아무것도 올리지 않았어요. Orca 가 켜져 있는지 보고, 켰으면 이 탭에서 다시 해 주세요. Orca 없이 쓰는 컴퓨터면 슬랙 지휘 봇은 쓰지 않아요`);
-  fail(`${what}: 이 탭 번호(${tab.slice(0, 14)}…)가 Orca 목록에 없어요. 연결이 끊겼다 이어지며 탭 번호가 바뀌었을 수 있고, 이대로 내면 승인 · 답이 이 탭에 오지 못해요. 아무것도 올리지 않았어요. 지휘자에게 이 탭 다시 열기(같은 대화로 claude --resume)를 부탁하세요(지휘자 탭이면 사용자에게)`);
+  fail(`${what}: 이 탭 번호(${tab.slice(0, 14)}…)가 Orca 목록에 없어요${why}. 연결이 끊겼다 이어지며 탭 번호가 바뀌었을 수 있고, 이대로 내면 승인 · 답이 이 탭에 오지 못해요. 아무것도 올리지 않았어요. 지휘자에게 이 탭 다시 열기(같은 대화로 claude --resume)를 부탁하세요(지휘자 탭이면 사용자에게)`);
 }
 function stepsOkOf(args) {
   const v = opt(args, '--steps-ok');
@@ -342,9 +350,9 @@ async function say(ts, args) {
   const images = await takeImages(id, opts(args, '--image'), sort);
   ensureDirs();
   const file = join(P.outbox(), `${Date.now()}-${id}.json`);
-  if (sort === 'question') await liveTab('질문');
+  const live = sort === 'question' ? { ...paneOf(), ...(await liveTab('질문')) } : {};
   if (sort !== 'progress' && sort !== 'note' || COND) stepsOkSaid(sort === 'result' ? '결과 글' : sort === 'question' ? '질문' : '글', stepsOk);
-  writeJson(file, { id, kind: 'say', sort, thread: ts, body, ...(images ? { images } : {}), ...(args.includes('--no-buttons') ? { buttons: false } : {}), ...(choices ? { choices } : {}), ...(sort === 'question' && args.includes('--user-share') ? { userShare: true } : {}), ...(stepsOk ? { stepsOk } : {}), ...topic, ...sidOf(), tab: process.env.ORCA_TERMINAL_HANDLE || '', cwd: process.cwd(), created: Date.now() });
+  writeJson(file, { id, kind: 'say', sort, thread: ts, body, ...live, ...(images ? { images } : {}), ...(args.includes('--no-buttons') ? { buttons: false } : {}), ...(choices ? { choices } : {}), ...(sort === 'question' && args.includes('--user-share') ? { userShare: true } : {}), ...(stepsOk ? { stepsOk } : {}), ...topic, ...sidOf(), tab: process.env.ORCA_TERMINAL_HANDLE || '', cwd: process.cwd(), created: Date.now() });
   const r = await waitItem(id, () => readJson(join(P.outboxDone(), `${id}.json`)) || readJson(join(P.outboxFailed(), `${id}.json`)) || (readJson(file)?.held ? { held: true } : null));
   const word = sort === 'result' ? '결과' : '질문';
   if (!r && (sort === 'result' || sort === 'question')) return console.log(`대기열에 둠(${waitWhy}): ${id}. 지휘자 탭이 아닌 곳의 ${word} 글은 봇이 받아 두고 지휘자 탭에 알려요(지휘자는 sc show ${ts} 로 보고 지휘자 말로 다시 써서 sc pass ${ts} ${id} --as <글> 로 올림)`);
@@ -496,7 +504,7 @@ async function askUp(rid) {
   const q = readJson(join(P.requests(), `${rid}.json`));
   if (!q || q.status !== 'pending') fail(`승인 요청 ${rid} 은 열려 있지 않음(이미 끝났거나 없는 번호)`);
   if (q.cardTs) fail(`승인 요청 ${rid} 은 이미 카드로 올라가 있어요`);
-  await liveTab('카드로 올리기', q.tab || '');
+  await liveTab('카드로 올리기', q.tab || '', { ptys: [q.pty], panes: [q.pane] });
   ensureDirs();
   const id = newId();
   writeJson(join(P.outbox(), `${Date.now()}-${id}.json`), { id, kind: 'askup', rid, tab, created: Date.now(), ...sidOf() });
@@ -576,10 +584,10 @@ async function ask(ts, args) {
     if (j.length) fail(`--what 에 ${j[0].what} 「${j[0].hit}」이 있어요. 무엇을 승인하는지 쉬운 말 한 줄로 쓰고, 명령 · 경로는 --cmd · 설명의 「## 자세한 내용」 아래로 옮겨 주세요`);
     if (detail) voice(detail, '승인', '설명', { first: false, allow });
   }
-  await liveTab('승인 요청');
+  const live = await liveTab('승인 요청');
   stepsOkSaid('승인 설명', stepsOk, '승인 요청 기록 · 봇 기록');
   const now = Date.now();
-  const q = { id: newId(), status: 'pending', thread: fresh ? '' : ts, ...(fresh ? { newThread: true } : {}), tab, what: what || '', created: now, expires: now + ttl * 60000, detail, ...topicOf(args), ...sidOf(), ...paneOf(), ...(replaces ? { replaces } : {}), ...(stepsOk ? { stepsOk } : {}) };
+  const q = { id: newId(), status: 'pending', thread: fresh ? '' : ts, ...(fresh ? { newThread: true } : {}), tab, what: what || '', created: now, expires: now + ttl * 60000, detail, ...topicOf(args), ...sidOf(), ...paneOf(), ...live, ...(replaces ? { replaces } : {}), ...(stepsOk ? { stepsOk } : {}) };
   // 명령 앞에 지금 폴더로 가는 cd 를 붙여 승인한다(세션이 다른 폴더에서 실행해도 같은 글자면 맞음, 운영 검토)
   let run = cmd;
   if (cmd !== undefined && !startsWithAbsCd(cmd)) {
@@ -722,10 +730,10 @@ async function take(ts, args = []) {
   const topic = topicOf(args);
   const tab = process.env.ORCA_TERMINAL_HANDLE || '';
   if (!tab) fail('Orca 탭 안의 세션에서만 맡을 수 있음(ORCA_TERMINAL_HANDLE 없음)');
-  await liveTab('맡기');
+  const live = await liveTab('맡기');
   ensureDirs();
   const id = newId();
-  writeJson(join(P.outbox(), `${Date.now()}-${id}.json`), { id, kind: 'take', thread: ts, tab, ...topic, ...sidOf(), cwd: process.cwd(), created: Date.now() });
+  writeJson(join(P.outbox(), `${Date.now()}-${id}.json`), { id, kind: 'take', thread: ts, tab, ...paneOf(), ...live, ...topic, ...sidOf(), cwd: process.cwd(), created: Date.now() });
   const r = await waitFor(() => readJson(join(P.outboxDone(), `${id}.json`)) || readJson(join(P.outboxFailed(), `${id}.json`)));
   if (!r) return console.log(`대기열에 둠(${waitWhy}, 봇이 다시 돌면 반영)`);
   if (r.error) fail(r.error, 1);

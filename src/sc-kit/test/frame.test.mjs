@@ -5,7 +5,7 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { frameIssues, formIssues, resetSlack, OWNER } from './helpers.mjs';
+import { frameIssues, formIssues, kindHeadIssues, resetSlack, OWNER } from './helpers.mjs';
 const W = await import('../bot/worker.mjs');
 const { permBlocks } = await import('../bot/lib/permview.mjs');
 const { tidyArgs } = await import('../bot/lib/tidy.mjs');
@@ -49,10 +49,36 @@ test('검사기: 옛 굵은 칸 이름 틀은 잡고, 새 꼴 · 채널 뿌리 �
     md('**(1) 키트 올릴지**\n- 추천: 올림'),
   ];
   assert.deepEqual(frameIssues([reply(fresh)]), []);
-  // 채널 뿌리 글과 그 뿌리를 고친 글(스레드 이름 한 줄 「*종류* · 이름」)은 목록용이라 뺌
-  const root = { method: 'chat.postMessage', args: { channel: 'C', text: '결정 · 키트', blocks: [sec('*결정* · 키트 올릴지')] }, ts: '5.000100' };
-  const rootUp = { method: 'chat.update', args: { channel: 'C', ts: '5.000100', blocks: [sec('*결정* · 키트 올릴지'), ctx('처리됐어요')] } };
-  assert.deepEqual(frameIssues([root, rootUp]), []);
+  // 채널 뿌리 글과 그 뿌리를 고친 글(굵은 스레드 이름 한 줄, DESIGN 27)은 목록용이라 뺌. 이 시험에 뿌리가 없는 고침도 뿌리 꼴이면 뺌
+  const root = { method: 'chat.postMessage', args: { channel: 'C', text: '키트 올릴지', blocks: [sec('*키트 올릴지*')] }, ts: '5.000100' };
+  const rootUp = { method: 'chat.update', args: { channel: 'C', ts: '5.000100', blocks: [sec('*키트 올릴지*  _처리됨(09:00)_'), ctx('요지 한 줄')] } };
+  const oldUp = { method: 'chat.update', args: { channel: 'C', ts: '6.000100', blocks: [sec('*결과*  _처리됨(09:00)_')] } };
+  assert.deepEqual(frameIssues([root, rootUp, oldUp]), []);
+});
+
+test('종류 말 머리 검사(DESIGN 27): 옛 제목 · 알림 대체 글 꼴은 잡고, 스레드 이름 꼴과 세션 본문은 지나감', () => {
+  const post = (text, blocks, thread = '') => ({ method: 'chat.postMessage', args: { channel: 'C', text, ...(blocks ? { blocks } : {}), ...(thread ? { thread_ts: thread } : {}) } });
+  const old = [
+    post('결정 · 키트 올릴지', [sec('*결정* · 키트 올릴지')]),
+    post('<@U1> 질문 · 키트 13판: 올릴까요?', [sec('<@U1> *올릴까요?*')], '1.1'),
+    post('<@U1> 결과: 냈어요.', [sec('<@U1> *냈어요.*')], '1.1'),
+    post('(결과 이어서)', [md('- 나머지')], '1.1'),
+    post('허용함(09:00) · 허용 창 · 명령 실행: git push', null, '1.1'),
+    post('승인함(09:00) · 올리기', [sec('승인함(09:00) · 올리기\n*아직 답하지 않은 승인 · 허용이 1개 있어요*\n• 승인 요청 · 키트: 올리기')], '1.1'),
+    post('진행: 고치는 중', [ctx('진행 · 09:00 · 고치는 중')], '1.1'),
+    post('<@U1> 알림 묶음 · 새 알림 3개', [sec('<@U1> *10분 사이에 알림이 많이 와서 한 글로 모았어요.*')], '1.1'),
+  ];
+  for (const c of old) assert.ok(kindHeadIssues([c]).length >= 1, JSON.stringify(c.args).slice(0, 80));
+  const fresh = [
+    post('키트 올릴지', [sec('*키트 올릴지*'), ctx('결과 2개 · 결정 1개')]),
+    post('<@U1> 키트 13판: 올릴까요?', [sec('<@U1> *올릴까요?*')], '1.1'),
+    post('(이어서)', [md('결과: 다 됐어요.\n- 결정 · 올림')], '1.1'),
+    post('허용함(09:00) · 명령 실행: git push', [sec('허용함(09:00) · 명령 실행: git push\n*아직 답하지 않은 승인 · 허용이 1개 있어요*\n• 키트: 올리기')], '1.1'),
+    post('고치는 중', [ctx('09:00 · 고치는 중')], '1.1'),
+    post('승인 요청 「올리기」 카드를 올리지 못했어요.', null, '1.1'),
+    post('지금 하는 일', [sec('*지금 하는 일이 1개예요.*\n• 키트  끝남 · 지휘자\n    결과: 다 됐어요')], '1.1'),
+  ];
+  assert.deepEqual(kindHeadIssues(fresh), [], '「지금 하는 일」 답의 들여쓴 「결과: 」 칸은 종류 말 머리가 아님');
 });
 
 test('모든 사용자에게 보이는 봇 글에 정해진 굵은 칸 이름이 없음(승인 카드 · 닫힌 카드 · 알림판 종류마다 · 묶음 · 허용 · 질문 카드 · 진행 답)', () => {

@@ -9,6 +9,7 @@ guard-key.test.mjs
 incoming.test.mjs
 livetab.test.mjs
 follow.test.mjs
+orphan.test.mjs
 notice.test.mjs
 outgoing.test.mjs
 perm.test.mjs
@@ -26,3 +27,4 @@ todo.test.mjs
 voice.test.mjs
 win.test.mjs
 yesno.test.mjs
+rootname.test.mjs

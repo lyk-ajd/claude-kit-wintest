@@ -69,15 +69,15 @@ test('알림판 결정: 뿌리는 멘션 없는 한 문장, 바로 그 스레드
   assert.equal(top().length, 1, '채널에 새 글 하나');
   const root = top()[0];
   assert.ok(!root.args.reply_broadcast);
-  assert.equal(root.args.text, '결정 · 키트 12판 main 에 올릴지', '뿌리는 종류 꼬리표 + 목표 이름(세션 이름 없이)');
-  assert.deepEqual(root.args.blocks, [{ type: 'section', text: { type: 'mrkdwn', text: '*결정* · 키트 12판 main 에 올릴지' } }]);
+  assert.equal(root.args.text, '키트 12판 main 에 올릴지', '뿌리는 목표 이름만(세션 이름 · 종류 말 없이)');
+  assert.deepEqual(root.args.blocks, [{ type: 'section', text: { type: 'mrkdwn', text: '*키트 12판 main 에 올릴지*' } }]);
   assert.doesNotMatch(JSON.stringify(root.args), /<@|시험 80/, '뿌리에는 멘션 · 상세 없음');
   const ts = Object.keys(W.state().threads).find((x) => W.state().threads[x].notice);
   const d = posts().filter((x) => x.args.thread_ts === ts);
   assert.equal(d.length, 1, '상세 댓글 하나');
   const c = d[0];
   assert.ok(!c.args.reply_broadcast, '댓글을 채널에 뿌리지 않음');
-  assert.match(c.args.text, new RegExp(`^<@${OWNER}> 결정: 키트 12판`));
+  assert.match(c.args.text, new RegExp(`^<@${OWNER}> 키트 12판`), '알림 대체 글에 종류 말 없음(DESIGN 27)');
   assert.match(c.args.blocks[0].text.text, new RegExp(`^<@${OWNER}> \\*키트 12판 main 에 올릴지\\*$`), '멘션은 댓글의 보이는 블록 안(사용자가 스레드를 따라가게), 굵은 한 줄(종류 칸 없이)');
   assert.match(JSON.stringify(c.args.blocks), /"context","elements":\[\{"type":"mrkdwn","text":"물어본 곳: 일하는 세션"\}\]/, '사용자 몫 글에는 어느 세션이 물었는지 작게');
   assert.equal(c.args.blocks[1].type, 'markdown', '본문은 markdown 블록(진짜 목록 · 굵게, DESIGN 13)');
@@ -121,7 +121,7 @@ test('알림판 원문(--detail-file): 슬랙에 안 펼치고 지휘자 쪽 스
   const r = await sc(['notify', '결정', '--item', '493', '--from', '일하는 세션', '--text', '**허브 보안 브랜치 push 할지**\n- 추천: 예', '--detail-file', orig], NOTIFIER.handle);
   assert.equal(r.code, 0, r.err);
   const root = top().at(-1);
-  assert.equal(root.args.text, '결정 · 허브 보안 브랜치 push 할지', '뿌리는 한 문장 그대로');
+  assert.equal(root.args.text, '허브 보안 브랜치 push 할지', '뿌리는 한 문장 그대로');
   assert.doesNotMatch(JSON.stringify(root.args), /서명 커밋|원문/);
   const th493 = () => Object.values(W.state().threads).find((t) => t.notice?.item === '493');
   const d = posts().find((c) => c.args.thread_ts === th493().ts);
@@ -189,7 +189,7 @@ test('끝남: 그 번호 글에 「끝남」만 붙임(새 글 · 알림 없음)
   const th = Object.values(W.state().threads).find((x) => x.notice);
   const ups = calls('chat.update');
   const ru = ups.find((x) => x.args.ts === th.ts);
-  assert.match(ru.args.blocks[0].text.text, /^\*할 일\* · .+  _처리됨\(\d\d:\d\d\)_$/, '뿌리 한 문장에 끝남');
+  assert.match(ru.args.blocks[0].text.text, /^\*[^*]+\*  _처리됨\(\d\d:\d\d\)_$/, '뿌리 한 문장에 끝남');
   assert.doesNotMatch(JSON.stringify(ru.args), /<@/);
   const du = ups.find((x) => x.args.ts === th.notice.detailTs);
   assert.match(JSON.stringify(du.args.blocks), /이 일은 처리됐어요\(/, '상세 댓글에도 끝남(문장으로)');
@@ -349,13 +349,14 @@ test('슬랙에서 오지 않은 탭의 승인 2: sc ask new → 채널에 멘�
   const id = a.out.match(/승인 요청 ([0-9a-f]{10})/)[1];
   assert.equal(top().length, 1);
   const root = top()[0];
-  assert.deepEqual(root.args.blocks, [{ type: 'section', text: { type: 'mrkdwn', text: '*승인 요청* · CRM 운영 배포' } }]);
+  assert.deepEqual(root.args.blocks, [{ type: 'section', text: { type: 'mrkdwn', text: '*CRM 운영 배포*' } }]);
   assert.doesNotMatch(JSON.stringify(root.args), /<@|npm run/, '뿌리에는 멘션 · 명령 없음');
   const q = readJson(join(P.requests(), `${id}.json`));
   assert.ok(q.thread && q.cardTs && q.cardTs !== q.thread, '카드는 뿌리가 아니라 그 스레드 댓글');
   assert.ok(a.out.includes(`스레드 ${q.thread}`));
   const card = posts().find((x) => x.args.thread_ts === q.thread);
   assert.match(card.args.blocks[0].text.text, new RegExp(`^<@${OWNER}> \\*CRM 운영 배포\\*$`), '카드 첫 줄은 무엇을 승인해 달라는지 굵은 한 문장');
+  assert.equal(card.args.text, `<@${OWNER}> CRM 운영 배포`, '이름이 그 한 줄에서 나왔으면 알림 대체 글은 한 줄만(같은 말 두 번 없이, DESIGN 27)');
   assert.ok(!card.args.reply_broadcast);
   assert.equal(W.state().threads[q.thread].owner, WORKER.handle);
   assert.equal(W.state().cards[id].thread, q.thread);
@@ -376,7 +377,7 @@ test('슬랙에서 오지 않은 탭의 승인 2: sc ask new → 채널에 멘�
   const ups = calls('chat.update');
   assert.match(ups.find((x) => x.args.ts === q.cardTs).args.text, /거절했어요/, '카드 닫힘');
   const ru = ups.find((x) => x.args.ts === q.thread);
-  assert.match(ru.args.blocks[0].text.text, /^\*승인 요청\* · CRM 운영 배포  _거절함\(\d\d:\d\d\)_$/, '뿌리 한 문장에도 닫힘(첫 검토)');
+  assert.match(ru.args.blocks[0].text.text, /^\*CRM 운영 배포\*  _거절함\(\d\d:\d\d\)_$/, '뿌리 한 문장에도 닫힘(첫 검토)');
   assert.doesNotMatch(JSON.stringify(ru.args), /<@/);
   assert.match(JSON.stringify(ups.find((x) => x.args.ts === q.cardTs).args.blocks), new RegExp(`<@${OWNER}>`));
   await W.deliverOnce();
@@ -467,7 +468,7 @@ test('결과 이미지 막이: 그림 속 개인정보 · 그림 아님 · 글�
   writeJson(join(P.outbox(), `${clock}-d000000001.json`), { id: 'd000000001', kind: 'say', sort: 'result', thread: root.ts, body: '결과 하나', images: [{ name: '010-2345-6789.png', path: out, sha: outSha }], imagesOk: outSha, tab: CONDUCTOR.handle, created: clock });
   await W.processOutbox();
   assert.equal(calls('files.getUploadURLExternal').length, 0, '상태 폴더 밖 그림은 안 올림');
-  assert.ok(posts().some((c) => c.args.thread_ts === root.ts && /결과: 결과 하나/.test(c.args.text || '')), '글은 올림');
+  assert.ok(posts().some((c) => c.args.thread_ts === root.ts && /^<@\w+> (?:[^:\n]+: )?결과 하나/.test(c.args.text || '')), '글은 올림');
   const note1 = posts().filter((c) => c.args.thread_ts === root.ts && /봇 확인에서 막혀/.test(c.args.text || '')).at(-1);
   assert.match(note1.args.text, /결과 이미지 1장은 봇 확인에서 막혀 올리지 않았어요\(이미지 파일이 봇 상태 폴더\(files\/\) 밖/);
   assert.doesNotMatch(note1.args.text, /2345/, '세션이 준 파일 이름은 슬랙에 안 감');
@@ -554,7 +555,7 @@ test('이미지 올리기 실패: 잠깐 오류면 이미지만 다시(글은 �
   assert.match(r.out, /대기열에 둠|슬랙에 올림/);
   clock += 120000;
   await W.processOutbox();
-  const results = () => posts().filter((c) => /^<@\w+> 결과[:·]/.test(c.args.text || ''));
+  const results = () => posts().filter((c) => /^<@\w+> (?:[^:\n]+: )?결과예요\./.test(c.args.text || ''));
   assert.equal(results().length, 1, '결과 글은 한 번');
   assert.equal(calls('files.completeUploadExternal').length, 2);
   assert.equal(calls('files.getUploadURLExternal').length, 1, '이미 올린 그림은 다시 올리지 않고 이어서');
@@ -728,7 +729,7 @@ test('뿌리 · 댓글 나눔: 상세 댓글이 잠깐 실패하면 뿌리는 �
   // 긴 첫 줄은 60자로(이름은 키워드만)
   const long = await sc(['notify', '답', '--text', '가'.repeat(120)], NOTIFIER.handle);
   assert.equal(long.code, 0, long.err);
-  assert.equal(top().at(-1).args.text, `답 · ${'가'.repeat(59)}…`);
+  assert.equal(top().at(-1).args.text, `${'가'.repeat(59)}…`);
 });
 
 test('사용자가 연 스레드(기준 3): 승인 카드 · 질문 · 결과 댓글은 보이는 블록에 멘션, 진행 · 받음은 멘션 없음, 채널에 안 뿌림', async () => {
@@ -814,7 +815,7 @@ test('첫 검토 고침 2: 끝남은 옛 꼴 글(뿌리에 상세)이면 상세 
   globalThis.__slackFailFn = null;
   writeJson(join(P.outbox(), `${clock}-f000000011.json`), { id: 'f000000011', kind: 'notice', tab: NOTIFIER.handle, notice: '끝남', item: '6', created: clock });
   await W.processOutbox();
-  assert.match(calls('chat.update').at(-1).args.blocks[0].text.text, /^\*결정\* · 키트 올릴지  _처리됨/);
+  assert.match(calls('chat.update').at(-1).args.blocks[0].text.text, /^\*키트 올릴지\*  _처리됨/);
   clock += 61000;
   await W.processOutbox();
   const d = posts().filter((x) => x.args.thread_ts === it.rootTs).at(-1).args;
@@ -832,7 +833,7 @@ test('첫 검토 고침 3: 새 글 승인이 시간 지나 닫히면 뿌리 한 
   clock = q.expires + 1000;
   await W.processRequests();
   const ru = calls('chat.update').find((x) => x.args.ts === q.thread);
-  assert.match(ru.args.blocks[0].text.text, /^\*승인 요청\* · CRM 배포 &lt;@U999&gt;  _시간 지나 닫힘\(\d\d:\d\d\)_$/);
+  assert.match(ru.args.blocks[0].text.text, /^\*CRM 배포 &lt;@U999&gt;\*  _시간 지나 닫힘\(\d\d:\d\d\)_$/);
   const note = posts().filter((x) => x.args.thread_ts === q.thread).at(-1).args;
   assert.match(note.text, /시간이 지나 닫혔어요/);
   assert.doesNotMatch(note.text, /<@U999>/);
@@ -886,7 +887,7 @@ test('둘째 검토 고침 2: 그 전 판 새 글 승인(카드가 곧 뿌리)�
   await W.processRequests();
   const ups = calls('chat.update').filter((x) => x.args.ts === q2.thread);
   assert.equal(ups.length, 2);
-  assert.match(ups[1].args.blocks[0].text.text, /^\*승인 요청\* · 앱 배포  _거절함\(\d\d:\d\d\)_$/);
+  assert.match(ups[1].args.blocks[0].text.text, /^\*앱 배포\*  _거절함\(\d\d:\d\d\)_$/);
   const n = W.state().threads[q2.thread].notice;
   assert.ok(n.closed && !n.closeTodo);
 });

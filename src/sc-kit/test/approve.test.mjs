@@ -42,7 +42,7 @@ test('승인 카드 → 주인이 승인 → 서명 기록 · 카드 닫힘 · �
   const q = request();
   assert.equal(await W.processRequests(), 1);
   const card = calls('chat.postMessage').at(-1);
-  assert.match(card.args.text, new RegExp(`<@${OWNER}> 승인 요청 · `));
+  assert.match(card.args.text, new RegExp(`^<@${OWNER}> 일 하나 해 줘: 키트 새 판`), '알림 대체 글은 스레드 이름: 무엇(종류 말 없이, DESIGN 27)');
   const btns = card.args.blocks.at(-1).elements;
   assert.deepEqual(btns.map((b) => b.action_id), ['sc_approve', 'sc_reject', 'sc_cmd'], '명령 글자는 「명령 보기」 창으로 접음');
   assert.ok(btns[0].confirm, '승인은 한 번 더 묻기');

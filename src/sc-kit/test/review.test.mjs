@@ -147,7 +147,7 @@ test('나가는 글: 여러 조각 중 실패하면 올린 조각 뒤부터, 서
   const posts = calls('chat.postMessage').filter((c) => c.args.thread_ts === root.ts && c.args.blocks?.some((b) => b.type === 'markdown'));
   // 결과는 첫 글(결론) + 이어진 조각 둘. 첫 글 1번 + 실패 1번 + 둘째 · 셋째 조각(첫 글을 두 번 올리지 않음)
   assert.equal(posts.length, 4);
-  assert.equal(posts.filter((p) => /^<@\w+> 결과: /.test(p.args.text || '')).length, 1, '결론 첫 글은 한 번만');
+  assert.equal(posts.filter((p) => /^<@\w+> /.test(p.args.text || '')).length, 1, '결론 첫 글은 한 번만');
   globalThis.__slackFailFn = (m) => (m === 'chat.postMessage' ? 'channel_not_found' : '');
   outbox('d000000002');
   await W.processOutbox();

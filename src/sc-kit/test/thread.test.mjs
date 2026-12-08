@@ -48,7 +48,9 @@ async function goal(text = '키트 새 판 내 줘') {
 const click = (action, value, thread) =>
   W.onInteractive({ type: 'block_actions', user: { id: OWNER, team_id: 'T1' }, channel: { id: CHANNEL }, message: { ts: '1732400000.000001', thread_ts: thread }, actions: [{ action_id: action, value }] });
 const posts = (re) => calls('chat.postMessage').filter((c) => re.test(c.args.text || ''));
-const resultPosts = (ts) => calls('chat.postMessage').filter((c) => c.args.thread_ts === ts && c.args.blocks?.length && /^<@\w+> 결과/.test(c.args.text || ''));
+// 결과 첫 글: 멘션 머리 + 블록이고 질문 · 카드 표시(예 · 아니오 단추 · 승인 단추 · 「물어본 곳」)가 없는 글. 알림 대체 글의 「결과」 머리는 12-08 에 없앰(DESIGN 27)
+const notResult = (c) => /물어본 곳/.test(JSON.stringify(c.args.blocks || [])) || (c.args.blocks || []).some((b) => b.type === 'actions' && (b.elements || []).some((e) => !/^sc_link_/.test(e.action_id || '')));
+const resultPosts = (ts) => calls('chat.postMessage').filter((c) => c.args.thread_ts === ts && c.args.blocks?.length && /^<@\w+> /.test(c.args.text || '') && !notResult(c));
 // 보이는 글(머리 줄 섹션 · markdown 블록)을 한 글로
 const shown = (p) => (p.args.blocks || []).map((b) => (b.type === 'markdown' ? b.text : b.type === 'section' ? b.text?.text : '')).filter(Boolean).join('\n');
 // sc 도구를 실제로 돌리며, 봇이 도는 것처럼 그동안 대기열을 처리
@@ -249,7 +251,7 @@ test('긴 결과(알림 탭): 첫 글은 굵은 결론 · 사용자 할 일 · �
   const [head, rest] = ps.map((p) => p.args.blocks.find((b) => b.type === 'markdown').text);
   assert.equal(ps[0].args.blocks[0].text.text, '<@UOWNER0001> *키트 11판을 냈어요.*', '결론은 머리 줄 굵은 한 문장(「결과:」 머리말 없이)');
   assert.equal(head, '**사용자 할 일**\n- 슬랙 앱 설치 예 누르기\n\n_자세한 보고는 아래 글에 이어서 있어요._');
-  assert.match(ps[0].args.text, /^<@UOWNER0001> 결과: 키트 11판을 냈어요\./);
+  assert.match(ps[0].args.text, /^<@UOWNER0001> (?:[^:\n]+: )?키트 11판을 냈어요\./);
   assert.ok(ps.every((p) => !p.args.reply_broadcast), '채널에 안 뿌림');
   assert.ok(ps[0].args.blocks.some((b) => b.type === 'actions'), '버튼은 첫 글');
   assert.ok(!rest.includes('사용자 할 일') && !rest.includes('결론:'));
@@ -442,7 +444,7 @@ test('sc 도구: 맡은 세션의 --result · --question 은 「받아 둠」, -
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, new RegExp(`^지휘자 글로 슬랙에 올림\\(질문 ${qid} 「사진을 밝게 고칠까요\\?」 대신`));
   const qp = calls('chat.postMessage').filter((c) => c.args.thread_ts === root.ts).at(-1);
-  assert.match(qp.args.text, /^<@\w+> 질문: 사진을 조금 밝게 고칠까요\?/);
+  assert.match(qp.args.text, /^<@\w+> (?:[^:\n]+: )?사진을 조금 밝게 고칠까요\?/);
   assert.equal(W.state().threads[root.ts].heldQuestion, null);
   r = await sc(['show', root.ts], CONDUCTOR.handle, CONDUCTOR_DIR);
   assert.match(r.out, new RegExp(`결과 ${rid} \\(\\d\\d:\\d\\d, 받아 둠, \\d+자\\)`));
@@ -474,7 +476,7 @@ test('둘째 검토 고침: 결과 파일에 세션이 넣은 통과 칸은 믿�
   globalThis.__slackFailFn = (m, a) => (m === 'chat.postMessage' && a.text === '(이어서)' ? 'ratelimited' : '');
   const A2 = asFor(root.ts, A, long);
   await W.processOutbox();
-  assert.equal(resultPosts(root.ts).filter((c) => /^<@\w+> 결과: /.test(c.args.text || '')).length, 1, '첫 조각은 올라감');
+  assert.equal(resultPosts(root.ts).filter((c) => /긴 결과예요/.test(c.args.text || '')).length, 1, '첫 조각은 올라감');
   const B = say(root.ts, 'result', '그 뒤에 낸 결과예요.');
   await W.processOutbox();
   assert.ok(jsonFiles(P.outbox()).some((x) => readJson(x).id === A2), '올리던 지휘자 글은 닫지 않음');

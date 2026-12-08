@@ -100,11 +100,12 @@ test('허용 창 카드: 맡은 스레드가 없으면 새 글(스레드 이름)
   assert.equal(await W.processPerms(), 1);
   const root = posts().find((c) => !c.args.thread_ts);
   root.ts = W.state().perms[q.id].thread;
-  assert.equal(root.args.text, '허용 창 · 명령 실행', '뿌리는 종류 · 목표 이름(「프로젝트 - 워크트리」 없이)');
+  assert.equal(root.args.text, '명령 실행', '뿌리는 목표 이름만(「프로젝트 - 워크트리」 · 종류 말 없이)');
   assert.deepEqual(root.args.blocks[1], { type: 'context', elements: [{ type: 'mrkdwn', text: '올리기' }] }, '요지 한 줄은 세션이 단 설명(명령 글자는 상세에만, DESIGN 13)');
   assert.doesNotMatch(JSON.stringify(root.args), /<@|sc_perm/, '뿌리에는 멘션 · 버튼 없음(스레드 첫 댓글에)');
   const card = posts().find((c) => c.args.thread_ts === root.ts);
   assert.match(card.args.blocks[0].text.text, new RegExp(`^<@${OWNER}> \\*「일하는 세션」 탭이 명령을 실행하려고 해요:\\* `), '첫 줄은 멘션 + 굵은 한 문장(종류 · 이름 칸 없이)');
+  assert.equal(card.args.text, `<@${OWNER}> 명령 실행: git push origin main`, '알림 대체 글은 「이름: 한 줄」, 이름이 도구 이름이면 같은 말 두 번 없이(DESIGN 27)');
   assert.match(blocksText(card), /git push origin main/, '입력 전문');
   assert.match(blocksText(card), /\[description\]\\n올리기/);
   assert.match(blocksText(card), /\*「일하는 세션」 탭이 명령을 실행하려고 해요:\* `[^`]+`/, '첫 줄은 어느 탭이 무엇을 하려는지 + 명령 앞부분');
@@ -125,7 +126,7 @@ test('허용 창 카드: 맡은 스레드가 없으면 새 글(스레드 이름)
   assert.equal(d.status, 'allow');
   assert.equal(await click(c, 'sc_perm_allow'), 'already', '두 번 누르기');
   const note = posts().filter((x) => x.args.thread_ts === root.ts).at(-1);
-  assert.match(note.args.text, /^허용함\(\d\d:\d\d\) · 허용 창 · 명령 실행: 명령 실행: git push origin main/, '정한 뒤 답글에 무엇을 정했는지');
+  assert.match(note.args.text, /^허용함\(\d\d:\d\d\) · 명령 실행: git push origin main/, '정한 뒤 답글에 무엇을 정했는지(같은 말 두 번 없이, DESIGN 27)');
   assert.deepEqual(hookTakes(q), { behavior: 'allow' });
   await W.processPerms();
   assert.equal(c.status, 'closed');
@@ -133,7 +134,7 @@ test('허용 창 카드: 맡은 스레드가 없으면 새 글(스레드 이름)
   const ups = calls('chat.update');
   assert.match(JSON.stringify(ups.filter((u) => u.args.ts === c.cardTs).at(-1).args.blocks), /세션이 받았어요/);
   assert.doesNotMatch(JSON.stringify(ups.filter((u) => u.args.ts === c.cardTs).at(-1).args.blocks), /sc_perm_allow/, '닫힌 카드엔 버튼 없음');
-  assert.match(ups.filter((u) => u.args.ts === root.ts).at(-1).args.blocks[0].text.text, /^\*허용 창\* · 명령 실행  _허용함\(\d\d:\d\d\)_$/, '뿌리에도 닫힘');
+  assert.match(ups.filter((u) => u.args.ts === root.ts).at(-1).args.blocks[0].text.text, /^\*명령 실행\*  _허용함\(\d\d:\d\d\)_$/, '뿌리에도 닫힘');
 });
 
 test('맡은 스레드가 있으면 그 스레드에 카드, 키워드는 세션이 준 --topic, 주인 아닌 사람 · 다른 카드 글 · 빈 열쇠는 안 됨', async () => {
@@ -306,7 +307,7 @@ test('정한 뒤 답글 끝에 아직 남은 승인 · 허용(스레드 링크),
   await click(W.state().perms[a.id], 'sc_perm_allow');
   const note = posts().at(-1).args.text;
   assert.match(note, /아직 답하지 않은 승인 · 허용이 1개 있어요/);
-  assert.match(note, /• 허용 창 · 명령 실행: 명령 실행: echo b \(<https:\/\/example\.slack\.com\/archives\/[^|]+\|스레드>\)/);
+  assert.match(note, /• 명령 실행: echo b \(<https:\/\/example\.slack\.com\/archives\/[^|]+\|스레드>\)/);
   await click(W.state().perms[b.id], 'sc_perm_allow');
   assert.doesNotMatch(posts().at(-1).args.text, /아직 남은/, '남은 것이 없으면 줄 없음');
 });
@@ -333,7 +334,7 @@ test('스레드 이름: 목표 이름(--topic, 없으면 첫 줄)만, 「프로�
   const root = posts().find((c) => !c.args.thread_ts);
   const rootTs = () => Object.values(W.state().threads).filter((t) => t.notice).sort((a, b) => b.ts.localeCompare(a.ts))[0].ts;
   root.ts = rootTs();
-  assert.equal(root.args.text, '결정 · 결제사 고르기');
+  assert.equal(root.args.text, '결제사 고르기');
   assert.deepEqual(root.args.blocks[1], { type: 'context', elements: [{ type: 'mrkdwn', text: '토스로 할지 나이스로 할지' }] }, '키워드를 따로 주면 요지 한 줄을 작게');
   const d = posts().find((c) => c.args.thread_ts === root.ts);
   assert.match(d.args.blocks[0].text.text, new RegExp(`^<@${OWNER}> \\*토스로 할지 나이스로 할지\\*$`), '댓글 머리는 굵은 한 줄(이름은 뿌리 글에)');
@@ -341,7 +342,7 @@ test('스레드 이름: 목표 이름(--topic, 없으면 첫 줄)만, 「프로�
   await sc(['notify', '할 일', '--from', '오픈 준비', '--text', '슬랙 앱 권한 누르기'], NOTIFIER.handle);
   const root2 = posts().filter((c) => !c.args.thread_ts).at(-1);
   root2.ts = rootTs();
-  assert.equal(root2.args.text, '할 일 · 슬랙 앱 권한 누르기');
+  assert.equal(root2.args.text, '슬랙 앱 권한 누르기');
   const d2 = posts().find((c) => c.args.thread_ts === root2.ts);
   assert.match(d2.args.blocks[0].text.text, new RegExp(`^<@${OWNER}> \\*슬랙 앱 권한 누르기\\*$`), '키워드가 첫 줄이면 한 번만');
   // 사용자가 연 일 스레드: 맡은 탭이 --topic 을 주면 그 뒤 결과 · 질문 · 승인 머리 줄에
@@ -354,7 +355,7 @@ test('스레드 이름: 목표 이름(--topic, 없으면 첫 줄)만, 「프로�
   await sc(['say', m.ts, '--question', '테스트 키로 먼저 붙일까요?', '--user-share'], CONDUCTOR.handle);
   const qn = posts().filter((c) => c.args.thread_ts === m.ts).at(-1);
   assert.match(qn.args.blocks[0].text.text, new RegExp(`^<@${OWNER}> \\*테스트 키로 먼저 붙일까요\\?\\*$`));
-  assert.match(qn.args.text, /질문 · 토스 결제 연동: /, '목표 이름은 알림 미리 보기에');
+  assert.match(qn.args.text, /^<@\w+> 토스 결제 연동: /, '목표 이름은 알림 미리 보기에');
   const a = await sc(['ask', m.ts, '--what', 'main 에 올리기', '--cmd', 'git push origin main']);
   assert.equal(a.code, 0, a.err);
   const card = posts().filter((c) => c.args.thread_ts === m.ts).at(-1);
@@ -552,7 +553,7 @@ test('둘째 검토 고침: 탭 키워드는 다른 스레드로 안 샘, 한 �
   await sc(['ask', nts, '--what', 'main 에 올리기', '--cmd', 'git push origin main']);
   const inN = posts().filter((c) => c.args.thread_ts === nts);
   assert.equal(inN.at(-2).args.blocks[0].text.text, '<@UOWNER0001> *13판으로 할까요?*');
-  assert.match(inN.at(-2).args.text, / · 키트 13판: /, '키워드는 알림 미리 보기에');
+  assert.match(inN.at(-2).args.text, /^<@\w+> 키트 13판: /, '키워드는 알림 미리 보기에');
   assert.equal(inN.at(-1).args.blocks[0].text.text, '<@UOWNER0001> *main 에 올리기*', '승인 카드도 굵은 한 문장');
   // --topic 이 첫 줄과 같으면 머리 줄에 두 번 안 씀
   await sc(['notify', '할 일', '--from', '지휘자', '--topic', '권한 누르기', '--text', '권한 누르기'], NOTIFIER.handle);
@@ -702,7 +703,7 @@ test('주제별 스레드: 허용 창은 지금 하는 일 스레드에만, 알�
   const q3 = request('Bash', { command: 'npm test', description: '시험 돌리기' });
   await W.processPerms();
   assert.equal(top().length, 2, '새 주제는 새 글');
-  assert.match(top().at(-1).args.text, /허용 창 · 결제 연동/);
+  assert.equal(top().at(-1).args.text, '결제 연동');
   assert.notEqual(W.state().perms[q3.id].thread, rootA);
   // 두 번째 카드가 닫히면 그 뿌리도 다시 닫힘
   unlinkSync(join(P.perms(), `${q2.id}.json`));

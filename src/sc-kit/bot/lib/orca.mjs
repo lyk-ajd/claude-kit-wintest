@@ -123,8 +123,24 @@ export const idleClaudeScreen = (tail) => screenOf(tail).state === 'idle';
 export const screenTail = (tail, n = 8) => nonEmpty(tail || []).slice(-n).map((l) => l.slice(0, 160));
 
 // 화면 읽기: { tail, draft } 또는 null. draft 는 입력 칸 글(없으면 '', screenOf 위 설명)
-async function readScreen(bin, handle) {
-  const s = await run(bin, ['terminal', 'read', '--terminal', handle, '--screen', '--json'], 15000);
+// 주인 없는 탭은 다른 프로세스가 목록을 받기만 해도 손잡이가 바뀜(아래 sameTerminal 설명): 읽기 · 넣기가 terminal_handle_stale 로 막히면
+//   목록을 다시 받아 같은 ptyId 의 지금 손잡이로 한 번 더(막힌 손잡이로는 아무것도 들어가지 않아 다시 넣어도 두 번 들어가지 않음).
+//   전에는 넣는 사이 다른 세션의 sc · orca 가 목록을 받으면 글 · Enter 넣기가 막혀 주인 없는 지휘자 탭에 Enter 없는 줄이 남을 수 있었음
+const staleOf = (r) => {
+  if (/terminal_handle_stale/.test(r.err || '')) return true;
+  try { return JSON.parse(r.stdout || '{}')?.error?.code === 'terminal_handle_stale'; } catch { return false; }
+};
+async function onTab(bin, tab, argv, ms) {
+  const r = await run(bin, argv(tab.handle), ms);
+  if (!tab.orphaned || !ptyOf(tab) || !staleOf(r)) return r;
+  const { terms } = await list(bin);
+  const y = terms?.find((x) => ptyOf(x) === tab.ptyId);
+  if (!y) return r;
+  tab.handle = y.handle;
+  return run(bin, argv(tab.handle), ms);
+}
+async function readScreen(bin, tab) {
+  const s = await onTab(bin, tab, (h) => ['terminal', 'read', '--terminal', h, '--screen', '--json'], 15000);
   try {
     const t = JSON.parse(s.stdout || '{}')?.result?.terminal;
     return s.ok && t?.source === 'screen' && t?.status === 'running' && Array.isArray(t.tail) ? { tail: t.tail, draft: typeof t.draft === 'string' ? t.draft : '' } : null;
@@ -149,10 +165,80 @@ async function list(bin) {
     const raw = JSON.parse(r.stdout || '{}')?.result?.terminals;
     if (!Array.isArray(raw)) return { terms: null, why: 'Orca 탭 목록을 읽지 못함(목록이 없는 답)' };
     const terms = raw.filter((x) => x && typeof x.handle === 'string').map((x) => ({ ...x, rawTitle: x.title, title: cleanTitle(x.title) }));
+    learnPtys(terms);
     return { terms, why: '' };
   } catch {
     return { terms: null, why: 'Orca 탭 목록을 읽지 못함' };
   }
+}
+
+// 같은 터미널의 지금 탭 찾기(DESIGN 26). 연결이 끊겼다 이어지면 탭이 주인 없는 탭(orphaned)이 되어 손잡이가 Orca 목록을 받을
+//   때마다 새로 바뀌고 앞 손잡이는 terminal_handle_stale 로 막힘(12-06 실측: 다른 목록을 한 번 받자 바로 막힘, 두 번 받으니 14개 중 13개가 바뀜).
+//   tabId · leafId 는 pty:<ptyId> 가 되고, 그 터미널이 있던 칸 값(tabId:leafId, 세션 환경의 ORCA_PANE_KEY 와 같은 꼴)은 recordedPaneKey 에 남음.
+//   세션 환경의 손잡이는 옛 번호 그대로라 손잡이로는 못 찾음. 그래서 터미널 번호 ptyId(Orca 가 터미널마다 매기는 번호, 주인 없는 탭이 되어도
+//   그대로)로 찾고, ptyId 를 모를 때만 처음 칸 값이 같은 주인 없는 탭으로 찾음. 같은 칸의 보통 탭은 그 칸에 새로 연 다른 터미널일 수 있어
+//   칸 값으로는 고르지 않음. Orca 목록에는 대화 ID 가 없음(orca agent list 도 Orca 세션 ID 뿐, 12-06 확인)
+export const PANE_KEY = /^[0-9A-Za-z-]{8,80}:[0-9A-Za-z-]{8,80}$/;
+export const PTY_ID = /^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]{8,400}$/u;
+export const ptyOf = (x) => (x && typeof x.ptyId === 'string' && PTY_ID.test(x.ptyId) ? x.ptyId : '');
+// 손잡이 → ptyId(이 프로세스가 목록에서 본 보통 탭, 500개까지): 봇이 옛 손잡이로 넣을 곳을 찾을 때. 봇이 bot.json 에 적어 두고(seenPtys)
+//   켤 때 되살림(restoreSeen): 꺼졌다 켜지면 이미 주인 없는 탭이 된 지휘자 탭을 못 알아보던 것(작업 끝 검토)
+const seenPty = new Map();
+let seenChanged = false;
+const HANDLE_OK = /^term_[0-9A-Za-z-]{6,80}$/;
+function learnPtys(terms) {
+  const orph = new Set();
+  for (const x of terms) {
+    if (!ptyOf(x)) continue;
+    if (x.orphaned) { orph.add(x.ptyId); continue; }
+    if (seenPty.get(x.handle) !== x.ptyId) seenChanged = true;
+    seenPty.delete(x.handle);
+    seenPty.set(x.handle, x.ptyId);
+  }
+  // 주인 없는 탭이 된 터미널의 옛 손잡이는 목록에 다시 안 나와도 그 터미널이 있는 동안 뒤로 옮겨 밀려나지 않게(오래 사는 지휘자 탭, 작업 끝 검토)
+  if (orph.size) for (const [h, p] of [...seenPty]) if (orph.has(p)) { seenPty.delete(h); seenPty.set(h, p); }
+  while (seenPty.size > 500) seenPty.delete(seenPty.keys().next().value);
+}
+// 목록에 없는 손잡이의 같은 터미널 후보: 그 손잡이로 본 ptyId · 넘겨받은 ptyId 가 있으면 그것으로만(그 터미널이 없으면 후보 없음),
+//   없으면 넘겨받은 칸 값을 처음 칸으로 가진 주인 없는 탭. 꼭 하나일 때만 쓰는 것은 부르는 쪽
+// 손잡이로 찾고, 목록에 없으면 이 프로세스가 그 손잡이로 본 터미널 번호로만(세션이 적은 값은 안 씀): 지휘자 탭인지 가르기 · 탭 이름에 씀.
+//   지휘자 탭이 주인 없는 탭이 되면 그 탭이 낸 글이 다른 탭 글로 보여 슬랙에 못 올리던 것(DESIGN 26). 세션이 적은 칸 값으로는 가르지 않음:
+//   ORCA_PANE_KEY 는 세션이 바꿀 수 있어 다른 탭이 지휘자 칸 값을 적으면 지휘자로 보임
+export const seenPtys = (n = 200) => [...seenPty].slice(-n);
+export function takeSeenChanged() {
+  const c = seenChanged;
+  seenChanged = false;
+  return c;
+}
+// 비우고 되살림(봇 init). 이 프로세스가 그새 본 것이 있으면 그것이 앞섬
+export function restoreSeen(arr) {
+  const now = [...seenPty];
+  seenPty.clear();
+  for (const e of Array.isArray(arr) ? arr : []) if (Array.isArray(e) && HANDLE_OK.test(String(e[0])) && typeof e[1] === 'string' && PTY_ID.test(e[1])) seenPty.set(e[0], e[1]);
+  for (const [h, p] of now) { seenPty.delete(h); seenPty.set(h, p); }
+  seenChanged = false;
+}
+export function clearSeen() {
+  seenPty.clear();
+  seenChanged = false;
+}
+// 그 터미널을 봇이 보통 탭일 때 본 손잡이(마지막 것). 주인 없는 지휘자 탭의 세션 환경 손잡이를 지휘자로 적을 때
+export function handleOfPty(pty) {
+  let h = '';
+  if (pty) for (const [k, v] of seenPty) if (v === pty) h = k;
+  return h;
+}
+function byHandle(terms, handle) {
+  const t = terms.find((x) => x.handle === handle);
+  if (t || !handle) return t || null;
+  const c = sameTerminal(terms, handle);
+  return c.length === 1 ? c[0] : null;
+}
+export function sameTerminal(terms, handle, { ptys = [], panes = [] } = {}) {
+  const ids = [...new Set([seenPty.get(handle), ...ptys].filter((p) => typeof p === 'string' && PTY_ID.test(p)))];
+  if (ids.length) return terms.filter((x) => ids.includes(ptyOf(x)));
+  const ps = [...new Set(panes.filter((p) => typeof p === 'string' && PANE_KEY.test(p)))];
+  return ps.length ? terms.filter((x) => x.orphaned && ps.includes(x.recordedPaneKey)) : [];
 }
 
 // 넣을 탭 고르기. 화면을 읽어 지금 넣어도 되는 탭(쉼, 또는 일하는 중이고 입력 칸이 빔)만 고른다. 쓰던 글 · 창 · 못 알아본 화면이면 기다림.
@@ -163,11 +249,16 @@ async function list(bin) {
 const SCREEN_STATE = { typing: 'input', dialog: 'dialog', unknown: 'none' };
 const WAIT_WHY = { input: '탭 입력 칸에 쓰던 글이 있음', dialog: '탭에 허용 창 · 질문 창이 떠 있음', none: '탭 화면을 알아보지 못함(입력 칸도 창도 아님)' };
 // 이 탭 번호가 지금 Orca 목록에 있는지(sc 가 답 · 승인을 받을 탭을 적기 전에, 지휘자 12-06).
-//   돌려주는 것: { ok: true } · { ok: false, state: 'closed' }(목록에 없음) · { ok: false, state: 'error', why }(목록을 못 읽음)
-export async function tabListed(handle, { bin = ORCA_BIN } = {}) {
+//   손잡이가 목록에 없어도 같은 터미널(ptys · panes, sameTerminal)이 꼭 하나면 ok(via: 'pty'). pty 는 찾은 탭의 터미널 번호(sc 가 적어 봇이 씀).
+//   돌려주는 것: { ok: true, pty } · { ok: false, state: 'closed', why }(목록에 없음, 같은 터미널 후보가 둘 이상이면 why) · { ok: false, state: 'error', why }(목록을 못 읽음)
+export async function tabListed(handle, { bin = ORCA_BIN, ptys = [], panes = [] } = {}) {
   const { terms, why } = await list(bin);
   if (!terms) return { ok: false, state: 'error', why };
-  return terms.some((x) => x.handle === handle) ? { ok: true } : { ok: false, state: 'closed', why: '' };
+  const me = terms.find((x) => x.handle === handle);
+  if (me) return { ok: true, pty: ptyOf(me) };
+  const c = sameTerminal(terms, handle, { ptys, panes });
+  if (c.length === 1) return { ok: true, via: 'pty', pty: ptyOf(c[0]), orphaned: !!c[0].orphaned };
+  return { ok: false, state: 'closed', why: c.length > 1 ? `같은 터미널로 보이는 탭이 ${c.length}개라 어느 쪽인지 모름` : '' };
 }
 // 지금 목록의 손잡이들(봇이 승인 카드를 올릴 때 적어 둠, sameSessionTab 의 known). 못 읽으면 null
 export async function listedHandles({ bin = ORCA_BIN } = {}) {
@@ -213,12 +304,25 @@ export async function sameSessionTab({ old = '', pane = '', seen = '', title = '
   return { tab: null, state: 'none', why: '같은 세션의 탭을 못 찾음' };
 }
 
-export async function findTab({ handle = '', worktree = '', title = '', bin = ORCA_BIN } = {}) {
+export async function findTab({ handle = '', worktree = '', title = '', ptys = [], panes = [], bin = ORCA_BIN } = {}) {
   const { terms, why } = await list(bin);
   if (!terms) return { tab: null, why, busy: true, state: 'error' };
   const name = handle ? `탭 ${handle.slice(0, 14)}` : `「${title || worktree}」`;
   let here = handle ? terms.filter((x) => x.handle === handle) : terms.filter((x) => samePath(x.worktreePath, worktree));
+  // 손잡이가 목록에 없으면 같은 터미널의 지금 탭(꼭 하나일 때만, sameTerminal): 돌려주는 tab.handle 은 지금 손잡이, 승인 기록 · 결정의 탭은
+  //   옛 손잡이 그대로(그 터미널 안 세션 환경도 옛 손잡이라 verify · push 훅이 그대로 통함)
+  //   그 터미널이 끊겨 있거나, 화면이 Claude 가 아니고 Orca 도 Claude 로 보지 않으면(Claude 가 꺼지고 셸만 남음) 예전처럼 닫힌 탭: 승인은 그 대화의
+  //   지금 탭 찾기(25장), 답은 지휘자에게(작업 끝 검토: 기다림에 머물러 25장 찾기가 한 번도 돌지 않던 것). 화면 한 번 못 알아본 것만으로는
+  //   닫지 않음(Claude 화면 꼴이 바뀌어 쉬는 탭 대부분을 못 알아본 적이 있음 12-01, 둘째 검토). via 는 부르는 쪽이 「그 대화가 옮겨 갔나」를 볼 때
+  let via = false;
+  if (handle && !here.length) {
+    const c = sameTerminal(terms, handle, { ptys, panes });
+    if (c.length > 1) return { tab: null, why: `${name} 탭이 목록에 없고 같은 터미널로 보이는 탭이 ${c.length}개라 고르지 않음`, busy: false, state: 'closed' };
+    here = c;
+    via = c.length === 1;
+  }
   if (!here.length) return { tab: null, why: `${name} 탭이 열려 있지 않음`, busy: false, state: 'closed' };
+  if (via && !here[0].connected) return { tab: null, why: `${name} 탭이 목록에 없고 같은 터미널이 끊겨 있음`, busy: false, state: 'closed' };
   here = here.filter((x) => x.connected && x.writable);
   if (!here.length) return { tab: null, why: `${name} 탭에 글을 넣을 수 없음`, busy: true, state: 'locked' };
   // 지휘자 폴더로 찾을 때 다른 세션 탭에 넣지 않게: 제목을 정했으면 늘 제목이 맞는 탭만 본다
@@ -228,16 +332,17 @@ export async function findTab({ handle = '', worktree = '', title = '', bin = OR
   }
   const seen = [];
   for (const x of here.slice(0, 6)) {
-    const r = await readScreen(bin, x.handle);
-    seen.push({ x, s: look(r), tail: r?.tail || [] });
+    const r = await readScreen(bin, x);
+    seen.push({ x, s: look(r), tail: r?.tail || [], read: !!r });
   }
+  if (via && seen[0].read && seen[0].s.state === 'unknown' && seen[0].x.agentIdentity !== 'claude') return { tab: null, why: `${name} 탭이 목록에 없고 같은 터미널에 Claude 가 없음`, busy: false, state: 'closed' };
   // 제목 없이 폴더로 찾을 때는 Claude 탭만 센다(같은 폴더의 셸 탭은 못 알아본 화면이라 빠짐).
   //   그런 Claude 탭이 둘 이상이면 어느 쪽이 지휘자인지 모르니 넣지 않음(설정의 conductor.title 로 가름)
   const cand = handle || title ? seen : seen.filter((v) => v.s.state !== 'unknown' || v.x.agentIdentity === 'claude');
   if (!cand.length) return { tab: null, why: `${name} 탭에 Claude 가 없음`, busy: false, state: 'notab', screen: screenTail(seen[0]?.tail) };
   if (!handle && !title && cand.length > 1) return { tab: null, why: `${name} 에 Claude 탭이 ${cand.length}개라 어느 쪽이 지휘자인지 모름(설정의 conductor.title 로 가름)`, busy: false, state: 'many' };
   const ready = cand.filter((v) => v.s.ready);
-  if (ready.length === 1) return { tab: ready[0].x, why: '', busy: false, state: 'ok', screen: ready[0].s.state };
+  if (ready.length === 1) return { tab: ready[0].x, why: '', busy: false, state: 'ok', screen: ready[0].s.state, ...(via ? { via: 'pty', handles: terms.map((x) => x.handle) } : {}) };
   if (ready.length > 1) return { tab: null, why: `제목 「${title}」 탭이 ${ready.length}개`, busy: false, state: 'many' };
   const pick = ['dialog', 'typing', 'unknown'].map((k) => cand.find((v) => v.s.state === k)).find(Boolean);
   const state = SCREEN_STATE[pick.s.state];
@@ -307,7 +412,7 @@ export async function sendLine(tab, text, { bin = ORCA_BIN, multi = false } = {}
   let cleared = false;
   for (let n = 0; n < 2; n++) {
     if (n) await pause(settle);
-    let r = await readScreen(bin, tab.handle);
+    let r = await readScreen(bin, tab);
     let s = look(r);
     if (claudeTab && r && !draftOf(r, s) && s.state !== 'dialog') lastPaste.delete(tab.handle); // 칸이 비면 봇 줄은 칸에 없음
     if (s.state === 'ours' && claudeTab) {
@@ -317,9 +422,9 @@ export async function sendLine(tab, text, { bin = ORCA_BIN, multi = false } = {}
         cleared = true;
         for (let k = 0; k < 3; k++) {
           const lines = (draftOf(r, s).match(/\n/g) || []).length + 1;
-          await run(bin, ['terminal', 'send', '--terminal', tab.handle, '--text', CTRL_U.repeat(Math.min(200, lines * 2 + 4))], 30000);
+          await onTab(bin, tab, (h) => ['terminal', 'send', '--terminal', h, '--text', CTRL_U.repeat(Math.min(200, lines * 2 + 4))], 30000);
           await pause(lookMs * 2);
-          r = await readScreen(bin, tab.handle);
+          r = await readScreen(bin, tab);
           s = look(r);
           if (!r || s.state !== 'ours' || !explains(draftOf(r, s), mine.parts, { prefix: true })) break;
         }
@@ -337,11 +442,11 @@ export async function sendLine(tab, text, { bin = ORCA_BIN, multi = false } = {}
   if (claudeTab) {
     const parts = splitHead(text).filter(Boolean);
     lastPaste.set(tab.handle, { parts, at: Date.now() });
-    const p = await run(bin, ['terminal', 'send', '--terminal', tab.handle, '--text', parts.map(PASTE).join('')], 30000);
+    const p = await onTab(bin, tab, (h) => ['terminal', 'send', '--terminal', h, '--text', parts.map(PASTE).join('')], 30000);
     let s = UNSEEN, r = null, d = '';
     for (let n = 0; n < 5; n++) {
       await pause(n ? lookMs * 2 : lookMs);
-      r = await readScreen(bin, tab.handle);
+      r = await readScreen(bin, tab);
       s = look(r);
       d = draftOf(r, s);
       if (s.state === 'dialog' || s.state === 'typing' || explains(d, parts)) break;
@@ -357,9 +462,9 @@ export async function sendLine(tab, text, { bin = ORCA_BIN, multi = false } = {}
     // Enter 는 입력 칸에 봇 줄이 남아 있을 때만 다시 넣는다(빈 칸 Enter 는 흐린 다음 말 제안을 보낼 수 있음)
     const confirm = Number(process.env.SC_SEND_CONFIRM_MS ?? 600);
     for (let n = 0; n < 2; n++) {
-      await run(bin, ['terminal', 'send', '--terminal', tab.handle, '--text', '\r'], 30000);
+      await onTab(bin, tab, (h) => ['terminal', 'send', '--terminal', h, '--text', '\r'], 30000);
       r = null;
-      for (let k = 0; k < 3 && !r; k++) { await pause(confirm); r = await readScreen(bin, tab.handle); }
+      for (let k = 0; k < 3 && !r; k++) { await pause(confirm); r = await readScreen(bin, tab); }
       // entered: Enter 를 넣은 뒤라 줄이 들어갔을 수 있음(부르는 쪽은 승인 기록을 지우지 않음, 둘째 검토)
       if (!r) return { ok: false, timedOut: false, busy: true, entered: true, state: 'none', err: 'Enter 뒤 화면을 못 읽음(다시 봄)' };
       s = look(r);
@@ -371,15 +476,15 @@ export async function sendLine(tab, text, { bin = ORCA_BIN, multi = false } = {}
   }
   const gap = Number(process.env.SC_SEND_GAP_MS || 800);
   const check = Number(process.env.SC_SEND_CHECK_MS || 4000);
-  const a = await run(bin, ['terminal', 'send', '--terminal', tab.handle, '--text', text], 30000);
+  const a = await onTab(bin, tab, (h) => ['terminal', 'send', '--terminal', h, '--text', text], 30000);
   if (!a.ok) return { ok: false, timedOut: a.timedOut, err: a.err };
   let why = '';
   for (let n = 0; n < 2; n++) {
     await pause(gap);
-    const b = await run(bin, ['terminal', 'send', '--terminal', tab.handle, '--text', '\r'], 30000);
+    const b = await onTab(bin, tab, (h) => ['terminal', 'send', '--terminal', h, '--text', '\r'], 30000);
     if (!b.ok) return { ok: false, timedOut: true, err: 'Enter 넣기 실패' };
     await pause(check);
-    const tail = (await readScreen(bin, tab.handle))?.tail;
+    const tail = (await readScreen(bin, tab))?.tail;
     const s = screenOf(tail);
     if (!s.box) return { ok: false, timedOut: true, err: 'Enter 뒤 화면을 못 읽음' };
     if (s.state === 'working') return { ok: true, timedOut: false, err: '' };
@@ -394,7 +499,7 @@ export async function sendLine(tab, text, { bin = ORCA_BIN, multi = false } = {}
 // 탭 이름(세션 이름 알림용). 못 찾으면 ''
 export async function tabTitle(handle, { bin = ORCA_BIN } = {}) {
   const { terms } = await list(bin);
-  const t = (terms || []).find((x) => x.handle === handle);
+  const t = terms ? byHandle(terms, handle) : null;
   return t ? String(t.title || '').slice(0, 60) : '';
 }
 // 탭들이 마지막으로 화면에 뭔가 낸 때(목표 스레드 머리의 「멈춤」 반응). 제목이 꼭 같은 탭 또는 번호로 고름.
@@ -431,7 +536,7 @@ export async function conductorTab(handle, { worktree = '', title = '', bin = OR
   if (!handle) return 'no';
   const { terms } = await list(bin);
   if (!terms) return 'unknown';
-  const t = terms.find((x) => x.handle === handle);
+  const t = byHandle(terms, handle);
   if (!t) return 'gone';
   return samePath(t.worktreePath, worktree) && (!title || t.title === cleanTitle(title)) ? 'yes' : 'no';
 }

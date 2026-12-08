@@ -53,12 +53,12 @@ test('결과: markdown 블록 · 결과물 링크 버튼 · 채널에는 안 뿌
   await W.processOutbox();
   const c = calls('chat.postMessage')[0];
   assert.ok(!c.args.reply_broadcast, '스레드 답글을 채널에도 보내지 않음');
-  assert.match(c.args.text, new RegExp(`^<@${OWNER}> 결과: `));
+  assert.match(c.args.text, new RegExp(`^<@${OWNER}> 키트 10판 수정 3을 냈어요`), '알림 대체 글에 종류 말 없음(DESIGN 27)');
   assert.deepEqual(c.args.blocks[0], { type: 'section', text: { type: 'mrkdwn', text: `<@${OWNER}> *키트 10판 수정 3을 냈어요.*` } }, '사용자가 봐야 하는 댓글이라 보이는 블록 맨 위에 멘션 + 굵은 한 줄 결론(종류 칸 없음)');
   assert.match(c.args.blocks[1].elements[0].text, /^\d+월 \d+일 \d\d:\d\d에 보내신 글 「일 하나 해 줘」$/, '사용자 글로 시작한 스레드는 그 글 첫 줄을 작게');
   assert.equal(c.args.blocks[2].type, 'markdown');
   assert.doesNotMatch(c.args.blocks[2].text, /결과: |키트 10판 수정 3을 냈어요/, '결론 줄은 머리 줄에만');
-  assert.match(c.args.text, /결과: 키트 10판 수정 3을 냈어요/);
+  assert.match(c.args.text, /키트 10판 수정 3을 냈어요/);
   assert.match(c.args.blocks[2].text, /\[github\.com\/o\/r\/pull\/42\]\(https:\/\/github\.com\/o\/r\/pull\/42\)/, '맨 주소는 누르는 링크');
   assert.equal(calls('chat.postMessage').length, 1, '짧으면 한 글');
   const btns = c.args.blocks.at(-1).elements;
@@ -72,7 +72,7 @@ test('질문: 사용자 알림(멘션) · 상태가 답 기다림', async () => 
   say('question', '새 판 이름을 10판 수정 3 으로 할까요?', NT);
   await W.processOutbox();
   const c = calls('chat.postMessage')[0];
-  assert.match(c.args.text, new RegExp(`^<@${OWNER}> 질문: `));
+  assert.match(c.args.text, new RegExp(`^<@${OWNER}> 새 판 이름을 10판`), '알림 대체 글에 종류 말 없음(DESIGN 27)');
   assert.deepEqual(c.args.blocks[0].text, { type: 'mrkdwn', text: `<@${OWNER}> *새 판 이름을 10판 수정 3 으로 할까요?*` }, '멘션은 보이는 블록 안에도, 질문 첫 줄을 굵게');
   assert.match(c.args.blocks[2].text, /물어본 곳에 전해져요/, '답은 물어본 곳으로(지휘자가 물었으면 지휘자에게)');
   assert.equal(W.state().threads[root.ts].status, 'waiting');

@@ -12,7 +12,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { api as slackApi, download, tokens, uploadBytes, scopes, MAX_FILE } from './lib/slack.mjs';
 import { fromSlack, links, forMarkdownBlock, toMrkdwn, isGenericHead, preview, resultLinks, cleanDashes, splitForSlack, findSecret, findPii, splitResult, MAX_NOTICE, MAX_DETAIL } from './lib/text.mjs';
-import { findTab, sendLine, tabTitle, tabTitles, tabsByTitle, tabActivity, conductorTab, conductorTabs, sessionStates, sameSessionTab, listedHandles, cleanTitle, MARK, ORCA_BIN, orcaCall } from './lib/orca.mjs';
+import { findTab, sendLine, tabTitle, tabTitles, tabsByTitle, tabActivity, conductorTab, conductorTabs, sessionStates, sameSessionTab, listedHandles, cleanTitle, MARK, ORCA_BIN, orcaCall, PTY_ID, ptyOf, seenPtys, takeSeenChanged, restoreSeen, handleOfPty } from './lib/orca.mjs';
 import { winPowerShell } from './lib/win.mjs';
 import { statusAsk, goalRow, ago } from './lib/report.mjs';
 import { HOME, STATE, P, KEY_FILE, ensureDirs, writeJson, writeText, writeBytes, readJson, jsonFiles, claim, stateRel, resultHash, bodyHash, TS_RE, ID_RE, newId } from './lib/store.mjs';
@@ -102,6 +102,10 @@ export function init() {
   bot.movedApprovals ||= {}; // 새 탭으로 옮긴 승인(그 탭이 다른 대화라고 알려 오면 다시 들고 찾게, giveUpHours 동안)
   bot.stepsOkSeen ||= []; // --steps-ok 로 할 일 안내 꼴 검사를 넘긴 글 번호(worker.log 에 한 번만 적으려고)
   bot.lostSince ||= {}; // 넘길 곳마다 못 알아본 화면 · 탭 없음이 이어진 때 { at, alerted }(1분 알림은 이때부터 잼, 작업 끝 검토)
+  bot.seenPty ||= []; // 봇이 보통 탭일 때 본 손잡이 → 터미널 번호(주인 없는 탭이 된 뒤 옛 손잡이로 찾기, 켤 때 되살림, DESIGN 26)
+  bot.condPtys ||= []; // 지금 지휘자 탭의 터미널 번호(sc 가 주인 없는 지휘자 탭을 봇이 알아보는지 볼 때)
+  restoreSeen(bot.seenPty);
+  if (bot.rootFmt !== ROOT_FMT) queueRootRedo(); // 뿌리 글 꼴이 바뀐 판을 처음 켤 때 열린 뿌리를 새 꼴로(DESIGN 27)
   placeCache = { at: 0, ps: null };
   tCache.clear();
   orcaAt = 0;
@@ -486,6 +490,8 @@ const targetKey = (t) => (t.handle ? `tab:${t.handle}` : t.notifier ? 'notifier'
 const SID_RE = /^[\w-]{8,100}$/;
 const HANDLE_RE = /^term_[0-9A-Za-z-]{6,80}$/;
 const PANE_RE = /^[\w:.-]{16,200}$/;
+// 탭이 주인 없는 탭이 되어 손잡이가 바뀌어도 같은 터미널을 찾을 단서(sc 가 적은 터미널 번호 · 칸 값, DESIGN 26). 꼴이 맞는 것만
+const whereOf = (x) => ({ ...(typeof x?.pty === 'string' && PTY_ID.test(x.pty) ? { pty: x.pty } : {}), ...(typeof x?.pane === 'string' && PANE_RE.test(x.pane) ? { pane: x.pane } : {}) });
 function noteSession(x) {
   if (!x || !SID_RE.test(String(x.session || '')) || !HANDLE_RE.test(String(x.tab || ''))) return;
   bot.sessionTabs ||= {};
@@ -652,7 +658,16 @@ export async function deliverOnce() {
     const items = all.filter((x) => bot.queue.includes(x));
     if (!items.length) continue;
     const t = items[0].target;
-    const found = t.handle ? await findTab({ handle: t.handle }) : t.notifier ? await findTab({ worktree: CFG.notifier.worktree, title: CFG.notifier.title }) : await findTab({ worktree: CFG.conductor.worktree, title: CFG.conductor.title });
+    // 손잡이가 목록에 없으면 같은 터미널의 지금 탭으로(연결이 끊겼다 이어져 주인 없는 탭이 된 것, DESIGN 26). 단서는 묶음의 넘길 곳 · 승인 who
+    const clues = items.flatMap((x) => [whereOf(x.target), whereOf(x.who)]);
+    let found = t.handle ? await findTab({ handle: t.handle, ptys: clues.map((c) => c.pty).filter(Boolean), panes: clues.map((c) => c.pane).filter(Boolean) }) : t.notifier ? await findTab({ worktree: CFG.notifier.worktree, title: CFG.notifier.title }) : await findTab({ worktree: CFG.conductor.worktree, title: CFG.conductor.title });
+    // 같은 터미널로 찾았어도 그 대화가 요청 · 질문 뒤에 다른 탭(지금 목록에 있음)에서 sc 를 불렀으면 옛 터미널은 닫힌 것으로(같은 대화로
+    //   다시 연 탭: 옛 Claude 가 살아 있어도 사용자는 새 탭을 봄, 작업 끝 검토). 승인은 아래 닫힘 갈래의 25장 찾기가 그 탭으로 옮김
+    const away = found.tab && found.via === 'pty' ? movedAway(items, t.handle, found) : '';
+    if (away) {
+      log('같은 터미널이 있지만 그 대화가 다른 탭으로 옮겨 감', k, away);
+      found = { tab: null, state: 'closed', why: '그 대화가 다른 탭으로 옮겨 감', busy: false };
+    }
     if (!found.tab && t.handle && found.state === 'closed') {
       // 맡은 세션 탭이 닫힘: 글은 지휘자에게 돌리고 스레드 주인을 지운다. 승인 줄은 그 요청을 낸 세션의 지금 탭을 찾아 옮기고,
       //   못 찾으면 버리지 않고 들고 있으며 지휘자(없으면 알림판)에 한 줄(DESIGN 25)
@@ -786,6 +801,23 @@ export async function deliverOnce() {
 //   로그는 까닭이 바뀔 때만(15초마다 같은 줄이 쌓이지 않게).
 // 요청한 탭이 사라진 승인 · 거절 줄: 그 요청을 낸 세션의 지금 탭을 찾아 옮김(DESIGN 25).
 //   돌려주는 것: 'moved'(옮김) · 'parked'(처음 못 찾음, 지휘자 · 알림판에 한 줄) · 'waiting'(계속 못 찾음) · 'dropped'(giveUpHours 넘김)
+//   승인은 25장 찾기(followSession)가 그 탭을 고를 수 있을 때만: 카드 때 이미 있던 탭 · 다른 대화라고 알려 온 탭 · 그 뒤 다른 대화가 sc 를 부른
+//   탭은 그 찾기가 안 고르므로, 옮겨 감으로 보면 어느 탭에도 못 넣고 24시간 들고 있다 버림(작업 끝 검토). 그때는 같은 터미널에 넣음
+function movedAway(items, old, found) {
+  for (const it of items) {
+    const sid = sidOf(it.who) || (SID_RE.test(String(it.answer?.sid || '')) ? it.answer.sid : '');
+    const s = sid ? bot.sessionTabs?.[sid] : null;
+    const since = Number(it.who?.asked) || Number(it.answer?.since) || it.created || 0;
+    if (!(s?.tab && s.tab !== old && s.tab !== found.tab.handle && s.at >= since && (found.handles || []).includes(s.tab))) continue;
+    if (it.who) {
+      const w = it.who;
+      if ((Array.isArray(w.known) && w.known.includes(s.tab)) || (Array.isArray(w.not) && w.not.includes(s.tab))) continue;
+      if (Object.entries(bot.sessionTabs || {}).some(([k, v]) => k !== sid && v?.tab === s.tab && v.at > s.at)) continue;
+    }
+    return s.tab;
+  }
+  return '';
+}
 async function followSession(it, old) {
   const w = it.who || {};
   const sid = SID_RE.test(String(w.session || '')) ? w.session : '';
@@ -1030,11 +1062,11 @@ export function answerOf(th, { yn = null, about = null } = {}) {
   }
   if (yn?.src === 'notice') return null; // 결정 알림 단추는 예전처럼 지휘자에게(알림판 규칙 「답 전할 곳」)
   const q = th.question;
-  if (q) return q.tab && !q.hub && tabOk(q.tab) ? { target: { handle: q.tab, ask: true }, answer: { qid: ID_RE.test(q.id || '') ? q.id : '', first: q.text || '', home: String(q.home || '') } } : null;
+  if (q) return q.tab && !q.hub && tabOk(q.tab) ? { target: { handle: q.tab, ask: true, ...whereOf(q) }, answer: { qid: ID_RE.test(q.id || '') ? q.id : '', first: q.text || '', home: String(q.home || ''), sid: sidOf(q), since: Number(q.asked) || Number(q.at) || 0 } } : null;
   if (yn) return null;
   // 당번 · 알림 탭이 낸 카드는 지휘자에게(그 탭은 여러 일을 오감, 작업 끝 검토)
   const c = Object.values(bot.cards || {}).filter((x) => x.thread === th.ts && x.expires > now() && tabOk(x.tab) && !hubTabOf(x.tab, x.tabTitle || '')).sort((a, b) => (b.cardAt || 0) - (a.cardAt || 0))[0];
-  return c ? { target: { handle: c.tab, ask: true }, answer: { qid: ID_RE.test(c.id || '') ? c.id : '', first: c.what || '', card: true, home: String(c.home || '') } } : null;
+  return c ? { target: { handle: c.tab, ask: true, ...whereOf(c) }, answer: { qid: ID_RE.test(c.id || '') ? c.id : '', first: c.what || '', card: true, home: String(c.home || ''), sid: sidOf(c), since: Number(c.asked) || Number(c.cardAt) || 0 } } : null;
 }
 function buttonReply(th, ans, about = null, yn = null) {
   const n = ++th.n;
@@ -1216,10 +1248,11 @@ export async function postSay(item) {
   // 사용자가 봐야 하는 댓글(질문 · 결과)의 머리 줄은 멘션 + 굵은 한 줄 결론(boldLead). 목표 이름은 알림 대체 글에만.
   //   사용자 글로 시작한 스레드는 그 글 첫 줄을 작은 줄로 함께(어느 말에 대한 답인지)
   const named = th.topic || (th.notice ? th.notice.label || '' : '');
-  const label = item.sort === 'question' || item.sort === 'result' ? (named ? ` · ${esc(named)}` : '') : '';
+  // 알림 대체 글 머리 「스레드 이름: 」(종류 말 없이, DESIGN 27)
+  const label = item.sort === 'question' || item.sort === 'result' ? (named ? `${esc(named)}: ` : '') : '';
   const asked = item.sort === 'question' || item.sort === 'result' ? askedLine(item.thread) : '';
   if (item.sort === 'progress') {
-    const r = await api('chat.postMessage', { channel: CFG.channel, thread_ts: item.thread, text: `진행: ${body}`, blocks: [{ type: 'context', elements: [{ type: 'mrkdwn', text: `진행 · ${hhmm(now())} · ${toMrkdwn(body)}` }] }], unfurl_links: false });
+    const r = await api('chat.postMessage', { channel: CFG.channel, thread_ts: item.thread, text: body, blocks: [{ type: 'context', elements: [{ type: 'mrkdwn', text: `${hhmm(now())} · ${toMrkdwn(body)}` }] }], unfurl_links: false });
     if (!r.ok) return { ok: false, error: r.error };
     th.progress.push({ at: now(), text: body.slice(0, 300) });
     if (th.progress.length > 50) th.progress.splice(0, th.progress.length - 50);
@@ -1236,7 +1269,7 @@ export async function postSay(item) {
     const qTitle = (await tabTitle(qTab)) || '';
     const where = safeTitle(qTitle) ? [{ type: 'context', elements: [{ type: 'mrkdwn', text: `물어본 곳: ${esc(safeTitle(qTitle))}` }] }] : [];
     const { lead, rest } = boldLead(body, asked, { whole: cond });
-    const r = await postMd(item.thread, `${rest}${tail}${how ? `\n\n${how}` : ''}`, { text: `<@${CFG.ownerUserId}> 질문${label}: ${esc(preview(body))}`, lead, extra: [...where, ...(yn ? [ynBlock(yn)] : [])], item });
+    const r = await postMd(item.thread, `${rest}${tail}${how ? `\n\n${how}` : ''}`, { text: `<@${CFG.ownerUserId}> ${label}${esc(preview(body))}`, lead, extra: [...where, ...(yn ? [ynBlock(yn)] : [])], item });
     if (r.ok) {
       th.status = 'waiting';
       // 새 질문이 오면 앞 질문의 단추는 지난 것. 단추를 고칠 때 쓸 글(블록)은 크지 않을 때만 둠
@@ -1245,7 +1278,7 @@ export async function postSay(item) {
       // 누가 물었나(사용자가 Orca 에서 그 세션에 답하면 이 질문을 닫음).
       //   지휘자가 다른 탭 글을 다시 쓴 것이면 그 탭 · 세션. 지휘자 자신의 질문은 sc close 로 닫음(지휘자 탭은 여러 일을 오가 아무 입력이나 답으로 보지 않음)
       //   당번 탭(제목에 「당번」)도 여러 일을 오가 저절로 닫지 않음(둘째 검토)
-      th.question = { id: yn?.id || newId(), at: now(), text: preview(body, '질문').slice(0, 150), tab: qTab, title: qTitle, home: o ? String(o.home || '') : String(item.cwd || ''), session: o ? o.session : sidOf(item), hub: (!o && (cond || item.who === 'speaker')) || hubTab(qTitle), ts: r.last?.ts || '', ...(!withYn && keep ? { mtext: r.last.text, blocks: r.last.blocks } : {}), ...(cond ? { raw: true } : {}) };
+      th.question = { id: yn?.id || newId(), at: now(), text: preview(body, '질문').slice(0, 150), tab: qTab, ...whereOf(o || item), asked: Math.min(Number((o || item).created) || now(), now()), title: qTitle, home: o ? String(o.home || '') : String(item.cwd || ''), session: o ? o.session : sidOf(item), hub: (!o && (cond || item.who === 'speaker')) || hubTab(qTitle), ts: r.last?.ts || '', ...(!withYn && keep ? { mtext: r.last.text, blocks: r.last.blocks } : {}), ...(cond ? { raw: true } : {}) };
       th.yn = withYn ? { ...yn, ts: r.last.ts, at: now(), text: r.last.text, ...(keep ? { blocks: r.last.blocks } : {}), ...(cond ? { raw: true } : {}) } : null;
     }
     return r;
@@ -1257,7 +1290,7 @@ export async function postSay(item) {
     const extra = btns.length ? [{ type: 'actions', elements: btns }] : [];
     const sp = cond ? { head: body, rest: '', line: preview(body) } : splitResult(`${body}${tail}`);
     const { lead, rest } = boldLead(sp.head, asked, { whole: cond });
-    const parts = [...partsOf(rest, { text: `<@${CFG.ownerUserId}> 결과${label}: ${esc(preview(sp.line || body))}`, lead, extra }), ...partsOf(sp.rest, { text: '(결과 이어서)' })];
+    const parts = [...partsOf(rest, { text: `<@${CFG.ownerUserId}> ${label}${esc(preview(sp.line || body))}`, lead, extra }), ...partsOf(sp.rest, { text: '(이어서)' })];
     const r = await postParts(item.thread, parts, item);
     if (r.ok && Array.isArray(item.images) && item.images.length && !item.imagesDone) {
       // 글을 다 올린 뒤 이미지를 그 아래에 한 글로(잠깐 오류면 다음에 이미지만 다시, 글은 두 번 올리지 않음, 5번까지)
@@ -1334,6 +1367,7 @@ export async function processOutbox() {
   //   도는 워커는 따로 5초 타이머로도 씀(main)
   try { writeText(P.beat(), `${Date.now()}\n`); } catch {}
   await refreshConductors();
+  if (takeSeenChanged()) { bot.seenPty = seenPtys(); save(); }
   for (const f of jsonFiles(P.outbox())) {
     if (!existsSync(f)) continue; // 같은 차례에 앞의 파일이 처리하며 닫았거나 올림(통과 · 새 결과)
     const item = readJson(f);
@@ -1349,6 +1383,7 @@ export async function processOutbox() {
   }
   if (bot.dropNotes.length) await droppedNotes();
   if (bot.noticeBundle?.items?.length) n += await flushBundle();
+  if (bot.rootRedo) await redoRoots();
   return n;
 }
 // 하루 넘게 못 올려 버린 「끝」(사용자 할 일 없음)은 한 차례에 한 번 알린다(아무도 모르게 사라지지 않게, 작업 끝 검토 · 지휘자 검토).
@@ -1468,7 +1503,11 @@ async function refreshConductors() {
   if (!list) return;
   const seen = bot.conductors;
   const live = new Set(list.map((x) => x.handle));
-  let ch = false;
+  // 주인 없는 지휘자 탭은 봇이 보통 탭일 때 본 손잡이로도 적음: 그 터미널 안 세션 환경은 옛 손잡이라 sc 가 지휘자 탭인지 알게(DESIGN 26)
+  for (const x of list) if (x.orphaned && handleOfPty(ptyOf(x))) live.add(handleOfPty(ptyOf(x)));
+  const ptys = list.map(ptyOf).filter(Boolean).slice(0, 20);
+  let ch = JSON.stringify(ptys) !== JSON.stringify(bot.condPtys || []);
+  if (ch) bot.condPtys = ptys;
   for (const h of live) if (!seen[h] || now() - seen[h] > 300000) { seen[h] = now(); ch = true; }
   for (const h of Object.keys(seen)) if (!live.has(h)) { delete seen[h]; ch = true; }
   if (ch) save();
@@ -1628,7 +1667,7 @@ async function outboxOne(f, item) {
     if (!(item.cond && ID_RE.test(item.as || '') && ['question', 'result'].includes(item.sort))) return finishOutbox(f, item, { error: '지휘자 말로 다시 쓴 글(pass --as)은 지휘자 탭의 질문 · 결과만' }), 0;
     const src = jsonFiles(P.outbox()).map((g) => readJson(g)).find((o) => o?.kind === 'say' && o.id === item.as && o.thread === item.thread && ['question', 'result'].includes(o.sort));
     if (!src) return finishOutbox(f, item, { error: `받아 둔 글 ${item.as} 가 없어요(이미 올라갔거나 새 글로 바뀜). sc show 로 다시 보거나 sc say 로 올리세요` }), 0;
-    item.origin = { tab: /^term_[0-9A-Za-z-]{6,80}$/.test(src.tab || '') ? src.tab : '', session: sidOf(src), id: src.id, home: String(src.cwd || '') };
+    item.origin = { tab: /^term_[0-9A-Za-z-]{6,80}$/.test(src.tab || '') ? src.tab : '', session: sidOf(src), id: src.id, home: String(src.cwd || ''), ...whereOf(src), created: Number(src.created) || 0 };
     writeJson(f, item);
   }
   // 진행 글은 어느 탭이든 슬랙에 올리지 않음(중간 보고 없음): 일하는 중인 것은 목표 스레드 머리 반응으로 보임
@@ -1898,25 +1937,29 @@ function noticePlain(n, { closed = '', mention = true } = {}) {
   const top = `*${hs.head.replace(/\*/g, '')}*${r1.length ? `\n${r1.join('\n')}` : ''}`;
   return `${mention ? `<@${CFG.ownerUserId}> ` : ''}${top}${how}${closed ? `\n\n${closed}` : ''}${d ? '\n\n_자세한 기록은 지휘자가 갖고 있어요._' : ''}`;
 }
-const noticeText = (n, mention = true) => `${mention ? `<@${CFG.ownerUserId}> ` : ''}${kindName(n.kind)}${labelWho(n) ? ` · ${esc(labelWho(n))}` : ''}: ${esc(preview(cleanDashes(n.text)))}`;
+// 폰 알림 미리 보기(블록이 있으면 text 는 대체 글): 「스레드 이름: 한 줄」, 종류 말 없이(DESIGN 27)
+const noticeText = (n, mention = true) => `${mention ? `<@${CFG.ownerUserId}> ` : ''}${labelWho(n) ? `${esc(labelWho(n))}: ` : ''}${esc(preview(cleanDashes(n.text)))}`;
 // 뿌리 글: 멘션 없이 무엇인지 알 수 있는 한 줄. 세션이 쓴 글이라 & < > 를 바꿔 멘션 · 링크가 살아나지 않게
 export const rootLine = (s) => {
   const l = preview(cleanDashes(String(s || '')), '알림');
   return l.length > 80 ? l.slice(0, 79) + '…' : l;
 };
-// 사용자에게 보이는 종류 이름: 알림판 「끝」은 「결과」로(끝남과 헷갈림)
+// 종류 이름: 알림판 「끝」은 「결과」로(끝남과 헷갈림).
+//   12-08 부터 스레드 제목 · 알림 대체 글에는 안 씀(DESIGN 27). 묶음 뿌리의 작은 줄 「결과 2개 · 결정 1개」와 지휘자 쪽 기록에만
 const KIND_NAME = { 끝: '결과', 승인: '승인 요청', 묶음: '알림 묶음' };
 export const kindName = (k) => KIND_NAME[k] || k;
 // 스레드 이름 「프로젝트 - 워크트리 - 작업 키워드」.
-//   뿌리 글 첫 줄 = 「*종류* · 스레드 이름」, 그 아래 작게 한 줄 요지(키워드와 같으면 뺌). 이름이 없는 옛 글은 예전처럼 「*종류* · 첫 줄」
-export const rootPost = (kind, label, gist = '', closed = '') => {
-  const k = kindName(kind);
+//   뿌리 글 첫 줄 = 굵은 스레드 이름만, 그 아래 작게 한 줄 요지(키워드와 같으면 뺌). 이름이 없는 옛 글은 첫 줄.
+//   「결과 · 결정 · 답」 같은 종류 말은 붙이지 않는다(DESIGN 27):
+//   사용자가 할 일 · 승인은 스레드 안 글(직접 하실 일 · 승인 단추)과 그 글의 멘션 알림이 알려 줌
+export const rootPost = (label, gist = '', closed = '') => {
+  const name = esc(String(label || '')).replace(/\*/g, '').trim() || '알림';
   const g = gist ? rootLine(gist) : '';
-  const blocks = [{ type: 'section', text: { type: 'mrkdwn', text: `*${k}* · ${esc(label)}${closed ? `  _${closed}_` : ''}` } }];
+  const blocks = [{ type: 'section', text: { type: 'mrkdwn', text: `*${name}*${closed ? `  _${closed}_` : ''}` } }];
   if (g && !String(label).endsWith(g)) blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: esc(g) }] });
-  return { text: `${k} · ${esc(label)}${closed ? ` (${closed})` : ''}`, blocks };
+  return { text: `${name}${closed ? ` (${closed})` : ''}`, blocks };
 };
-const rootOf = (n, closed = '') => rootPost(n.kind, n.label || rootLine(n.text), n.label ? n.gist ?? n.text : '', closed);
+const rootOf = (n, closed = '') => rootPost(n.label || rootLine(n.text), n.label ? n.gist ?? n.text : '', closed);
 // 프로젝트 · 워크트리는 Orca 표시 이름(worktree ps 의 repo · displayName), 키워드는 세션이 준 --topic → 그 탭이 하루 안에 준 것 → 일의 첫 줄
 let placeCache = { at: 0, ps: null };
 async function places() {
@@ -1946,8 +1989,13 @@ export async function labelInfo({ tab = '', from = '', topic = '', fallback = ''
   return { label: kw || '알림', where, fromHead: !given };
 }
 export const labelFor = async (o) => (await labelInfo(o)).label;
-// 알림 대체 글(폰 알림 미리 보기)의 「종류 · 스레드 이름」. 키워드가 그 한 줄에서 나왔으면 이름 칸엔 자리만(같은 말 두 번 안 씀)
+// 알림 대체 글(폰 알림 미리 보기)의 「스레드 이름: 」 머리. 키워드가 그 한 줄에서 나왔으면 머리 없이(같은 말 두 번 안 씀)
 const labelWho = (o) => (o?.label && !o.fromHead ? o.label : '');
+// 「이름: 한 줄」(승인 · 허용 카드의 알림 대체 글 · 정한 뒤 답글 · 남은 승인 목록, DESIGN 27): 같은 말을 두 번 쓰지 않음.
+//   이름이 그 한 줄에서 나왔으면(fromHead) 한 줄만, 허용 창은 이름이 도구 이름으로 끝나면 「명령 실행: 」 같은 앞머리를 뺌(뿌리 요지와 같은 규칙)
+const nameLine = (label, what, fromHead = false) => [label && !fromHead ? label : '', what || ''].filter(Boolean).join(': ');
+const permGist = (c) => { const tn = `${toolName(c.tool)}: `; return String(c.label || '').endsWith(toolName(c.tool)) && String(c.gist || '').startsWith(tn) ? c.gist.slice(tn.length) : c.gist || ''; };
+const permLine = (c) => nameLine(c.label, permGist(c));
 // 세션이 준 키워드를 그 탭 · 그 스레드에 적어 둔다(알림판 글은 다른 세션 이야기라 탭에 적지 않음)
 function noteTopic(item, { notice = false } = {}) {
   const t = oneCut(item?.topic, MAX_TOPIC);
@@ -2253,7 +2301,7 @@ async function flushBundle() {
     log('알림 묶음 뿌리 올림', `thread=${r.ts}`, `모은 것=${items.length}`);
   }
   const th = bot.threads[B.rootTs];
-  let d = B.plain ? { ok: false } : await api('chat.postMessage', { channel: CFG.channel, thread_ts: B.rootTs, text: `<@${CFG.ownerUserId}> 알림 묶음 · ${esc(th.notice.label)}`, blocks: bundleBlocks(th.notice), unfurl_links: false, unfurl_media: false });
+  let d = B.plain ? { ok: false } : await api('chat.postMessage', { channel: CFG.channel, thread_ts: B.rootTs, text: `<@${CFG.ownerUserId}> ${esc(th.notice.label)}`, blocks: bundleBlocks(th.notice), unfurl_links: false, unfurl_media: false });
   if (!d.ok && !B.plain && RETRY_RE.test(d.error || '')) return later();
   if (!d.ok) {
     B.plain = true;
@@ -2410,6 +2458,44 @@ const openSubs = (th) => (th?.subs || []).some(openKind);
 const noticeRoot = (th) => !!th?.notice && !th.notice.perm && th.notice.kind !== '승인' && th.notice.kind !== '묶음';
 // 뿌리 줄이 닫힌 꼴인가: 알림판 뿌리는 항목이 닫혀도(closed) 이어 단 항목 때문에 뿌리 줄을 다시 연 때(rootOpen)는 열린 꼴
 const rootShut = (th) => !!th.notice?.closed && !th.notice.rootOpen;
+// 뿌리 글 꼴 판(DESIGN 27): 2 = 종류 말 없이 스레드 이름만. 상태의 판이 낮으면 켤 때 지금 열린 꼴인 봇 뿌리(열린 목표 · 닫힘 표시 없는 알림판 ·
+//   승인 · 허용 · 묶음 뿌리)를 새 꼴로 고칠 차례에 넣는다. 닫힘 표시(처리됨 · 끝남)가 붙은 뿌리 · 사용자 글 뿌리 · 11-28 첫 판 꼴(split 없음)은 둠
+const ROOT_FMT = 2;
+const rootRedoable = (t) => (t.goal ? !t.goal.done : !!t.notice?.split && !rootShut(t) && !t.notice.closeTodo);
+function queueRootRedo() {
+  const ts = Object.keys(bot.threads).filter((k) => TS_RE.test(k) && rootRedoable(bot.threads[k])).sort((a, b) => Number(b) - Number(a));
+  bot.rootFmt = ROOT_FMT;
+  bot.rootRedo = ts.length ? { at: now(), ts, nextAt: 0 } : null;
+  if (ts.length) log('열린 뿌리 글을 새 꼴로 고칠 차례', `${ts.length}개`);
+}
+// 한 차례에 두 개씩(슬랙 chat.update 는 1분에 50번 남짓), 잠깐 오류면 30초 쉬고, giveUpHours 가 지나면 그만둠. 그 사이 닫힌 뿌리는 건너뜀(닫을 때 새 꼴로 고쳐짐)
+async function redoRoots(max = 2) {
+  const R = bot.rootRedo;
+  if (!R?.ts?.length || (R.nextAt && now() < R.nextAt)) return 0;
+  if (now() - (R.at || 0) > CFG.giveUpHours * 3600000) {
+    log('열린 뿌리 새 꼴 고치기 그만둠', `남은 것=${R.ts.length}`);
+    bot.rootRedo = null;
+    save();
+    return 0;
+  }
+  let n = 0;
+  while (R.ts.length && n < max) {
+    const ts = R.ts[0];
+    const th = knownThread(ts) ? bot.threads[ts] : null;
+    if (!th || !rootRedoable(th)) { R.ts.shift(); continue; }
+    n += 1;
+    const r = await api('chat.update', { channel: CFG.channel, ts, ...(th.goal ? rootPost(th.goal.topic, '') : rootOf(th.notice, '')) });
+    if (!r.ok && RETRY_RE.test(r.error || '')) { R.nextAt = now() + 30000; break; }
+    if (!r.ok) log('열린 뿌리를 새 꼴로 못 고침', ts, r.error);
+    R.ts.shift();
+  }
+  if (!R.ts.length) {
+    log('열린 뿌리 글을 새 꼴로 고침 끝');
+    bot.rootRedo = null;
+  }
+  save();
+  return n;
+}
 const nameOfThread = (t) => t.goal?.topic || t.topic || t.notice?.topicKey || (t.notice && !t.notice.fromHead ? t.notice.label || '' : '');
 const pickLast = (list) => list.sort((a, b) => lastOf(b) - lastOf(a))[0] || null;
 // 그 탭이 붙은 목표 스레드(목표가 끝나거나 · 다른 스레드를 맡거나 · 다른 Claude 세션이 되거나 · 하루 동안 쓰지 않으면 풀림)
@@ -2598,7 +2684,7 @@ async function goalOne(f, item) {
     th = pickLast(Object.values(bot.threads).filter((t) => t.goal && !t.goal.done && t.goal.topic === topic));
     if (th) item.existed = true;
     else {
-      const r = await api('chat.postMessage', { channel: CFG.channel, ...rootPost('목표', topic, ''), unfurl_links: false, unfurl_media: false });
+      const r = await api('chat.postMessage', { channel: CFG.channel, ...rootPost(topic, ''), unfurl_links: false, unfurl_media: false });
       if (!r.ok) {
         if (retryLater(f, item, r.error, item.firstAt)) return 0;
         return finishOutbox(f, item, { error: `슬랙 오류(${r.error})` }), 0;
@@ -2618,7 +2704,7 @@ async function goalOne(f, item) {
   }
   if (text && !item.textDone) {
     const { lead, rest } = boldLead(text); // 목표 이름은 뿌리 글에 있으니 첫 글은 굵은 한 줄 결론부터
-    const r = await postMd(th.ts, rest, { text: `<@${CFG.ownerUserId}> 목표 · ${esc(topic)}: ${esc(preview(text))}`, lead, item });
+    const r = await postMd(th.ts, rest, { text: `<@${CFG.ownerUserId}> ${esc(topic)}: ${esc(preview(text))}`, lead, item });
     if (!r.ok) {
       if (retryLater(f, item, r.error, item.firstAt)) return 0;
       return finishOutbox(f, item, { error: `목표 스레드는 열었는데 첫 글을 못 올렸어요(${r.error}). sc say ${th.ts} --note 로 다시 쓰세요`, thread: th.ts }), 0;
@@ -2644,7 +2730,7 @@ async function goalDone(f, item) {
     for (const [tab, g] of Object.entries(bot.tabGoal)) if (g.ts === th.ts) delete bot.tabGoal[tab];
     save();
   }
-  const r = await api('chat.update', { channel: CFG.channel, ts: th.ts, ...rootPost('목표', th.goal.topic, '', `끝남(${hhmm(th.goal.done)})`) });
+  const r = await api('chat.update', { channel: CFG.channel, ts: th.ts, ...rootPost(th.goal.topic, '', `끝남(${hhmm(th.goal.done)})`) });
   if (!r.ok && retryLater(f, item, r.error, item.created)) return 0;
   if (!r.ok) log('목표 뿌리 끝남 표시 못 함', th.ts, r.error);
   log('목표 스레드 닫음', `thread=${th.ts}`);
@@ -3208,7 +3294,7 @@ export async function processRequests() {
     else Object.assign(q, await labelInfo({ tab: q.tab, topic: topic || th0.topic || '', fallback: th0.title || q.what }), th0.title ? { fromHead: false } : {});
     // 승인 카드는 사용자가 눌러야 하는 댓글이라 어느 스레드든 보이는 블록에도 멘션(따라가지 않는 스레드여도 폰 알림이 오게)
     const mention = true;
-    const r = await api('chat.postMessage', { channel: CFG.channel, thread_ts: q.thread, text: `<@${CFG.ownerUserId}> 승인 요청 · ${esc(q.label || '')}: ${esc(q.what)}`, blocks: cardBlocks(q, q.tabTitle, { mention }), unfurl_links: false });
+    const r = await api('chat.postMessage', { channel: CFG.channel, thread_ts: q.thread, text: `<@${CFG.ownerUserId}> ${esc(nameLine(q.label, q.what, q.fromHead))}`, blocks: cardBlocks(q, q.tabTitle, { mention }), unfurl_links: false });
     if (!r.ok) {
       q.postTries = (q.postTries || 0) + 1;
       if (q.postTries >= 5 && !RETRY_RE.test(r.error || '')) {
@@ -3227,7 +3313,7 @@ export async function processRequests() {
     // 카드에 보인 값은 워커가 따로 들고 있다가, 누를 때 이 값으로만 서명한다(그 뒤 요청 파일을 고쳐도 소용없게).
     //   요청한 탭이 사라졌을 때 찾을 단서(Orca 칸 · 요청한 때 · 지금 목록의 손잡이)도 여기서 박음(작업 끝 검토: 누를 때 요청 파일에서 읽으면 다른 세션이 바꿀 수 있음)
     const known = await listedHandles();
-    bot.cards[q.id] = { pane: typeof q.pane === 'string' && PANE_RE.test(q.pane) ? q.pane : '', asked: Math.min(Number(q.created) || now(), now()), known, id: q.id, thread: q.thread, tab: q.tab, what: q.what, cmd: q.cmd, cwd: q.cwd || '', home: String(q.home || q.cwd || ''), h: cmdHash(q.cmd || ''), detail: q.detail, expires: q.expires, cardTs: r.ts, cardAt: now(), session: sidOf(q), tabTitle: q.tabTitle, mention, label: q.label || '', where: q.where || '', fromHead: !!q.fromHead };
+    bot.cards[q.id] = { pane: typeof q.pane === 'string' && PANE_RE.test(q.pane) ? q.pane : '', pty: whereOf(q).pty || '', asked: Math.min(Number(q.created) || now(), now()), known, id: q.id, thread: q.thread, tab: q.tab, what: q.what, cmd: q.cmd, cwd: q.cwd || '', home: String(q.home || q.cwd || ''), h: cmdHash(q.cmd || ''), detail: q.detail, expires: q.expires, cardTs: r.ts, cardAt: now(), session: sidOf(q), tabTitle: q.tabTitle, mention, label: q.label || '', where: q.where || '', fromHead: !!q.fromHead };
     // 옛 카드 바꾸기는 새 카드를 든 뒤에(그래야 옛 카드를 닫을 때 뿌리 글이 「닫힘」이 되지 않음), 결과는 sc 가 볼 요청 파일에 같이 씀
     if (q.replaces !== undefined) q.replaced = await replaceOld(q);
     writeJson(f, q);
@@ -3322,7 +3408,7 @@ async function newThreadRoot(f, q) {
     return true;
   }
   Object.assign(q, await labelInfo({ tab: q.tab, topic: key, fallback: q.what }));
-  const r = await api('chat.postMessage', { channel: CFG.channel, ...rootPost('승인', q.label, q.fromHead ? '' : q.what), unfurl_links: false, unfurl_media: false });
+  const r = await api('chat.postMessage', { channel: CFG.channel, ...rootPost(q.label, q.fromHead ? '' : q.what), unfurl_links: false, unfurl_media: false });
   if (!r.ok) {
     q.postTries = (q.postTries || 0) + 1;
     if (q.postTries >= 5 && !RETRY_RE.test(r.error || '')) {
@@ -3426,15 +3512,17 @@ async function uploadText(thread, name, text) {
   const c = await api('files.completeUploadExternal', { files: JSON.stringify([{ id: u.file_id, title: name }]), channel_id: CFG.channel, thread_ts: thread }, { form: true });
   return c.ok ? { ok: true } : { ok: false, error: c.error };
 }
-// 지금 기다리는 승인 · 허용 카드(정한 뒤 답글 끝에)
+// 지금 기다리는 승인 · 허용 카드(정한 뒤 답글 끝에).
+//   한 줄 = 「스레드 이름: 무엇」, 종류 말 없이(DESIGN 27)
 function pendingLines(except = '') {
   const items = [
-    ...Object.values(bot.cards).filter((c) => c.id !== except).map((c) => ({ kind: '승인 요청', label: c.label || '', what: c.what, link: c.link })),
-    ...Object.values(bot.perms).filter((c) => c.id !== except && c.status === 'open').map((c) => ({ kind: kindOf(c.tool), label: c.label, what: c.gist, link: c.link })),
+    ...Object.values(bot.cards).filter((c) => c.id !== except).map((c) => ({ label: c.fromHead ? '' : c.label || '', what: c.what, link: c.link })),
+    ...Object.values(bot.perms).filter((c) => c.id !== except && c.status === 'open').map((c) => ({ label: c.label, what: permGist(c), link: c.link })),
   ];
   if (!items.length) return '';
   const cut = (x, n) => (x.length > n ? x.slice(0, n - 1) + '…' : x);
-  return `\n*아직 답하지 않은 승인 · 허용이 ${items.length}개 있어요*\n` + items.slice(0, 8).map((x) => `• ${x.kind}${x.label ? ` · ${esc(x.label)}` : ''}${x.what ? `: ${esc(cut(cleanDashes(x.what), 80))}` : ''}${x.link ? ` (<${x.link}|스레드>)` : ''}`).join('\n');
+  const line = (x) => [x.label ? esc(x.label) : '', x.what ? esc(cut(cleanDashes(x.what), 80)) : ''].filter(Boolean).join(': ') || '이름 없는 요청';
+  return `\n*아직 답하지 않은 승인 · 허용이 ${items.length}개 있어요*\n` + items.slice(0, 8).map((x) => `• ${line(x)}${x.link ? ` (<${x.link}|스레드>)` : ''}`).join('\n');
 }
 async function noteDecision(thread, line, except) {
   const text = line + pendingLines(except);
@@ -3505,9 +3593,8 @@ async function permPost(c) {
   if (!c.thread) {
     // 뿌리 요지 한 줄: 세션이 단 설명 · 파일 이름 · 주소가 있으면 그것(명령 글자는 사용자에게 어려움, DESIGN 13),
     //   없으면 입력 첫 줄. 키워드가 도구 이름이면 「명령 실행: 」 같은 앞머리는 빼고(같은 말 두 번 안 씀)
-    const tn = `${toolName(c.tool)}: `;
-    const rootGist = c.aim ? c.aim : c.label.endsWith(toolName(c.tool)) && c.gist.startsWith(tn) ? c.gist.slice(tn.length) : c.gist;
-    const r = await api('chat.postMessage', { channel: CFG.channel, ...rootPost(kindOf(c.tool), c.label, rootGist), unfurl_links: false, unfurl_media: false });
+    const rootGist = c.aim ? c.aim : permGist(c);
+    const r = await api('chat.postMessage', { channel: CFG.channel, ...rootPost(c.label, rootGist), unfurl_links: false, unfurl_media: false });
     if (!r.ok) return fail(r.error);
     c.thread = r.ts;
     c.newRoot = true;
@@ -3525,7 +3612,7 @@ async function permPost(c) {
     c.fileNote = u.ok ? '길어서 앞부분만 보여요. 전문(가린 꼴)은 이 스레드의 파일에 있어요.' : `길어서 앞부분만 보여요. 전문 파일을 못 올렸어요(${esc(u.error)}).`;
     save();
   }
-  const r = await api('chat.postMessage', { channel: CFG.channel, thread_ts: c.thread, text: `<@${CFG.ownerUserId}> ${kindOf(c.tool)} · ${esc(c.label)}: ${esc(c.gist)}`, blocks: permBlocks(permView(c), { owner: CFG.ownerUserId }), unfurl_links: false, unfurl_media: false });
+  const r = await api('chat.postMessage', { channel: CFG.channel, thread_ts: c.thread, text: `<@${CFG.ownerUserId}> ${esc(permLine(c))}`, blocks: permBlocks(permView(c), { owner: CFG.ownerUserId }), unfurl_links: false, unfurl_media: false });
   if (!r.ok) return fail(r.error);
   c.cardTs = r.ts;
   c.status = 'open';
@@ -3567,7 +3654,7 @@ function dropInput(c) {
 }
 async function permCloseCard(c) {
   const t = c.cardTodo;
-  const r = await api('chat.update', { channel: CFG.channel, ts: c.cardTs, text: `${kindOf(c.tool)} · ${esc(c.label)} (${c.closedWord || '닫힘'})`, blocks: permBlocks(permView(c), { owner: CFG.ownerUserId, closed: c.closed, mention: false }) });
+  const r = await api('chat.update', { channel: CFG.channel, ts: c.cardTs, text: `${esc(c.label)} (${c.closedWord || '닫힘'})`, blocks: permBlocks(permView(c), { owner: CFG.ownerUserId, closed: c.closed, mention: false }) });
   if (r.ok || !RETRY_RE.test(r.error || '') || now() - t.at >= CFG.giveUpHours * 3600000) {
     if (!r.ok) log('허용 카드 닫기 못 함', c.id, r.error);
     delete c.cardTodo;
@@ -3675,8 +3762,8 @@ async function permDecide(user, c, status, { answers = null, message = '' } = {}
   c.status = 'decided';
   c.decided = { status, at: now(), by: user, text, word };
   save();
-  await api('chat.update', { channel: CFG.channel, ts: c.cardTs, text: `${kindOf(c.tool)} · ${esc(c.label)} (${word})`, blocks: permBlocks(permView(c), { owner: CFG.ownerUserId, closed: `${text} 세션에 전하는 중이에요.`, mention: false }) });
-  await noteDecision(c.thread, `${word}(${at}) · ${kindOf(c.tool)} · ${esc(c.label)}: ${esc(c.gist)}`, c.id);
+  await api('chat.update', { channel: CFG.channel, ts: c.cardTs, text: `${esc(c.label)} (${word})`, blocks: permBlocks(permView(c), { owner: CFG.ownerUserId, closed: `${text} 세션에 전하는 중이에요.`, mention: false }) });
+  await noteDecision(c.thread, `${word}(${at}) · ${esc(permLine(c))}`, c.id);
   log(word, c.id, c.tool);
   return status === 'allow' ? 'perm-allowed' : 'perm-denied';
 }
@@ -3806,7 +3893,7 @@ export async function onInteractive(p) {
   const rec = approve ? { id: card.id, thread: card.thread, tab: card.tab, cmdHash: card.cmd ? card.h : '', cwd: card.cmd ? card.cwd : '' } : null;
   // who: 요청한 탭이 사라졌을 때 그 세션의 지금 탭을 찾을 단서(대화 ID · Orca 칸 · 탭 이름 · 폴더 · 요청한 때)
   //   모두 카드를 올릴 때 박은 값(옛 봇이 올린 카드는 칸 · 목록이 없어 이름 · 대화로만 찾음)
-  const who = { session: sid, pane: typeof card.pane === 'string' && PANE_RE.test(card.pane) ? card.pane : '', title: typeof card.tabTitle === 'string' ? card.tabTitle : '', home: String(card.home || ''), asked: Number(card.asked) || Number(card.cardAt) || at, known: Array.isArray(card.known) ? card.known : null };
+  const who = { session: sid, pane: typeof card.pane === 'string' && PANE_RE.test(card.pane) ? card.pane : '', pty: whereOf(card).pty || '', title: typeof card.tabTitle === 'string' ? card.tabTitle : '', home: String(card.home || ''), asked: Number(card.asked) || Number(card.cardAt) || at, known: Array.isArray(card.known) ? card.known : null };
   bot.queue.push({ id: `${card.thread}-${card.id}`, kind: status, req: card.id, hasCmd: !!card.cmd, rec, who, cardTab: card.tab, thread: card.thread, file: doneFile, target: { handle: card.tab }, created: at, tries: 0, why: '', noted: false });
   if (knownThread(card.thread)) {
     if (bot.threads[card.thread].status === 'waiting') releaseWaiting(card.thread, { card: card.id });
@@ -3942,7 +4029,7 @@ export async function noteSleep(s) {
   for (const c of Object.values(bot.cards)) {
     if (!c.cardTs || !(c.cardAt < s.to) || Number(c.expires) <= now()) continue;
     c.slept = { from: s.from, to: s.to }; // 마지막 구간만(앞서 단 구간과 합치면 그 사이 깨어 있던 시간까지 든다, 작업 끝 검토 둘째 바퀴)
-    const r = await api('chat.update', { channel: CFG.channel, ts: c.cardTs, text: `승인 요청 · ${esc(c.label || '')}: ${esc(c.what)}`, blocks: cardBlocks(c, c.tabTitle) });
+    const r = await api('chat.update', { channel: CFG.channel, ts: c.cardTs, text: esc(nameLine(c.label, c.what, c.fromHead)), blocks: cardBlocks(c, c.tabTitle) });
     if (r.ok) n++;
     else log('잠든 때 한 줄 못 붙임', c.id, r.error);
   }

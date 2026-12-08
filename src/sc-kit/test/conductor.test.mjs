@@ -228,7 +228,7 @@ test('5 · 몰림 묶기: 10분 안에 셋까지는 한 글씩, 넷째부터는 
   await W.processOutbox();
   assert.equal(top().length, 4, '묶음 한 글');
   const root = top().at(-1);
-  assert.equal(root.args.text, '알림 묶음 · 새 알림 2개');
+  assert.equal(root.args.text, '새 알림 2개', '제목은 스레드 이름만(DESIGN 27)');
   assert.match(JSON.stringify(root.args.blocks), /결정 1개 · 위험 1개/, '요지는 종류별 개수');
   const c = posts().find((x) => x.args.thread_ts && x.args.thread_ts === Object.values(W.state().threads).find((t) => t.notice?.kind === '묶음').ts);
   const j = JSON.stringify(c.args.blocks);
@@ -244,7 +244,7 @@ test('5 · 몰림 묶기: 10분 안에 셋까지는 한 글씩, 넷째부터는 
   notice('할 일', '한참 뒤 할 일');
   await W.processOutbox();
   assert.equal(top().length, 5);
-  assert.equal(top().at(-1).args.text, '할 일 · 한참 뒤 할 일');
+  assert.equal(top().at(-1).args.text, '한참 뒤 할 일');
   // sc 도 「모아서 올림」 으로 알려 줌
   for (const t of ['가', '나', '다']) notice('할 일', `${t} 할 일`);
   await W.processOutbox();
@@ -259,7 +259,7 @@ test('6 · 제목은 목표 이름만, 사용자 글로 시작한 스레드는 �
   await W.processOutbox();
   const c = posts().filter((x) => x.args.thread_ts === root.ts).at(-1);
   assert.equal(c.args.blocks[0].text.text, `<@${OWNER}> *매일 아침에 돌릴까요?*`, '머리 줄은 굵은 한 줄 결론, 목표 이름은 뿌리 글에');
-  assert.match(c.args.text, /질문 · 매칭 대시보드 자동화: /, '목표 이름은 알림 미리 보기에');
+  assert.match(c.args.text, /^<@\w+> 매칭 대시보드 자동화: /, '목표 이름은 알림 미리 보기에(종류 말 없이)');
   assert.match(c.args.blocks[1].elements[0].text, /^\d+월 \d+일 \d\d:\d\d에 보내신 글 「꽃집 매칭 대시보드 자동화 정리해 줘」$|^\d\d:\d\d에 보내신 글 「꽃집 매칭 대시보드 자동화 정리해 줘」$/, '그 글 첫 줄만');
   assert.doesNotMatch(JSON.stringify(c.args), /일하는 세션|지휘자 - |other/, '탭 · 폴더 이름 없음');
 });
