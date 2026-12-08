@@ -250,6 +250,59 @@ if os.path.isfile(p):
     rc, o, e = run(['node', p, '--selftest'], cwd=os.path.join(K, 'global', 'hooks'), timeout=120)
     selftest_out('bg-stop-ok.mjs --selftest', rc, o, e)
 
+# ── 4b. 「받았다 한 줄」 훅(18번 묶음 4절 6번이 지휘자 프로젝트에 깖): 키트 명령으로 놓고, 합친 줄을 Git Bash 로 ──
+ACK = os.path.join(K, 'conductor', '.claude', 'hooks', 'conductor-slack-ack.mjs')
+ACKF = os.path.join(K, 'parts', 'slack-ack-hooks.json')
+if os.path.isfile(ACK) and os.path.isfile(ACKF) and PY:
+    CA = os.path.join(F, 'orca', 'projects', 'ack-cond')
+    os.makedirs(os.path.join(CA, '.claude'), exist_ok=True)
+    SA = os.path.join(CA, '.claude', 'settings.json'); open(SA, 'w', encoding='utf-8').write('{}\n')
+    rc, o, e = run([shutil.which(PY) or PY, '-I', os.path.join(K, 'global', 'kit-put.py'), 'put', os.path.join(CA, '.claude', 'hooks'), ACK])
+    check('4b 받았다 훅', 'kit-put 으로 지휘자 프로젝트 훅 자리에 놓기', rc == 0 and os.path.isfile(os.path.join(CA, '.claude', 'hooks', 'conductor-slack-ack.mjs')), tail(o + e))
+    rc, o, e = run([shutil.which(PY) or PY, '-I', os.path.join(K, 'global', 'merge-settings.py'), '--fragment', ACKF, '--target', SA, '--write'])
+    try:
+        sa = json.load(open(SA, encoding='utf-8'))
+    except Exception as ex:
+        sa = {}; e += str(ex)
+    areg = {ev: [h['command'] for m in (sa.get('hooks') or {}).get(ev, []) for h in m.get('hooks', []) if 'conductor-slack-ack' in h.get('command', '')] for ev in ('PreToolUse', 'PostToolUse')}
+    check('4b 받았다 훅', '지휘자 프로젝트 설정에 두 줄 합침(PreToolUse SendMessage · PostToolUse Bash)', rc == 0 and len(areg['PreToolUse']) == 1 and len(areg['PostToolUse']) == 1, tail(o + e))
+    rc, o, e = run(['node', os.path.join(CA, '.claude', 'hooks', 'conductor-slack-ack.mjs'), '--selftest'], timeout=60)
+    selftest_out('conductor-slack-ack.mjs --selftest', rc, o, e)
+    TH = '1796649936.040209'
+    hand = {'to': 'worker', 'message': '먼저 ~/Agents/slack-conductor/bin/sc take ' + TH + ' --topic "시험" 을 돌리고 진행은 그 스레드에'}
+    sent = {'command': '~/Agents/slack-conductor/bin/sc say ' + TH + ' --note "받았어요. 끝나면 여기로 올려요"'}
+    led = os.path.join(CA, '.claude', 'conductor', 'state', 'slack-ack.json')
+    for label, cpd in (('윈도우 꼴 경로', CA), ('슬래시 꼴 경로', CA.replace('\\', '/'))):
+        if os.path.exists(led):
+            os.remove(led)
+        env_a = dict(ENV, CLAUDE_PROJECT_DIR=cpd)
+
+        def hk(cmd, data):
+            try:
+                pr = subprocess.run([BASH, '-c', cmd], input=json.dumps(data, ensure_ascii=False), capture_output=True, text=True,
+                                    encoding='utf-8', errors='replace', env=env_a, cwd=CA, timeout=60)
+                return pr.returncode, pr.stdout, pr.stderr
+            except Exception as ex:
+                return 'err', '', str(ex)
+        if not (areg['PreToolUse'] and areg['PostToolUse']):
+            check('4b 받았다 훅', label + ' 동작', None, '합친 줄이 없어 못 잼'); continue
+        rc1, o1, e1 = hk(areg['PreToolUse'][0], sample('PreToolUse', 'SendMessage', hand))
+        check('4b 받았다 훅', label + ': 받았다 글 없이 맡기면 막음', rc1 == 0 and '"deny"' in o1 and TH in o1, tail(o1 + e1))
+        post = sample('PostToolUse', 'Bash', sent)
+        post['tool_response'] = {'stdout': '슬랙에 올림(note)', 'stderr': ''}
+        rc2, o2, e2 = hk(areg['PostToolUse'][0], post)
+        try:
+            ok2 = TH in json.load(open(led, encoding='utf-8'))
+        except Exception as ex:
+            ok2 = False; e2 += ' 장부 ' + str(ex)
+        check('4b 받았다 훅', label + ': sc say --note 를 장부(.claude/conductor/state)에 적음', rc2 == 0 and ok2, tail(o2 + e2))
+        rc3, o3, e3 = hk(areg['PreToolUse'][0], sample('PreToolUse', 'SendMessage', hand))
+        check('4b 받았다 훅', label + ': 받았다 글을 올린 뒤 맡기면 통과', rc3 == 0 and '"deny"' not in o3, tail(o3 + e3))
+        rc4, o4, e4 = hk(areg['PreToolUse'][0], sample('PreToolUse', 'SendMessage', {'to': 'worker', 'message': '[지휘자] 일반 안내'}))
+        check('4b 받았다 훅', label + ': 맡기는 글이 아니면 그대로', rc4 == 0 and not o4.strip(), tail(o4 + e4))
+else:
+    check('4b 받았다 훅', '키트에 훅 · 조각', None if not PY else False, '없음')
+
 # ── 5. 묶음별 스크립트: 셸 문법 · 맥 전용 명령 · 파이썬 컴파일 ──────────────
 MAC = re.compile(r'\b(launchctl|osascript|pbcopy|pbpaste|caffeinate|ditto|sw_vers|defaults (?:read|write)|security (?:find|add|delete)-generic-password|open -a|mdfind|plutil|xattr|codesign|diskutil|tmutil|pmset|networksetup|scutil|brew)\b|/Applications/|~/Library/|\$HOME/Library/')
 POSIXPY = re.compile(r'^\s*(?:import|from)\s+(fcntl|termios|pwd|grp|resource|tty|pty)\b', re.M)
