@@ -135,7 +135,7 @@ rc, o = run('plan', '--kit', NEW, '--old', OLD, '--made-new', MADE_NEW, '--made-
 check('① plan 이 돎(옛 판 폴더가 기준)', rc == 0, o.strip().splitlines()[0] if o.strip() else o)
 p1, by = plan_kinds(P1)
 want = {'a.mjs': 'update', 'b.mjs': 'merge', 'c.mjs': 'ask', 'c2.mjs': 'ask', 'l.bin': 'ask', 'd.py': 'keep', 'e.py': 'same',
-        'f.py': 'new', 'x.py': 'absent', 'opt.py': 'optional', 'j.md': 'update', 'CLAUDE.md': 'merge', 'm.mjs': 'gone'}
+        'f.py': 'new', 'x.py': 'restore', 'opt.py': 'optional', 'j.md': 'update', 'CLAUDE.md': 'merge', 'm.mjs': 'gone'}   # x.py: 필수(지휘자) 묶음에서 빠진 파일은 다시 넣음(12-09)
 bad = {k: by.get(k, {}).get('kind') for k, v in want.items() if by.get(k, {}).get('kind') != v}
 check('① 파일마다 가르기가 맞음(13개)', not bad, bad or '')
 asks = sorted(k for k, x in by.items() if x['kind'] == 'ask')
@@ -163,16 +163,16 @@ cm = rd(os.path.join(CL, 'CLAUDE.md')).decode()
 check('② 채워 만든 파일도 합침: 사람 규칙 줄 + 새 판 규칙 줄(CLAUDE.md)', 'my rule 3' in cm and 'new kit rule 28' in cm)
 check('② 안 고친 파일은 새 판과 같아짐(a.mjs)', rd(os.path.join(CL, 'hooks/a.mjs')) == rd(os.path.join(NEW, 'global/hooks/a.mjs')))
 check('② CRLF 로만 저장한 파일은 안 고친 것으로 보고 새 판으로(j.md)', rd(os.path.join(COND, 'docs/j.md')) == rd(os.path.join(NEW, 'conductor/docs/j.md')))
-check('② 새 파일이 들어옴(f.py), 선택 파일 · 지운 파일은 안 들어옴(opt.py · x.py)', os.path.isfile(os.path.join(CL, 'tools/f.py'))
-      and not os.path.exists(os.path.join(COND, '.claude/conductor/opt.py')) and not os.path.exists(os.path.join(COND, '.claude/conductor/x.py')))
+check('② 새 파일이 들어옴(f.py), 선택 파일은 안 들어오고(opt.py) 필수 묶음에서 빠진 파일은 다시 들어옴(x.py)', os.path.isfile(os.path.join(CL, 'tools/f.py'))
+      and not os.path.exists(os.path.join(COND, '.claude/conductor/opt.py')) and rd(os.path.join(COND, '.claude/conductor/x.py')) == rd(os.path.join(NEW, 'conductor/.claude/conductor/x.py')))
 check('② 키트가 안 바꾼 고친 파일은 그대로(d.py)', rd(os.path.join(CL, 'tools/d.py')) == SNAP_CUSTOM[os.path.join(CL, 'tools/d.py')])
 check('② 답대로: 합치기는 Claude 가 쓴 글, 그대로 두기는 사람 것, 새 것으로는 새 판', rd(os.path.join(CL, 'hooks/c.mjs')) == rd(MC)
       and b'my edit C2' in rd(os.path.join(CL, 'hooks/c2.mjs')) and rd(os.path.join(CL, 'hooks/l.bin')) == BIN_NEW)
 check('② 새 판에서 빠진 파일은 지우지 않음(m.mjs)', os.path.isfile(os.path.join(CL, 'hooks/m.mjs')))
 rc, o = run('written', '--under', COND)
-check('② written: 지휘자 프로젝트 안에 쓴 파일만 상대 경로로(docs/j.md 하나)', rc == 0 and o.split() == ['docs/j.md'], o.strip())
+check('② written: 지휘자 프로젝트 안에 쓴 파일만 상대 경로로(다시 넣은 x.py · docs/j.md)', rc == 0 and o.split() == ['.claude/conductor/x.py', 'docs/j.md'], o.strip())
 _pb = subprocess.run([sys.executable, '-B', '-I', TOOL, 'written', '--under', COND, '--root', T], capture_output=True, env=ENV, stdin=subprocess.DEVNULL)
-check('② written: 출력 바이트가 경로와 \\n 뿐(윈도우에서도 \\r 없음)', _pb.returncode == 0 and _pb.stdout == b'docs/j.md\n', repr(_pb.stdout[:60]))
+check('② written: 출력 바이트가 경로와 \\n 뿐(윈도우에서도 \\r 없음)', _pb.returncode == 0 and _pb.stdout == b'.claude/conductor/x.py\ndocs/j.md\n', repr(_pb.stdout[:60]))
 bkb = os.path.join(BK, 'files', 'home', '.claude', 'hooks', 'b.mjs')
 check('② 바꾸기 전 파일이 백업에 그대로(b.mjs · c.mjs · CLAUDE.md)', os.path.isfile(bkb) and rd(bkb) == SNAP_CUSTOM[os.path.join(CL, 'hooks/b.mjs')]
       and rd(os.path.join(BK, 'files', 'home', '.claude', 'CLAUDE.md')) == SNAP_CUSTOM[os.path.join(CL, 'CLAUDE.md')])
@@ -198,6 +198,7 @@ for rel in ('a.mjs', 'b.mjs', 'c.mjs', 'l.bin'):   # 바꾸기 전 모습(백업
 wr(os.path.join(HOME3, '.claude', 'CLAUDE.md'), SNAP_CUSTOM[os.path.join(CL, 'CLAUDE.md')])
 wr(os.path.join(HOME3, 'orca/projects/my-agents/docs/j.md'), rd(os.path.join(OLD, 'conductor/docs/j.md')).replace(b'\n', b'\r\n'))
 os.remove(os.path.join(HOME3, '.claude', 'tools', 'f.py'))
+os.remove(os.path.join(HOME3, 'orca/projects/my-agents/.claude/conductor/x.py'))   # ② 가 다시 넣은 필수 파일을 사람이 지운 옛 상태로
 NEW3 = os.path.join(T, 'kit-new3')
 shutil.copytree(NEW, NEW3)
 with open(os.path.join(NEW3, 'kit-history.tsv'), 'w', encoding='utf-8') as f:
@@ -218,7 +219,7 @@ p = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', NEW3, '--
                     '--var', 'CONDUCTOR=' + os.path.join(HOME3, 'orca/projects/my-agents'), '--root', T],
                    capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV3, stdin=subprocess.DEVNULL)
 p3, by3 = plan_kinds(P3)
-want3 = {'a.mjs': 'history', 'j.md': 'history', 'd.py': 'keep', 'e.py': 'same', 'f.py': 'new', 'x.py': 'absent',
+want3 = {'a.mjs': 'history', 'j.md': 'history', 'd.py': 'keep', 'e.py': 'same', 'f.py': 'new', 'x.py': 'restore',
          'b.mjs': 'ask', 'c.mjs': 'ask', 'c2.mjs': 'ask', 'l.bin': 'ask', 'CLAUDE.md': 'ask'}
 bad3 = {k: by3.get(k, {}).get('kind') for k, v in want3.items() if by3.get(k, {}).get('kind') != v}
 check('③ 키트 기록 · 깐 날만: 안 고친 옛 판 파일(CRLF 포함)은 새 판으로, 한 번도 안 바뀐 파일의 고침은 그대로, 깐 뒤 생긴 파일만 새로', p.returncode == 0 and not bad3, bad3 or p.stderr[-300:])
@@ -230,7 +231,7 @@ p = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', NEW3, '--
                     '--var', 'CONDUCTOR=' + os.path.join(HOME3, 'orca/projects/my-agents'), '--root', T],
                    capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV3, stdin=subprocess.DEVNULL)
 p3b, by3b = plan_kinds(P3)
-check('③ 깐 날을 모르면 없는 파일은 넣는 쪽(x.py · f.py 새 파일), 물음 수는 같음', by3b['x.py']['kind'] == 'new' and by3b['f.py']['kind'] == 'new'
+check('③ 깐 날을 모르면 없는 파일은 넣는 쪽(x.py · f.py 새 파일, 깐 날 전부터 있던 필수 파일이면 다시 넣음으로), 물음 수는 같음', by3b['x.py']['kind'] == 'new' and by3b['f.py']['kind'] == 'new'
       and sorted(k for k, x in by3b.items() if x['kind'] == 'ask') == asks3, {k: by3b[k]['kind'] for k in ('x.py', 'f.py')})
 
 # ⑧ detect: 날짜 · 컴퓨터를 사람이 고르지 않고 스스로 찾기(설치 기록 · 옛 판 폴더 · 키트 기록 순)
@@ -292,10 +293,18 @@ check('⑧ 지휘자 자리(conductor-project 첫 줄) · 기본 자리(폴더 �
       os.path.normcase(os.path.join(HOME3, 'orca', 'projects', 'research')) and 'NEWBOT' not in d8.get('found_vars', {}), d8.get('found_vars'))
 check('⑧ 깔린 묶음은 올리고, 깐 뒤 새로 생긴 묶음(깐 날과 같은 날 나온 것 · 키트 기록에 아직 없는 것 포함)만 따로(묻기용), 전부터 있던 안 깐 묶음은 그대로',
       d8.get('installed_items') == ['global', 'conductor', 'research'] and [x['item'] for x in d8.get('new_items', [])] == ['newbot', 'sameday', 'fresh']
-      and [x['item'] for x in d8.get('other_items', [])] == ['oldapp', 'skills', 'app-installer'], (d8.get('installed_items'), d8.get('new_items'), d8.get('other_items')))
+      and [x['item'] for x in d8.get('other_items', [])] == ['oldapp'], (d8.get('installed_items'), d8.get('new_items'), d8.get('other_items')))
 check('⑧ 깐 뒤 새로 생긴 필수 묶음(피드백 루프)은 묻는 줄이 아니라 필수 줄로 따로(묻지 않고 처음 깔기)',
-      [x['item'] for x in d8.get('must_items', [])] == ['feedback-loop'] and '깐 뒤 새로 생긴 필수 묶음' in o
+      [x['item'] for x in d8.get('must_items', [])] == ['skills', 'app-installer', 'feedback-loop', 'connectors'] and '필수 묶음(깐 뒤 새로 생김' in o
       and 'feedback-loop' not in [x['item'] for x in d8.get('new_items', [])], (d8.get('must_items'), d8.get('new_items')))
+check('⑧ 깐 뒤 필수가 된 묶음(프로그램 설치 도우미, 12-08 부터)은 전부터 있었어도 안 깔렸으면 필수 줄로(묻지 않고 처음 깔기) · 필수가 된 날로 보임',
+      any(x['item'] == 'app-installer' and x.get('required') == '2026-12-08' for x in d8.get('must_items', [])) and 'app-installer(12-08 부터 필수)' in o
+      and 'app-installer' not in [x['item'] for x in d8.get('new_items', []) + d8.get('other_items', [])], (d8.get('must_items'), o[-300:]))
+check('⑧ 필수인데 안 깔린 묶음(스킬 팩, 전부터 있었음)은 안 깐 묶음이 아니라 필수 줄로(묻지 않고 깔고 알림, 12-09)',
+      any(x['item'] == 'skills' and x.get('missing') and not x.get('skipped') for x in d8.get('must_items', [])) and 'skills(필수인데 안 깔림)' in o,
+      d8.get('must_items'))
+check('⑧ 파일 없는 필수 묶음(커넥터)은 설치 기록에 깐 묶음으로 없으면 필수 줄로(nofile 표시)',
+      any(x['item'] == 'connectors' and x.get('nofile') for x in d8.get('must_items', [])) and 'connectors(12-08 부터 필수)' in o, d8.get('must_items'))
 check('⑧ 기본 자리에 이름만 같은 남의 폴더(내용이 키트와 다름)는 깔린 것으로 안 봄', 'oldapp' not in d8.get('installed_items', []), d8.get('installed_items'))
 check('⑧ 다른 컴퓨터용 줄(os)은 깔린 · 새로 생긴 · 안 깐 묶음 어디에도 안 나옴', all('otheros' not in [x if isinstance(x, str) else x['item'] for x in d8.get(k, [])]
       for k in ('installed_items', 'new_items', 'other_items')), d8.get('installed_items'))
@@ -339,7 +348,7 @@ for rel, body, _day in EXTRA8:
         wr(os.path.join(OLD8, rel), body)
 rc, o, d8g = detect(ENV3, '--old', OLD8)
 check('⑧ 옛 판 폴더가 기준이면 그 폴더에 없던 묶음을 새로 생긴 것으로(옛 판과 같은 날 나온 것도)', d8g.get('base') == 'old'
-      and [x['item'] for x in d8g.get('new_items', [])] == ['newbot', 'sameday', 'fresh'] and [x['item'] for x in d8g.get('other_items', [])] == ['oldapp', 'skills', 'app-installer'],
+      and [x['item'] for x in d8g.get('new_items', [])] == ['newbot', 'sameday', 'fresh'] and [x['item'] for x in d8g.get('other_items', [])] == ['oldapp'],
       (d8g.get('new_items'), d8g.get('other_items')))
 rc, o, d8c = detect(ENV3, '--old', NEW8)
 check('⑧ 옛 판 폴더가 새 판과 같은 판이면(끊긴 뒤 다시 붙임) 빼고 파일로 찾음', d8c.get('base') == 'history' and d8c.get('note'), (d8c.get('base'), d8c.get('note')))
@@ -413,7 +422,7 @@ run8r('plan', '--kit', NEW8, '--detected', D8R, '--made-new', MADE_NEW, '--out',
 qa = run8r('apply', P8R, '--backup', os.path.join(T, 'bk8r'))
 rc8r, o8r, d8r = detect(ENV8R)
 check('⑧ 업데이트 뒤 다시 보면: 권했는데 답이 없던 묶음은 또 권하고, 전부터 있던 안 깐 묶음은 그대로', qa.returncode == 0 and d8r.get('base') == 'record'
-      and [x['item'] for x in d8r.get('new_items', [])] == ['newbot', 'sameday', 'fresh'] and [x['item'] for x in d8r.get('other_items', [])] == ['oldapp', 'skills', 'app-installer'],
+      and [x['item'] for x in d8r.get('new_items', [])] == ['newbot', 'sameday', 'fresh'] and [x['item'] for x in d8r.get('other_items', [])] == ['oldapp'],
       (qa.returncode, d8r.get('new_items'), d8r.get('other_items'), qa.stderr[-160:]))
 qs = run8r('seen', '--items', 'newbot', '--detected', D8R)
 rc8r, o8r, d8r2 = detect(ENV8R)
@@ -427,6 +436,92 @@ qn = subprocess.run([sys.executable, '-B', '-I', TOOL, 'record', '--kit', NEW8, 
 rc, o, d8n = detect(ENV8N)
 check('⑧ 처음 설치 기록은 그 판 목록을 다 본 것으로: 같은 판에서는 새로 생긴 묶음 없음(같은 날 판이어도)', qn.returncode == 0 and d8n.get('base') == 'record'
       and d8n.get('new_items') == [], (qn.returncode, d8n.get('new_items'), qn.stderr[-160:]))
+# 고르고도 안 깐 묶음(사용자 12-08: 처음 설치 때 묻지 않고 미룬 슬랙 지휘 봇이 업데이트에서도 「안 깐 묶음(그대로 둠)」으로 남음)
+PROG8 = os.path.join(T, 'progress8n.md')
+PROG8_TEXT = ('# 지휘자 전달 키트: 진행 기록\n\n## 사이트에서 고른 것 (10판부터, 붙여 넣은 글의 줄 그대로)\n\n'
+              '- 고른 것: 고른 것 global conductor newbot browser first-task\n\n## 묶음\n\n| newbot | 건너뜀(2단계 인증 확인 전) |\n')
+wr(PROG8, PROG8_TEXT)
+rc, o, d8p = detect(ENV8N, '--progress', PROG8)
+check('⑧ 고르고도 안 깐 묶음: 처음 설치 기록이 다 본 것으로 적었어도 PROGRESS.md 고른 것 줄에 있고 안 깔린 묶음은 따로 냄(그대로 둠에 안 섞임)',
+      rc == 0 and d8p.get('picked_missing') == ['newbot'] and 'newbot' not in [x['item'] for x in d8p.get('other_items', [])]
+      and 'newbot' not in [x['item'] for x in d8p.get('new_items', [])] and '고르고도 안 깐 묶음' in o,
+      (rc, d8p.get('picked_missing'), d8p.get('other_items'), o.strip()[-200:]))
+check('⑧ 고른 것 줄의 지도 밖 id(browser · first-task)와 깔린 묶음은 고르고도 안 깐 묶음에 안 나옴',
+      not ({'browser', 'first-task', 'global', 'conductor'} & set(d8p.get('picked_missing') or [])), d8p.get('picked_missing'))
+OLD8P = os.path.join(T, 'old8p')
+wr(os.path.join(OLD8P, 'PROGRESS.md'), PROG8_TEXT)
+NEW8P = os.path.join(NEW8, 'PROGRESS.md')
+wr(NEW8P, '## 사이트에서 고른 것\n\n- 판 · 컴퓨터 · 폰 · 시작:\n- 고른 것:\n- 고른 것 중 (꼭 물을 질문, 있으면):\n')   # 새 판 폴더의 빈 틀
+rc, o, d8q = detect(ENV8N, '--old', OLD8P)
+os.remove(NEW8P)
+check('⑧ --progress 가 없으면 새 판 폴더(빈 틀) 다음 옛 판 폴더의 PROGRESS.md 고른 것 줄을 읽음', rc == 0 and d8q.get('picked_missing') == ['newbot']
+      and os.path.normcase(d8q.get('picked_from') or '') == os.path.normcase(os.path.join(OLD8P, 'PROGRESS.md')), (rc, d8q.get('picked_missing'), d8q.get('picked_from')))
+rc, o, d8z = detect(ENV8N)
+check('⑧ 고른 것 줄이 없으면 고르고도 안 깐 묶음 없음(옛 동작 그대로)', rc == 0 and d8z.get('picked_missing') == [] and 'newbot' in [x['item'] for x in d8z.get('other_items', [])],
+      (rc, d8z.get('picked_missing'), d8z.get('other_items')))
+qd = subprocess.run([sys.executable, '-B', '-I', TOOL, 'seen', '--declined', 'newbot', '--root', T], capture_output=True, text=True, encoding='utf-8', errors='replace',
+                    env=ENV8N, stdin=subprocess.DEVNULL)
+rc, o, d8d = detect(ENV8N, '--progress', PROG8)
+check('⑧ 「안 깔래」로 답한 묶음(seen --declined)은 다음에 다시 묻지 않고 안 깐 묶음으로(새로 생긴 묶음으로도 안 권함)',
+      qd.returncode == 0 and d8d.get('picked_missing') == [] and 'newbot' in [x['item'] for x in d8d.get('other_items', [])]
+      and 'newbot' not in [x['item'] for x in d8d.get('new_items', [])], (qd.returncode, qd.stderr[-160:], d8d.get('picked_missing'), d8d.get('other_items')))
+check('⑧ 안 깔기로 한 묶음은 안 깐 선택 목록(optional_missing)에 안 나오고 declined_items 로만(12-09)',
+      d8d.get('declined_items') == ['newbot'] and 'newbot' not in [x['item'] for x in d8d.get('optional_missing', [])] and '안 깔기로 한 묶음' in o,
+      (d8d.get('declined_items'), d8d.get('optional_missing')))
+qr = subprocess.run([sys.executable, '-B', '-I', TOOL, 'record', '--kit', NEW8, '--only', 'global,conductor', '--var', 'CONDUCTOR=' + os.path.join(HOME8N, 'orca/projects/my-agents'),
+                     '--made-new', MADE_NEW, '--root', T], capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV8N, stdin=subprocess.DEVNULL)
+rec8n = json.load(open(os.path.join(HOME8N, '.conductor-kit', 'installed.json'), encoding='utf-8'))
+check('⑧ 설치 기록을 다시 써도 안 깔기로 한 묶음(declined)은 남음', qr.returncode == 0 and rec8n.get('declined') == ['newbot'], (qr.returncode, rec8n.get('declined')))
+# 고른 것 줄 꼴: 굵게 · 번호 · 인용 · 괄호 붙은 id · UTF-16, 「고른 것 중 …」(꼭 물을 질문 줄)은 id 줄로 안 읽음
+PFORM = os.path.join(T, 'progress8f.md')
+for label, text, enc, want in (
+        ('굵게', '- **고른 것**: global conductor newbot\n', 'utf-8', ['newbot']),
+        ('번호 목록 · 괄호', '1. 고른 것: global(전역) conductor/newbot\n', 'utf-8', ['newbot']),
+        ('인용', '> - 고른 것: newbot\n', 'utf-8', ['newbot']),
+        ('UTF-16(PowerShell 5.1)', '- 고른 것: global newbot\r\n', 'utf-16', ['newbot']),
+        ('꼭 물을 질문 줄만', '- 고른 것 중 newbot: 2단계 인증을 물어봐\n', 'utf-8', []),
+        ('설명 글 줄(외)', '- 고른 것 외 newbot 는 안 고름\n', 'utf-8', []),
+        ('설명 글 줄(들)', '- 고른 것들 중 newbot 는 막힘\n', 'utf-8', []),
+        ('콜론 없는 사이트 글 줄', '고른 것 global newbot\n', 'utf-8', ['newbot'])):
+    with open(PFORM, 'w', encoding=enc, newline='') as fp:
+        fp.write(text)
+    rc, o, d8f = detect(ENV8N, '--progress', PFORM)
+    # 이 홈은 앞에서 newbot 을 안 깔기로 적어 picked_missing 은 비므로, 읽은 고른 것(picked_items)으로 본다
+    check('⑧ 고른 것 줄 꼴(' + label + ')', rc == 0 and [x for x in d8f.get('picked_items', []) if x == 'newbot'] == want, (rc, d8f.get('picked_items')))
+# 깐 뒤 필수가 된 묶음은 고른 것 줄에 있어도 「고르고도 안 깐 묶음」(다시 묻기)이 아니라 필수 줄로(묻지 않고 깖)
+with open(PFORM, 'w', encoding='utf-8') as fp:
+    fp.write('- 고른 것: global conductor app-installer\n')
+rc, o, d8m = detect(ENV8N, '--progress', PFORM)
+check('⑧ 고른 것 줄에 있는 안 깐 필수 묶음(프로그램 설치 도우미)은 다시 묻지 않고 필수 줄로',
+      rc == 0 and 'app-installer' not in d8m.get('picked_missing', []) and 'app-installer' in [x['item'] for x in d8m.get('must_items', [])],
+      (rc, d8m.get('picked_missing'), d8m.get('must_items')))
+# 설치 기록에 고른 것을 남김: 나중에 PROGRESS.md 고른 것 줄이 비어도 기록으로 다시 묻고, 다시 깔면(--only) 안 깔기로 한 표시는 지워짐
+HOME8R = os.path.join(T, 'home8pk')
+shutil.copytree(HOME3, HOME8R)
+ENV8R = dict(ENV, HOME=HOME8R, USERPROFILE=HOME8R)
+wr(NEW8P, PROG8_TEXT)
+qr2 = subprocess.run([sys.executable, '-B', '-I', TOOL, 'record', '--kit', NEW8, '--only', 'global,conductor', '--var', 'CONDUCTOR=' + os.path.join(HOME8R, 'orca/projects/my-agents'),
+                      '--made-new', MADE_NEW, '--root', T], capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV8R, stdin=subprocess.DEVNULL)
+os.remove(NEW8P)
+rec8r = json.load(open(os.path.join(HOME8R, '.conductor-kit', 'installed.json'), encoding='utf-8'))
+rc, o, d8r = detect(ENV8R)
+check('⑧ 처음 기록이 키트 폴더 PROGRESS.md 의 고른 것을 기록에 남기고, 고른 것 줄이 없어도 기록으로 고르고도 안 깐 묶음을 냄',
+      qr2.returncode == 0 and 'newbot' in (rec8r.get('picked') or []) and d8r.get('picked_missing') == ['newbot'],
+      (qr2.returncode, rec8r.get('picked'), d8r.get('picked_missing'), qr2.stderr[-160:]))
+subprocess.run([sys.executable, '-B', '-I', TOOL, 'seen', '--declined', 'newbot', '--root', T], capture_output=True, text=True, encoding='utf-8', errors='replace',
+               env=ENV8R, stdin=subprocess.DEVNULL)
+qr3 = subprocess.run([sys.executable, '-B', '-I', TOOL, 'record', '--kit', NEW8, '--only', 'newbot', '--var', 'CONDUCTOR=' + os.path.join(HOME8R, 'orca/projects/my-agents'),
+                      '--made-new', MADE_NEW, '--root', T], capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV8R, stdin=subprocess.DEVNULL)
+rec8s = json.load(open(os.path.join(HOME8R, '.conductor-kit', 'installed.json'), encoding='utf-8'))
+check('⑧ 안 깔기로 했던 묶음을 나중에 깔면(record --only) declined 에서 빠지고 고른 것은 남음',
+      qr3.returncode == 0 and 'newbot' not in (rec8s.get('declined') or []) and 'newbot' in (rec8s.get('picked') or []) and 'newbot' in rec8s.get('items', []),
+      (qr3.returncode, rec8s.get('declined'), rec8s.get('picked'), rec8s.get('items')))
+# 파일 없는 필수 묶음(커넥터)은 record --only 로 깐 묶음에 적으면(쓰는 서비스가 없어 연결 없이 끝냈어도) 다음 detect 에 안 나옴
+qr4 = subprocess.run([sys.executable, '-B', '-I', TOOL, 'record', '--kit', NEW8, '--only', 'connectors', '--var', 'CONDUCTOR=' + os.path.join(HOME8R, 'orca/projects/my-agents'),
+                      '--made-new', MADE_NEW, '--root', T], capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV8R, stdin=subprocess.DEVNULL)
+_rc, _o, d8c = detect(ENV8R)
+check('⑧ 커넥터를 깐 묶음으로 기록하면 다음 업데이트에서 필수 줄에 안 나옴',
+      qr4.returncode == 0 and _rc == 0 and 'connectors' not in [x['item'] for x in d8c.get('must_items', [])], (qr4.returncode, _rc, d8c.get('must_items')))
 HOME8V = os.path.join(T, 'home8v')
 shutil.copytree(HOME3, HOME8V)
 qv = subprocess.run([sys.executable, '-B', '-I', TOOL, 'record', '--kit', NEW8, '--only', 'global,conductor,research', '--var', 'CONDUCTOR=' + os.path.join(HOME8V, 'orca/projects/my-agents'),
@@ -480,10 +575,10 @@ p5, by5 = plan_kinds(P5)
 check('④ 답 없이 둔 물음은 다음에도 또 물음(c2.mjs 하나)', sorted(k for k, x in by5.items() if x['kind'] == 'ask') == ['c2.mjs'])
 
 rc, o = run('written', '--under', COND)
-check('④ written: 뒤 apply 에서 「이미 같음」이 된 앞 apply 의 파일도 남음(docs/j.md)', rc == 0 and o.split() == ['docs/j.md'], o.strip())
+check('④ written: 뒤 apply 에서 「이미 같음」이 된 앞 apply 의 파일도 남음(x.py · docs/j.md)', rc == 0 and o.split() == ['.claude/conductor/x.py', 'docs/j.md'], o.strip())
 wr(os.path.join(COND, 'docs/j.md'), rd(os.path.join(COND, 'docs/j.md')) + b'my later edit\n')
 rc, o = run('written', '--under', COND)
-check('④ written: 쓴 뒤 사람이 고친 파일은 담지 않음', rc == 0 and o.split() == [], o.strip())
+check('④ written: 쓴 뒤 사람이 고친 파일은 담지 않음', rc == 0 and o.split() == ['.claude/conductor/x.py'], o.strip())
 rc, o = run('written', '--under', os.path.join(T, 'elsewhere'))
 check('④ written: 다른 폴더를 주면 빈 목록', rc == 0 and not o.strip(), o.strip())
 
@@ -599,6 +694,47 @@ p = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', KIT, '--o
 p11 = json.load(open(P11, encoding='utf-8')) if os.path.isfile(P11) else {'files': [], 'skipped_entries': ['?']}
 check('⑦ --var 를 일부만 줘도 기록의 자리 값과 합침(지휘자 층을 건너뛰지 않음)', p.returncode == 0 and not p11['skipped_entries'] and len(p11['files']) > 20
       and p11['vars'].get('CONDUCTOR') == COND6, (len(p11['files']), p11['skipped_entries'][:2]))
+
+# ⑩ 필수 빠짐 · 안 깐 선택 · 슬랙 지휘 채널 권하기(사용자 12-09 슬랙 「업데이트할 때 필수인데 제대로 설치 안 된 거, 선택 중에 설치 안 된 거
+#   검사해서 이런 거 설치 안 하냐? 특히 슬랙 지휘 채널은 제안도 하고」)
+NEW10 = os.path.join(T, 'kit-new10')
+shutil.copytree(NEW8, NEW10)
+here10 = want_os
+OTHER10 = 'mac' if here10 != 'mac' else 'win'
+wr(os.path.join(NEW10, 'kit-items.json'), json.dumps({'note': 'test', 'items': {
+    'skills': {'num': 2, 'name': '스킬 팩', 'kind': 'base', 'must': True, 'os': {here10: 'ready'}, 'gain': 'skills gain', 'hands': 3},
+    'oldapp': {'num': 5, 'name': '옛 앱', 'kind': 'pack', 'must': False, 'os': {here10: 'ready'}, 'gain': 'oldapp gain', 'gain_win': 'oldapp win gain', 'hands': 3},
+    'voice': {'num': 7, 'name': '음성', 'kind': 'pack', 'must': False, 'os': {here10: 'ready'}, 'gain': 'voice gain', 'hands': 0},
+    'elsewhere': {'num': 9, 'name': '다른 컴퓨터용', 'kind': 'pack', 'must': False, 'os': {OTHER10: 'ready'}, 'gain': 'x'},
+    'slack-conductor': {'num': 18, 'name': '슬랙 지휘 봇', 'kind': 'pack', 'must': False, 'os': {here10: 'ready'}, 'gain': 'slack gain', 'hands': 10,
+                        'human': ['봇 만들기', '채널 만들기']}}}, ensure_ascii=False))
+wr(os.path.join(NEW10, 'PROGRESS.md'), '| 번호 | 묶음 | 상태 | 시작 · 끝(분) | 확인(QA) | 백업 | 한 줄 결과 |\n|---|---|---|---|---|---|---|\n'
+   '| 1 | 전역 규칙 · 장치 | 끝 | | | | |\n| 2 | 스킬 팩 | 건너뜀(사람이 뺌) | | | | |\n| 3 | 지휘자 층 | 끝 | | | | |\n')
+D10 = os.path.join(T, 'detect10.json')
+q10 = subprocess.run([sys.executable, '-B', '-I', TOOL, 'detect', '--kit', NEW10, '--out', D10, '--root', T], capture_output=True, text=True,
+                     encoding='utf-8', errors='replace', env=ENV3, stdin=subprocess.DEVNULL)
+d10 = json.load(open(D10, encoding='utf-8')) if q10.returncode == 0 and os.path.isfile(D10) else {}
+o10 = q10.stdout + q10.stderr
+m10 = {x['item']: x for x in d10.get('must_items', [])}
+check('⑩ 옛 판에서 「건너뜀」으로 적힌 필수 묶음(스킬 팩)은 묻지 않고 깔지 않고 skipped 로(8번에서 한 번 묻기)',
+      q10.returncode == 0 and (m10.get('skills') or {}).get('skipped') == '건너뜀(사람이 뺌)' and '필수인데 전에 건너뛴 묶음' in o10
+      and 'skills(PROGRESS.md 「건너뜀(사람이 뺌)」)' in o10 and 'skills(필수인데 안 깔림)' not in o10, (m10.get('skills'), o10[-400:]))
+check('⑩ 다른 필수 묶음(피드백 루프 · 설치 도우미)은 그대로 묻지 않고 깔기 줄로', all(i in m10 and not m10[i].get('skipped') for i in ('feedback-loop', 'app-installer')),
+      sorted(m10))
+om10 = [x['item'] for x in d10.get('optional_missing', [])]
+gain_old = 'oldapp win gain' if here10 == 'win' else 'oldapp gain'
+check('⑩ 안 깐 선택 묶음은 번호 순으로 좋아지는 점 한 줄 · 사람 손과 함께(지도 줄 없는 묶음은 nofile, 다른 컴퓨터용 · 필수는 빠짐)',
+      om10[:2] == ['oldapp', 'voice'] and not {'skills', 'elsewhere', 'slack-conductor', 'feedback-loop'} & set(om10)
+      and all(x.get('num') is None for x in d10['optional_missing'][2:]) and d10['optional_missing'][0].get('gain') == gain_old and d10['optional_missing'][1].get('nofile') is True
+      and '안 깐 선택 묶음' in o10 and '5번 옛 앱: ' + gain_old + ' (사람 손 약 3분)' in o10 and '7번 음성' in o10 and '(사람 손 없음)' in o10, (om10, o10[-500:]))
+sg = d10.get('suggest') or {}
+check('⑩ 슬랙 지휘 채널은 목록 줄이 아니라 따로 권함(좋아지는 점 + 사람 몫 단계)',
+      sg.get('item') == 'slack-conductor' and sg.get('human') == ['봇 만들기', '채널 만들기'] and 'slack-conductor' not in om10
+      and '따로 권할 것' in o10 and '18번 슬랙 지휘 봇' in o10 and '사람 몫: 봇 만들기 / 채널 만들기' in o10, (sg, o10[-500:]))
+check('⑩ 건너뛴 필수 · 안 깐 선택은 plan 에 넣지 않음(--only 는 깔린 묶음만)', d10.get('plan_args', ['', ''])[1] == ','.join(d10.get('installed_items', ['?'])),
+      d10.get('plan_args', [])[:2])
+check('⑩ 묶음 설명(kit-items.json)이 없는 키트도 돎: 이름 대신 id, 따로 권할 것 없음', d8.get('suggest') is None
+      and [x['item'] for x in d8.get('optional_missing', [])] == ['oldapp'] and d8['optional_missing'][0].get('name') == 'oldapp', d8.get('optional_missing'))
 
 # ⑨ 사람이 끝(또는 앞)에 덧붙이기만 했고 새 판도 그 끝(앞)을 바꿈: 맞닿은 변경이지만 겹친 것이 아니니 묻지 않고 합침(12-06 9판 업데이트 시험)
 OLDA, NEWA, HOMEA = os.path.join(T, 'kit-old-a'), os.path.join(T, 'kit-new-a'), os.path.join(T, 'home-a')
