@@ -8,7 +8,7 @@
   ⑦ 잘못 쓰기 막기: 옛 판이 새 판과 같음 · 잘못된 답 · 답 파일 없음 · 첫 업데이트에서 답 없이 둔 물음 · 자리 값 일부만 줌
   ⑧ detect: 컴퓨터 · 깔린 판(기록 → 옛 판 폴더 → 키트 기록으로 파일 맞춤) · 깔린 묶음 · 새로 생긴 묶음을 스스로 찾고 그 값으로 plan
 """
-import json, os, shutil, subprocess, sys, tempfile, hashlib
+import json, os, re, shutil, subprocess, sys, tempfile, hashlib
 
 for _s in (sys.stdout, sys.stderr):
     try:
@@ -135,7 +135,7 @@ rc, o = run('plan', '--kit', NEW, '--old', OLD, '--made-new', MADE_NEW, '--made-
 check('① plan 이 돎(옛 판 폴더가 기준)', rc == 0, o.strip().splitlines()[0] if o.strip() else o)
 p1, by = plan_kinds(P1)
 want = {'a.mjs': 'update', 'b.mjs': 'merge', 'c.mjs': 'ask', 'c2.mjs': 'ask', 'l.bin': 'ask', 'd.py': 'keep', 'e.py': 'same',
-        'f.py': 'new', 'x.py': 'restore', 'opt.py': 'optional', 'j.md': 'update', 'CLAUDE.md': 'merge', 'm.mjs': 'gone'}   # x.py: 필수(지휘자) 묶음에서 빠진 파일은 다시 넣음(12-09)
+        'f.py': 'new', 'x.py': 'absent', 'opt.py': 'optional', 'j.md': 'update', 'CLAUDE.md': 'merge', 'm.mjs': 'gone'}
 bad = {k: by.get(k, {}).get('kind') for k, v in want.items() if by.get(k, {}).get('kind') != v}
 check('① 파일마다 가르기가 맞음(13개)', not bad, bad or '')
 asks = sorted(k for k, x in by.items() if x['kind'] == 'ask')
@@ -163,16 +163,16 @@ cm = rd(os.path.join(CL, 'CLAUDE.md')).decode()
 check('② 채워 만든 파일도 합침: 사람 규칙 줄 + 새 판 규칙 줄(CLAUDE.md)', 'my rule 3' in cm and 'new kit rule 28' in cm)
 check('② 안 고친 파일은 새 판과 같아짐(a.mjs)', rd(os.path.join(CL, 'hooks/a.mjs')) == rd(os.path.join(NEW, 'global/hooks/a.mjs')))
 check('② CRLF 로만 저장한 파일은 안 고친 것으로 보고 새 판으로(j.md)', rd(os.path.join(COND, 'docs/j.md')) == rd(os.path.join(NEW, 'conductor/docs/j.md')))
-check('② 새 파일이 들어옴(f.py), 선택 파일은 안 들어오고(opt.py) 필수 묶음에서 빠진 파일은 다시 들어옴(x.py)', os.path.isfile(os.path.join(CL, 'tools/f.py'))
-      and not os.path.exists(os.path.join(COND, '.claude/conductor/opt.py')) and rd(os.path.join(COND, '.claude/conductor/x.py')) == rd(os.path.join(NEW, 'conductor/.claude/conductor/x.py')))
+check('② 새 파일이 들어옴(f.py), 선택 파일 · 지운 파일은 안 들어옴(opt.py · x.py)', os.path.isfile(os.path.join(CL, 'tools/f.py'))
+      and not os.path.exists(os.path.join(COND, '.claude/conductor/opt.py')) and not os.path.exists(os.path.join(COND, '.claude/conductor/x.py')))
 check('② 키트가 안 바꾼 고친 파일은 그대로(d.py)', rd(os.path.join(CL, 'tools/d.py')) == SNAP_CUSTOM[os.path.join(CL, 'tools/d.py')])
 check('② 답대로: 합치기는 Claude 가 쓴 글, 그대로 두기는 사람 것, 새 것으로는 새 판', rd(os.path.join(CL, 'hooks/c.mjs')) == rd(MC)
       and b'my edit C2' in rd(os.path.join(CL, 'hooks/c2.mjs')) and rd(os.path.join(CL, 'hooks/l.bin')) == BIN_NEW)
 check('② 새 판에서 빠진 파일은 지우지 않음(m.mjs)', os.path.isfile(os.path.join(CL, 'hooks/m.mjs')))
 rc, o = run('written', '--under', COND)
-check('② written: 지휘자 프로젝트 안에 쓴 파일만 상대 경로로(다시 넣은 x.py · docs/j.md)', rc == 0 and o.split() == ['.claude/conductor/x.py', 'docs/j.md'], o.strip())
+check('② written: 지휘자 프로젝트 안에 쓴 파일만 상대 경로로(docs/j.md 하나)', rc == 0 and o.split() == ['docs/j.md'], o.strip())
 _pb = subprocess.run([sys.executable, '-B', '-I', TOOL, 'written', '--under', COND, '--root', T], capture_output=True, env=ENV, stdin=subprocess.DEVNULL)
-check('② written: 출력 바이트가 경로와 \\n 뿐(윈도우에서도 \\r 없음)', _pb.returncode == 0 and _pb.stdout == b'.claude/conductor/x.py\ndocs/j.md\n', repr(_pb.stdout[:60]))
+check('② written: 출력 바이트가 경로와 \\n 뿐(윈도우에서도 \\r 없음)', _pb.returncode == 0 and _pb.stdout == b'docs/j.md\n', repr(_pb.stdout[:60]))
 bkb = os.path.join(BK, 'files', 'home', '.claude', 'hooks', 'b.mjs')
 check('② 바꾸기 전 파일이 백업에 그대로(b.mjs · c.mjs · CLAUDE.md)', os.path.isfile(bkb) and rd(bkb) == SNAP_CUSTOM[os.path.join(CL, 'hooks/b.mjs')]
       and rd(os.path.join(BK, 'files', 'home', '.claude', 'CLAUDE.md')) == SNAP_CUSTOM[os.path.join(CL, 'CLAUDE.md')])
@@ -198,7 +198,6 @@ for rel in ('a.mjs', 'b.mjs', 'c.mjs', 'l.bin'):   # 바꾸기 전 모습(백업
 wr(os.path.join(HOME3, '.claude', 'CLAUDE.md'), SNAP_CUSTOM[os.path.join(CL, 'CLAUDE.md')])
 wr(os.path.join(HOME3, 'orca/projects/my-agents/docs/j.md'), rd(os.path.join(OLD, 'conductor/docs/j.md')).replace(b'\n', b'\r\n'))
 os.remove(os.path.join(HOME3, '.claude', 'tools', 'f.py'))
-os.remove(os.path.join(HOME3, 'orca/projects/my-agents/.claude/conductor/x.py'))   # ② 가 다시 넣은 필수 파일을 사람이 지운 옛 상태로
 NEW3 = os.path.join(T, 'kit-new3')
 shutil.copytree(NEW, NEW3)
 with open(os.path.join(NEW3, 'kit-history.tsv'), 'w', encoding='utf-8') as f:
@@ -219,7 +218,7 @@ p = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', NEW3, '--
                     '--var', 'CONDUCTOR=' + os.path.join(HOME3, 'orca/projects/my-agents'), '--root', T],
                    capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV3, stdin=subprocess.DEVNULL)
 p3, by3 = plan_kinds(P3)
-want3 = {'a.mjs': 'history', 'j.md': 'history', 'd.py': 'keep', 'e.py': 'same', 'f.py': 'new', 'x.py': 'restore',
+want3 = {'a.mjs': 'history', 'j.md': 'history', 'd.py': 'keep', 'e.py': 'same', 'f.py': 'new', 'x.py': 'absent',
          'b.mjs': 'ask', 'c.mjs': 'ask', 'c2.mjs': 'ask', 'l.bin': 'ask', 'CLAUDE.md': 'ask'}
 bad3 = {k: by3.get(k, {}).get('kind') for k, v in want3.items() if by3.get(k, {}).get('kind') != v}
 check('③ 키트 기록 · 깐 날만: 안 고친 옛 판 파일(CRLF 포함)은 새 판으로, 한 번도 안 바뀐 파일의 고침은 그대로, 깐 뒤 생긴 파일만 새로', p.returncode == 0 and not bad3, bad3 or p.stderr[-300:])
@@ -231,7 +230,7 @@ p = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', NEW3, '--
                     '--var', 'CONDUCTOR=' + os.path.join(HOME3, 'orca/projects/my-agents'), '--root', T],
                    capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV3, stdin=subprocess.DEVNULL)
 p3b, by3b = plan_kinds(P3)
-check('③ 깐 날을 모르면 없는 파일은 넣는 쪽(x.py · f.py 새 파일, 깐 날 전부터 있던 필수 파일이면 다시 넣음으로), 물음 수는 같음', by3b['x.py']['kind'] == 'new' and by3b['f.py']['kind'] == 'new'
+check('③ 깐 날을 모르면 없는 파일은 넣는 쪽(x.py · f.py 새 파일), 물음 수는 같음', by3b['x.py']['kind'] == 'new' and by3b['f.py']['kind'] == 'new'
       and sorted(k for k, x in by3b.items() if x['kind'] == 'ask') == asks3, {k: by3b[k]['kind'] for k in ('x.py', 'f.py')})
 
 # ⑧ detect: 날짜 · 컴퓨터를 사람이 고르지 않고 스스로 찾기(설치 기록 · 옛 판 폴더 · 키트 기록 순)
@@ -575,10 +574,10 @@ p5, by5 = plan_kinds(P5)
 check('④ 답 없이 둔 물음은 다음에도 또 물음(c2.mjs 하나)', sorted(k for k, x in by5.items() if x['kind'] == 'ask') == ['c2.mjs'])
 
 rc, o = run('written', '--under', COND)
-check('④ written: 뒤 apply 에서 「이미 같음」이 된 앞 apply 의 파일도 남음(x.py · docs/j.md)', rc == 0 and o.split() == ['.claude/conductor/x.py', 'docs/j.md'], o.strip())
+check('④ written: 뒤 apply 에서 「이미 같음」이 된 앞 apply 의 파일도 남음(docs/j.md)', rc == 0 and o.split() == ['docs/j.md'], o.strip())
 wr(os.path.join(COND, 'docs/j.md'), rd(os.path.join(COND, 'docs/j.md')) + b'my later edit\n')
 rc, o = run('written', '--under', COND)
-check('④ written: 쓴 뒤 사람이 고친 파일은 담지 않음', rc == 0 and o.split() == ['.claude/conductor/x.py'], o.strip())
+check('④ written: 쓴 뒤 사람이 고친 파일은 담지 않음', rc == 0 and o.split() == [], o.strip())
 rc, o = run('written', '--under', os.path.join(T, 'elsewhere'))
 check('④ written: 다른 폴더를 주면 빈 목록', rc == 0 and not o.strip(), o.strip())
 
@@ -735,6 +734,113 @@ check('⑩ 건너뛴 필수 · 안 깐 선택은 plan 에 넣지 않음(--only �
       d10.get('plan_args', [])[:2])
 check('⑩ 묶음 설명(kit-items.json)이 없는 키트도 돎: 이름 대신 id, 따로 권할 것 없음', d8.get('suggest') is None
       and [x['item'] for x in d8.get('optional_missing', [])] == ['oldapp'] and d8['optional_missing'][0].get('name') == 'oldapp', d8.get('optional_missing'))
+
+# ⑪ 필수 빠짐을 다시 넣는 범위 · 「끝」 · 건너뜀(12-09 작업 끝 검토 넷을 재현)
+#   다시 넣음(restore)은 설정에 걸린 훅인데 파일이 없을 때 · PROGRESS.md 에 「하는 중」 · 「사람 기다림」인 묶음만.
+#   결정 · 「빼기」로 지운 파일은 되살리지 않고, 표에 「끝」인 묶음은 저절로 깔지도 권하지도 않음
+NEW11 = os.path.join(T, 'kit-new11')
+shutil.copytree(NEW10, NEW11)
+_ki = json.load(open(os.path.join(NEW10, 'kit-items.json'), encoding='utf-8'))
+_ki['items'].update({
+    'global': {'num': 1, 'name': '전역 규칙', 'kind': 'base', 'must': True, 'os': {here10: 'ready'}},
+    'conductor': {'num': 3, 'name': '지휘자 층', 'kind': 'base', 'must': True, 'os': {here10: 'ready'}},
+    'app-installer': {'num': 15, 'name': '설치 도우미', 'kind': 'pack', 'must': True, 'os': {here10: 'ready'}}})
+wr(os.path.join(NEW11, 'kit-items.json'), json.dumps(_ki, ensure_ascii=False))
+PROG_HEAD = '| 번호 | 묶음 | 상태 | 시작 · 끝(분) | 확인(QA) | 백업 | 한 줄 결과 |\n|---|---|---|---|---|---|---|\n'
+
+
+def prog11(cond_state):
+    wr(os.path.join(NEW11, 'PROGRESS.md'), PROG_HEAD + ''.join('| %s | %s | %s | | | | |\n' % r for r in (
+        ('1', '전역 규칙', '끝'), ('2', '스킬 팩', '건너뜀(사람이 뺌)'), ('3', '지휘자 층', cond_state), ('5', '옛 앱', '끝'),
+        ('15', '설치 도우미', '끝'), ('18', '슬랙 지휘 봇', '끝'))))
+
+
+HOME11 = os.path.join(T, 'home11')
+shutil.copytree(HOME8R, HOME11)
+ENV11 = dict(ENV, HOME=HOME11, USERPROFILE=HOME11)
+COND11 = os.path.join(HOME11, 'orca', 'projects', 'my-agents')
+for rel in ('.claude/hooks/a.mjs', '.claude/tools/d.py', '.claude/tools/e.py'):
+    if os.path.exists(os.path.join(HOME11, rel)):
+        os.remove(os.path.join(HOME11, rel))
+for rel in ('.claude/conductor/x.py', '.claude/conductor/opt.py'):
+    if os.path.exists(os.path.join(COND11, rel)):
+        os.remove(os.path.join(COND11, rel))
+SET11 = os.path.join(HOME11, '.claude', 'settings.json')
+wr(SET11, json.dumps({'hooks': {
+    'PreToolUse': [{'matcher': '*', 'hooks': [{'type': 'command', 'command': 'node ~/.claude/hooks/a.mjs'}]}],
+    'Stop': [{'hooks': [{'type': 'command', 'command': 'python "C:\\Users\\me\\.claude\\tools\\d.py"'}]}]}}))
+wr(os.path.join(COND11, '.claude', 'settings.local.json'), json.dumps({'hooks': {
+    'Stop': [{'hooks': [{'type': 'command', 'command': 'python3 .claude/conductor/opt.py'}]}]}}))
+# 복사한 홈의 설치 기록 · 지휘자 자리 파일이 옛 홈을 가리키지 않게 이 홈으로 고친다
+REC11 = os.path.join(HOME11, '.conductor-kit', 'installed.json')
+
+
+def _rehome(v):
+    if isinstance(v, str):
+        return v.replace(HOME8R, HOME11).replace(HOME3, HOME11)
+    if isinstance(v, list):
+        return [_rehome(x) for x in v]
+    if isinstance(v, dict):
+        return {_rehome(k): _rehome(x) for k, x in v.items()}
+    return v
+
+
+_rec11 = _rehome(json.load(open(REC11, encoding='utf-8')))
+# 첫 업데이트에서 「건너뜀」 필수 묶음은 must 줄로 나가 본 묶음(seen)에 안 들어감: 그 뒤 모습으로 둔다
+_rec11['seen'] = [x for x in _rec11.get('seen') or [] if x != 'skills']
+wr(REC11, json.dumps(_rec11, ensure_ascii=False))
+if os.name == 'nt':
+    _d, _rest = os.path.splitdrive(COND11)
+    wr(os.path.join(HOME11, '.claude', 'conductor-project'), '/' + _d[0].lower() + _rest.replace('\\', '/') + '\n')
+else:
+    wr(os.path.join(HOME11, '.claude', 'conductor-project'), COND11 + '\n')
+
+
+def run11(tag):
+    d = os.path.join(T, 'detect11%s.json' % tag)
+    pl = os.path.join(T, 'plan11%s.json' % tag)
+    q = subprocess.run([sys.executable, '-B', '-I', TOOL, 'detect', '--kit', NEW11, '--out', d, '--root', T], capture_output=True, text=True,
+                       encoding='utf-8', errors='replace', env=ENV11, stdin=subprocess.DEVNULL)
+    dd = json.load(open(d, encoding='utf-8')) if q.returncode == 0 and os.path.isfile(d) else {}
+    r = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', NEW11, '--detected', d, '--made-new', MADE_NEW, '--out', pl, '--root', T],
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV11, stdin=subprocess.DEVNULL)
+    pp, by = plan_kinds(pl) if r.returncode == 0 and os.path.isfile(pl) else ({'files': []}, {})
+    return q.stdout + q.stderr, dd, r, by
+
+
+prog11('하는 중')
+o11, d11, r11, by11 = run11('a')
+k11 = {n: (by11.get(n) or {}).get('kind') for n in ('a.mjs', 'd.py', 'e.py', 'x.py', 'opt.py')}
+check('⑪ 다시 넣음: 설정에 걸린 훅인데 없는 파일(~ 꼴 · 윈도우 \\ 꼴) · 깔다 끊긴 묶음(지휘자 「하는 중」)의 빠진 파일만, 선택 파일은 걸려 있어도 안 넣음',
+      r11.returncode == 0 and k11['a.mjs'] == 'restore' and k11['d.py'] == 'restore' and k11['x.py'] == 'restore'
+      and k11['e.py'] not in (None, 'restore') and k11['opt.py'] == 'optional' and d11.get('unfinished_items') == ['conductor']
+      and '깔다 끊긴 필수 묶음' in o11, (k11, d11.get('unfinished_items'), r11.stderr[-200:]))
+m11 = {x['item']: x for x in d11.get('must_items', [])}
+check('⑪ 건너뛴 필수 묶음은 본 묶음 기록에 없어 새것으로 보여도 skipped 를 달아 한 번 묻기(다음 업데이트에서 풀리지 않음)',
+      'skills' not in (_rec11.get('seen') or []) and 'missing' not in (m11.get('skills') or {'missing': 1})
+      and (m11.get('skills') or {}).get('skipped') == '건너뜀(사람이 뺌)', (_rec11.get('seen'), m11.get('skills')))
+du11 = d11.get('done_unseen') or []
+om11 = [x['item'] for x in d11.get('optional_missing', [])]
+check('⑪ 표에 「끝」인데 깔린 자리를 못 찾은 묶음은 저절로 깔지도(필수) · 권하지도(선택 · 슬랙) 않고 확인 줄로',
+      'app-installer' not in m11 and 'oldapp' not in om11 and not d11.get('suggest') and 'slack-conductor' not in om11
+      and 'oldapp' in du11 and ('app-installer' in du11 or 'app-installer' in d11.get('installed_items', [])) and '표에는 「끝」인데' in o11,
+      (sorted(m11), om11, du11, d11.get('suggest')))
+prog11('끝')
+os.remove(SET11)
+# 처음 설치 기록은 있는 파일만 적는다: 결정으로 안 깐 훅(a.mjs, 키트에 12-01 부터) · 깐 판(12-05)과 같은 날 생긴 파일(f.py)이 기록에 없는 모습
+_rec11b = json.load(open(REC11, encoding='utf-8'))
+for _n in ('.claude/hooks/a.mjs', '.claude/tools/f.py'):
+    _rec11b['files'].pop(os.path.join(HOME11, *_n.split('/')), None)
+wr(REC11, json.dumps(_rec11b, ensure_ascii=False))
+if os.path.exists(os.path.join(HOME11, '.claude', 'tools', 'f.py')):
+    os.remove(os.path.join(HOME11, '.claude', 'tools', 'f.py'))
+o11b, d11b, r11b, by11b = run11('b')
+k11b = {n: (by11b.get(n) or {}).get('kind') for n in ('a.mjs', 'd.py', 'x.py', 'f.py')}
+check('⑪ 설정에 안 걸리고 묶음도 「끝」이면 지운 필수 파일을 되살리지 않음(결정 · 「빼기」로 지운 것을 지킴)',
+      r11b.returncode == 0 and all(k11b[n] not in (None, 'restore', 'new') for n in ('a.mjs', 'd.py', 'x.py')) and d11b.get('unfinished_items') == [],
+      (k11b, d11b.get('unfinished_items')))
+check('⑪ 기록에 없는 파일: 깐 판보다 먼저 키트에 있던 것(결정으로 안 깐 훅)은 안 깐 것으로, 깐 판과 같은 날 생긴 것은 새 파일로',
+      k11b['a.mjs'] == 'absent' and k11b['f.py'] == 'new', k11b)
 
 # ⑨ 사람이 끝(또는 앞)에 덧붙이기만 했고 새 판도 그 끝(앞)을 바꿈: 맞닿은 변경이지만 겹친 것이 아니니 묻지 않고 합침(12-06 9판 업데이트 시험)
 OLDA, NEWA, HOMEA = os.path.join(T, 'kit-old-a'), os.path.join(T, 'kit-new-a'), os.path.join(T, 'home-a')
