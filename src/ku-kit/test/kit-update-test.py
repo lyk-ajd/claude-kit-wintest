@@ -749,9 +749,11 @@ wr(os.path.join(NEW11, 'kit-items.json'), json.dumps(_ki, ensure_ascii=False))
 PROG_HEAD = '| 번호 | 묶음 | 상태 | 시작 · 끝(분) | 확인(QA) | 백업 | 한 줄 결과 |\n|---|---|---|---|---|---|---|\n'
 
 
-def prog11(cond_state):
-    wr(os.path.join(NEW11, 'PROGRESS.md'), PROG_HEAD + ''.join('| %s | %s | %s | | | | |\n' % r for r in (
-        ('1', '전역 규칙', '끝'), ('2', '스킬 팩', '건너뜀(사람이 뺌)'), ('3', '지휘자 층', cond_state), ('5', '옛 앱', '끝'),
+def prog11(cond_state, skills_state='건너뜀(사람이 뺌)'):
+    # 10판 사이트 글의 「고른 것」 줄에는 사이트에서 잠근 필수(스킬 팩 등)가 늘 들어감(둘째 바퀴 검토: 그래서 필수 갈래를 안 타던 것)
+    wr(os.path.join(NEW11, 'PROGRESS.md'), '## 사이트에서 고른 것\n\n- 고른 것: global skills conductor oldapp\n\n' + PROG_HEAD
+       + ''.join('| %s | %s | %s | | | | |\n' % r for r in (
+        ('1', '전역 규칙', '끝'), ('2', '스킬 팩', skills_state), ('3', '지휘자 층', cond_state), ('5', '옛 앱', '끝'),
         ('15', '설치 도우미', '끝'), ('18', '슬랙 지휘 봇', '끝'))))
 
 
@@ -808,39 +810,51 @@ def run11(tag):
     return q.stdout + q.stderr, dd, r, by
 
 
-prog11('하는 중')
+prog11('막힘(권한 창)')
 o11, d11, r11, by11 = run11('a')
 k11 = {n: (by11.get(n) or {}).get('kind') for n in ('a.mjs', 'd.py', 'e.py', 'x.py', 'opt.py')}
-check('⑪ 다시 넣음: 설정에 걸린 훅인데 없는 파일(~ 꼴 · 윈도우 \\ 꼴) · 깔다 끊긴 묶음(지휘자 「하는 중」)의 빠진 파일만, 선택 파일은 걸려 있어도 안 넣음',
+check('⑪ 다시 넣음: 가드 없이 설정에 걸린 훅인데 없는 파일(~ 꼴 · 윈도우 \\ 꼴) · 깔다 끊긴 묶음(지휘자 「막힘」)의 빠진 파일만, 선택 파일은 걸려 있어도 안 넣음',
       r11.returncode == 0 and k11['a.mjs'] == 'restore' and k11['d.py'] == 'restore' and k11['x.py'] == 'restore'
       and k11['e.py'] not in (None, 'restore') and k11['opt.py'] == 'optional' and d11.get('unfinished_items') == ['conductor']
       and '깔다 끊긴 필수 묶음' in o11, (k11, d11.get('unfinished_items'), r11.stderr[-200:]))
 m11 = {x['item']: x for x in d11.get('must_items', [])}
-check('⑪ 건너뛴 필수 묶음은 본 묶음 기록에 없어 새것으로 보여도 skipped 를 달아 한 번 묻기(다음 업데이트에서 풀리지 않음)',
+check('⑪ 건너뛴 필수 묶음은 본 묶음 기록에 없어 새것으로 보여도 · 「고른 것」 줄에 있어도 skipped 를 달아 한 번 묻기(다음 업데이트에서 풀리지 않음)',
       'skills' not in (_rec11.get('seen') or []) and 'missing' not in (m11.get('skills') or {'missing': 1})
-      and (m11.get('skills') or {}).get('skipped') == '건너뜀(사람이 뺌)', (_rec11.get('seen'), m11.get('skills')))
+      and (m11.get('skills') or {}).get('skipped') == '건너뜀(사람이 뺌)' and 'skills' not in (d11.get('picked_missing') or []),
+      (_rec11.get('seen'), m11.get('skills'), d11.get('picked_missing')))
 du11 = d11.get('done_unseen') or []
 om11 = [x['item'] for x in d11.get('optional_missing', [])]
 check('⑪ 표에 「끝」인데 깔린 자리를 못 찾은 묶음은 저절로 깔지도(필수) · 권하지도(선택 · 슬랙) 않고 확인 줄로',
       'app-installer' not in m11 and 'oldapp' not in om11 and not d11.get('suggest') and 'slack-conductor' not in om11
+      and 'oldapp' not in (d11.get('picked_missing') or [])
       and 'oldapp' in du11 and ('app-installer' in du11 or 'app-installer' in d11.get('installed_items', [])) and '표에는 「끝」인데' in o11,
       (sorted(m11), om11, du11, d11.get('suggest')))
-prog11('끝')
-os.remove(SET11)
+prog11('끝', '끝')
+# 키트 설정 조각 꼴(파일이 있을 때만 돎): 결정 「아니오」로 뺀 훅도 업데이트 5번 merge-settings 가 다시 걸어 둘 수 있음 → 걸림으로 안 침
+wr(SET11, json.dumps({'hooks': {'PreToolUse': [{'matcher': '*', 'hooks': [
+    {'type': 'command', 'command': 'f="$HOME/.claude/hooks/a.mjs"; [ -f "$f" ] && node "$f" || true'},
+    {'type': 'command', 'command': 'f="$HOME/.claude/tools/d.py"; [ -f "$f" ] && python3 "$f" || exit 0'}]}]}}))
 # 처음 설치 기록은 있는 파일만 적는다: 결정으로 안 깐 훅(a.mjs, 키트에 12-01 부터) · 깐 판(12-05)과 같은 날 생긴 파일(f.py)이 기록에 없는 모습
 _rec11b = json.load(open(REC11, encoding='utf-8'))
 for _n in ('.claude/hooks/a.mjs', '.claude/tools/f.py'):
     _rec11b['files'].pop(os.path.join(HOME11, *_n.split('/')), None)
+# 지도가 e.py 를 새 자리로 옮긴 모습: 기록에는 같은 키트 경로가 옛 자리로 있음
+_e_old = _rec11b['files'].pop(os.path.join(HOME11, '.claude', 'tools', 'e.py'))
+_rec11b['files'][os.path.join(HOME11, '.claude', 'old-tools', 'e.py')] = _e_old
 wr(REC11, json.dumps(_rec11b, ensure_ascii=False))
 if os.path.exists(os.path.join(HOME11, '.claude', 'tools', 'f.py')):
     os.remove(os.path.join(HOME11, '.claude', 'tools', 'f.py'))
 o11b, d11b, r11b, by11b = run11('b')
-k11b = {n: (by11b.get(n) or {}).get('kind') for n in ('a.mjs', 'd.py', 'x.py', 'f.py')}
+k11b = {n: (by11b.get(n) or {}).get('kind') for n in ('a.mjs', 'd.py', 'x.py', 'f.py', 'e.py')}
 check('⑪ 설정에 안 걸리고 묶음도 「끝」이면 지운 필수 파일을 되살리지 않음(결정 · 「빼기」로 지운 것을 지킴)',
       r11b.returncode == 0 and all(k11b[n] not in (None, 'restore', 'new') for n in ('a.mjs', 'd.py', 'x.py')) and d11b.get('unfinished_items') == [],
       (k11b, d11b.get('unfinished_items')))
-check('⑪ 기록에 없는 파일: 깐 판보다 먼저 키트에 있던 것(결정으로 안 깐 훅)은 안 깐 것으로, 깐 판과 같은 날 생긴 것은 새 파일로',
-      k11b['a.mjs'] == 'absent' and k11b['f.py'] == 'new', k11b)
+check('⑪ 기록에 없는 파일: 깐 판보다 먼저 키트에 있던 것(결정으로 안 깐 훅)은 안 깐 것으로, 깐 판과 같은 날 생긴 것 · 기록에 다른 자리로 있는 것(지도가 옮김)은 새 파일로',
+      k11b['a.mjs'] == 'absent' and k11b['f.py'] == 'new' and k11b['e.py'] == 'new', k11b)
+m11b = {x['item']: x for x in d11b.get('must_items', [])}
+check('⑪ 「고른 것」 줄에 있는 잠근 필수(스킬 팩)가 표에 「끝」인데 자리를 못 찾으면 깔지도 다시 묻지도 않고 확인 줄로',
+      'skills' in (d11b.get('done_unseen') or []) and 'skills' not in m11b and 'skills' not in (d11b.get('picked_missing') or []),
+      (d11b.get('done_unseen'), sorted(m11b), d11b.get('picked_missing')))
 
 # ⑨ 사람이 끝(또는 앞)에 덧붙이기만 했고 새 판도 그 끝(앞)을 바꿈: 맞닿은 변경이지만 겹친 것이 아니니 묻지 않고 합침(12-06 9판 업데이트 시험)
 OLDA, NEWA, HOMEA = os.path.join(T, 'kit-old-a'), os.path.join(T, 'kit-new-a'), os.path.join(T, 'home-a')
