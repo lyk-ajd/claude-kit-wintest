@@ -127,6 +127,10 @@ for label, scr, want, wsent in [('적지 않은 탭의 bypass 창은 안 보냄'
 # 감시 루프: 모드 창은 2분 넘게 남으면 그 창 글로만 깨우고 일반 허용 창 길([허용 창])로 넘기지 않음. 글은 그 탭에 아무것도 보내지 않음
 import io, contextlib
 def watch(scr):
+    try:
+        os.remove(mod.PROMPT_STATE)   # 앞 시험의 2분 시계(상태 파일)가 남지 않게
+    except OSError:
+        pass
     clock = {'t': 1_000_000.0}
     def now():
         clock['t'] += 20
@@ -178,6 +182,11 @@ twoC = ['Do you want to proceed?', '❯ 1. Yes', '❯ 2. No']
 noNo = ['Do you want to proceed?', '❯ 1. Yes', '  2. Yes, and allow always']
 underD = dlg3 + ['⏺ 다음 단계를 진행해요']
 NOT = '거절할 허용 창 모양이 아님(아무것도 안 보냄)'
+def arm(scr0, h='term_x', t0=1000.0):
+    # 감시가 깨울 때처럼 그 창을 상태 파일에 적고 알림에 찍힐 열쇠를 돌려줌
+    rec = [mod.prompt_shape(h, mod.prompt_tail(scr0)), t0]
+    mod.save_prompt_seen({h: rec})
+    return mod.occ_key(rec)
 monL = ['⏺ Monitor event: [A] 다른 탭 화면을 옮긴 알림이 길어 꺾임', '  Do you want to proceed? ❯ 1. Yes 2. No', '', '╭──────╮', '│ > ', '╰──────╯']
 inbox = dlg3 + ['', '╭──────╮', '│ > ', '╰──────╯', '  ? for shortcuts']
 chatNo = ['⏺ 고를 것:', '  ❯ 1. Yes', '  2. No', '', '> ']
@@ -204,29 +213,46 @@ for label, scr, want, wsent in [
         ('대화 글 번호 목록이 No 로 끝나고 > 입력 칸이면 안 보냄', [chatNo], NOT, []),
         ('No, exit 줄(신뢰 창 꼴)에는 안 보냄', [exitD], NOT, [])]:
     sent.clear(); mod.__dict__['run'] = mk(scr)
-    got = mod.deny_prompt('term_x', mod.prompt_sig('term_x', mod.prompt_tail(scr[0])))
+    got = mod.deny_prompt('term_x', arm(scr[0]))
     good = got == want and sent == wsent and not any(s.strip().isdigit() or s == E for s in sent)
     lim.append(good); print('통과' if good else '실패', '거절:', label, '|', got, [repr(s) for s in sent])
 sent.clear(); mod.__dict__['run'] = lambda *a: (_ for _ in ()).throw(RuntimeError('읽기 실패')) if a[:2] == ('terminal', 'read') else sent.append(a[-1])
 got = mod.deny_prompt('term_x', 'ab' * 8); good = got == '화면 못 읽음(아무것도 안 보냄)' and sent == []
 lim.append(good); print('통과' if good else '실패', '거절: 화면 못 읽으면 안 보냄 |', got, sent)
 # 열쇠: 깨운 그 창일 때만. 열쇠가 없거나 다르면(그새 사람이 누르고 새 창이 뜸) 아무것도 안 보냄
-dlgB = [x.replace('git push origin main', 'rm -rf build').replace('git push commands', 'rm commands') for x in dlg]
-kA = mod.prompt_sig('term_x', mod.prompt_tail(dlg))
+dlgF = [x.replace('│   git push origin main', '│   git push --force origin main') for x in dlg]   # 선택지 글은 같고 창 속 명령만 다름
+dlgE1 = ['⏺ Update(notes.md)', '', '╭────╮', '│ Edit file', '│ 1 - old', '│ 1 + new A', '│', '│ Do you want to make this edit to notes.md?', '│ ❯ 1. Yes',
+         '│   2. Yes, allow all edits during this session (shift+tab)', '│   3. No, and tell Claude what to do differently (esc)', '╰────╯']
+dlgE2 = [x.replace('new A', 'new B') for x in dlgE1]
+kA = arm(dlg)
 for label, key, scr, want in [
         ('열쇠 없으면 안 보냄', '', [dlg], '열쇠를 주세요'),
-        ('깨운 뒤 다른 창이 떴으면 안 보냄', kA, [dlgB], '깨운 그 창이 아님'),
-        ('같은 창이면 위쪽 진행 줄이 바뀌어도 같은 열쇠', kA, [['  ⎿  +7 more tool uses'] + dlg, gone], '거절함(Esc)')]:
+        ('깨운 뒤 명령만 다른 창(push → push --force)이 떴으면 안 보냄', kA, [dlgF], '깨운 그 창이 아님'),
+        ('같은 창이면 위쪽 진행 줄이 바뀌어도 같은 열쇠', kA, [['  ⎿  +7 more tool uses'] + dlg, gone], '거절함(Esc)'),
+        ('같은 파일 편집이라도 diff 가 다른 창이면 안 보냄', 'E1', [dlgE2], '깨운 그 창이 아님'),
+        ('감시 기록이 없으면 안 보냄', 'none', [dlg], '깨운 그 창이 아님'),
+        ('닫혔다 다시 뜬 같은 창(처음 본 시각이 다름)은 안 보냄', 'again', [dlg], '깨운 그 창이 아님')]:
+    if key == 'E1':
+        key = arm(dlgE1)
+    elif key == 'none':
+        key = arm(dlg); mod.save_prompt_seen({})
+    elif key == 'again':
+        key = arm(dlg, t0=1000.0); arm(dlg, t0=5000.0)
+    else:
+        arm(dlg)
     sent.clear(); mod.__dict__['run'] = mk(scr)
     got = mod.deny_prompt('term_x', key)
     good = got.startswith(want) and (sent == [ESC] if want == '거절함(Esc)' else sent == [])
     lim.append(good); print('통과' if good else '실패', '거절 열쇠:', label, '|', got, [repr(s) for s in sent])
 # 감시: 보통 허용 창은 2분 넘게 남았을 때 --deny 안내로 깨우고(탭에는 아무것도 안 보냄), Monitor 알림 줄만 있는 화면은 허용 창으로 깨우지 않음
 for label, scr, must, never in [
-        ('감시: 보통 허용 창은 2분 뒤 --deny 안내(핸들 + 열쇠)', dlg, '--deny term_w ' + mod.prompt_sig('term_w', mod.prompt_tail(dlg + ['──────── 작업 세션 ─'])), ['--trust', '[모드 전환 창]']),
+        ('감시: 보통 허용 창은 2분 뒤 --deny 안내(핸들 + 열쇠)', dlg, '--deny term_w KEY', ['--trust', '[모드 전환 창]']),
         ('감시: 창 위 진행 줄이 읽을 때마다 바뀌어도 2분 시계는 이어 셈', (lambda c=[0]: (c.__setitem__(0, c[0] + 1), ['  ⎿  +%d more tool uses' % c[0]] + dlg)[1]), '[허용 창] 2분 넘게 남음', ['--trust']),
         ('감시: Monitor 알림 줄은 허용 창 아님', monD, '시간 끝', ['[허용 창]'])]:
     o, snd = watch(scr)
+    if 'KEY' in must:   # 알림의 열쇠가 상태 파일에 적힌 창(처음 본 시각 포함)의 열쇠와 같아야 --deny 가 받음
+        rec = mod.prompt_seen().get('term_w')
+        must = must.replace('KEY', mod.occ_key(rec) if rec else '기록 없음')
     good = must in o and not any(x in o for x in never) and snd == []
     lim.append(good); print('통과' if good else '실패', label, '|', o.strip().split('\n')[-1][:90], snd)
 ok += sum(lim); cases += [None] * len(lim)
