@@ -852,6 +852,27 @@ else:
             check('14 당번 에이전트', l.split(' | ', 1)[1], l.startswith('통과'))
     check('14 당번 에이전트', '시험 전체', rc == 0 and '실패 0' in o, tail(o + e, 200))
 
+# ── 15. 당번 창 판정 · 허용 창 거절(--deny, Esc 하나): 맥과 같은 시험 duty-trust.py 를 윈도우 파이썬으로 ─────────
+# 가짜 화면으로만 돌림(orca 에 닿지 않음). 「기록 파일 600」은 POSIX 권한이라 윈도우에서는 못 봄으로 둔다
+DT15 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'duty-trust.py')
+if not (os.path.isfile(DT15) and os.path.isfile(DW14)):
+    check('15 당번 창 판정', '가짜 화면 시험', None, '시험 · 당번 감시 파일 중 없는 것이 있음')
+else:
+    rc, o, e = run([sys.executable, '-B', '-I', DT15, DW14], timeout=300)
+    bad = []
+    for l in o.splitlines():
+        if not (l.startswith('통과 ') or l.startswith('실패 ')):
+            continue
+        name = l.split(' ', 1)[1].split(' | ')[0][:90]
+        if '기록 파일 600' in l:
+            check('15 당번 창 판정', name, None, '윈도우는 POSIX 권한 없음')
+            continue
+        check('15 당번 창 판정', name, l.startswith('통과'))
+        if l.startswith('실패'):
+            bad.append(name)
+    summ15 = [l for l in o.splitlines() if l.startswith('trust_yes ')]
+    check('15 당번 창 판정', '시험 전체(600 줄 빼고)', bool(summ15) and not bad, tail(o + e, 200) if bad or not summ15 else summ15[0])
+
 # ── 결과 ───────────────────────────────────────────────────────────────
 c = {k: sum(1 for r in RES if r.startswith(k + ' |')) for k in ('통과', '실패', '못 봄')}
 summ = f"끝: 통과 {c['통과']}, 실패 {c['실패']}, 못 봄 {c['못 봄']}"

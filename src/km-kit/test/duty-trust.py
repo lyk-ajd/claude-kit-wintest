@@ -1,0 +1,244 @@
+# 당번 도구 duty-watch.py 의 신뢰 창 · auto mode 창 누르기(--trust)와 창 모양 판정을 가짜 화면으로 시험한다(orca 에 닿지 않게 run 을 바꿔 끼움)
+#   권한 모드 전환 창(Claude Code 2.1.332): bypass 로 바꾸는 창은 무엇도 안 보내고, auto 설정 소개 창은 Stay in 줄만 고르는지, 감시가 일반 허용 창 길로 넘기지 않는지도 본다
+# 쓰는 법: python3 -B -I tests/duty-trust.py [duty-watch.py 경로, 기본은 키트 사본]
+import os, sys, types, json, tempfile, shutil
+P = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'kit', 'conductor', '.claude', 'conductor', 'duty-watch.py')
+src = open(P, encoding='utf-8').read()
+cut = src.index("if TRUST_H is not None:")
+_tmp = tempfile.mkdtemp()   # 상태 폴더(state/)가 키트 안에 생기지 않게 임시 폴더에 둔 셈으로 돌림
+if os.path.isdir(os.path.join(os.path.dirname(os.path.abspath(P)), 'lib')):   # duty-watch 는 자기 옆 lib/(Orca 자리 · 윈도우 공용 함수)를 불러 같이 둔다
+    shutil.copytree(os.path.join(os.path.dirname(os.path.abspath(P)), 'lib'), os.path.join(_tmp, 'lib'))
+mod = types.ModuleType('dw'); mod.__dict__['__file__'] = os.path.join(_tmp, 'duty-watch.py')
+sys.argv = ['duty-watch.py', '--check']
+exec(compile(src[:cut], P, 'exec'), mod.__dict__)
+mod.time.sleep = lambda s: None
+mod.__dict__['AUTO_WAIT'] = 0
+sent = []
+def mk(screens):
+    st = {'i': 0}
+    def run(*a):
+        if a[:2] == ('terminal', 'read'):
+            sc = screens[min(st['i'], len(screens) - 1)]
+            return json.dumps({'result': {'terminal': {'source': 'screen', 'tail': sc}}})
+        if a[:2] == ('terminal', 'send'):
+            sent.append(a[-1]); st['i'] += 1
+        return ''
+    return run
+Q = 'Is this a project you created or one you trust?'
+no = [Q, '❯ No, exit', '  Yes, I trust this folder']
+yes = [Q, '  No, exit', '❯ Yes, I trust this folder']
+aY = ['Make auto mode your default permission mode?', '❯ Yes, set auto mode as my default', '  No, keep current mode']
+aN = ['Make auto mode your default permission mode?', '  Yes, set auto mode as my default', '❯ No, keep current mode']
+chat = ['설명: 창에는 Yes, I trust this folder 와 No, exit 가 있어요', '', '', '', '❯ ']
+D, U, E = '\x1b[B', '\x1b[A', '\r'
+cases = [
+  ('위에서 시작', [no, yes, ['done']], '예 고름', [D, E]),
+  ('이미 예', [yes, ['done']], '예 고름', [E]),
+  ('꺼짐', [no, yes, ["folder isn't trusted"]], '실패: 폴더를 믿지 않음으로 꺼짐', [D, E]),
+  ('창 없음', [['hello']], '신뢰 창 없음(아무것도 안 보냄)', []),
+  ('신뢰 뒤 auto 창은 아니오', [no, yes, aY, aN, ['done']], '예 고름 · auto mode 아니오 고름', [D, E, D, E]),
+  ('auto 창만 남은 탭', [aY, aN, ['done']], 'auto mode 아니오 고름', [D, E]),
+  ('대화 글 속 글귀는 창 아님', [chat], '신뢰 창 없음(아무것도 안 보냄)', []),
+]
+ok = 0
+OPEN_OUT = json.dumps({'result': {'terminal': {'handle': 'term_x', 'title': 'x'}}})
+box = ['╭─ Accessing workspace: ────────╮', '│ /work/new-proj', '│ Quick safety check: Is this a project you created or one you trust?',
+       '│ ❯ No, exit', '│   Yes, I trust this folder', '│ Enter to confirm · Esc to cancel', '╰──────────────╯']
+boxy = [x.replace('│ ❯ No', '│   No').replace('│   Yes', '│ ❯ Yes') for x in box]
+fake = [Q, '❯ No, exit', '  Yes, I trust this folder', '', '╭──────╮', '│ ❯ ', '╰──────╯', '  ? for shortcuts']
+cases += [
+  ('테두리 · 바닥 줄이 있는 실제 꼴', [box, boxy, ['done']], '예 고름', [D, E]),
+  ('세션 출력 아래 입력 칸이 있으면 창 아님', [fake], '신뢰 창 없음(아무것도 안 보냄)', []),
+  ('세션 출력 표시(⏺)가 있으면 안 보냄', [['⏺ 결과를 정리했어요'] + no], '신뢰 창 없음(아무것도 안 보냄)', []),
+  ('창 머리가 없으면 안 보냄', [['❯ No, exit', '  Yes, I trust this folder']], '신뢰 창 없음(아무것도 안 보냄)', []),
+  ('선택지 아래 다른 글이 있으면 안 보냄', [no + ['다음 줄 글']], '신뢰 창 없음(아무것도 안 보냄)', []),
+]
+W = '창에 이 폴더 설정 경고(훅 · 미리 허용 · 폴더 더함 · 헤더 명령 · 밖 파일)가 보임(아무것도 안 보냄)'
+def warn(line):   # 실제 꼴 상자의 창 머리 아래에 경고 줄 하나를 끼움
+    return box[:3] + ['│ ⚠ ' + line] + box[3:]
+cases += [(f'경고 줄이면 안 보냄: {w[:24]}', [warn(w), boxy, ['done']], W, []) for w in [
+    'This folder configures hooks that can run commands without asking, declared in .claude/settings.json',
+    'This folder pre-approves 3 tool permissions in .claude/settings.local.json:',
+    'This folder adds 1 directory to the workspace in .claude/settings.json:',
+    'This folder runs commands to mint HTTP headers (headersHelper), declared in .mcp.json',
+    "This project's CLAUDE.md or .claude/rules imports files outside the current working directory."]]
+# 첫 화면에는 없고 Enter 직전 화면에 경고가 나타나도 Enter 는 보내지 않음(화살표만)
+cases.append(('누르기 직전에 경고가 생기면 Enter 안 보냄', [box, warn('This folder configures hooks that can run commands without asking')], 'Yes 줄 없음(화살표 1번 보냄, Enter 안 보냄)', None))
+# 권한 모드 전환 창(한 창에 제목 두 갈래, 번호 없음, 기본 줄은 Stay in). 실제 판 코드의 선택지 순서대로 그림
+BT = 'Switch to bypass permissions?'
+ST = 'Auto mode can learn your environment: set it up?'
+SU = 'Set up auto mode for your environment'
+SW, SY, UB, AB = 'Switch to auto mode', 'Stay in default mode', 'Use bypass permissions for this session', 'Always start in bypass permissions when you launch with it'
+def mode(title, cur=SY, setup=False, always=True, extra=(), opts=None):
+    o = opts or ([SU] if setup else []) + ['Switch to plan mode', SW, SY, UB] + ([AB] if always else [])
+    body = (['│ Setup teaches auto mode about your repos, tools, and services. It takes about a minute.', '│'] if title == ST else [])
+    return (['╭─ ' + title + ' ─────╮', '│'] + body + ['│ In bypass permissions mode, Claude Code will not ask for your approval before running potentially dangerous commands.', '│']
+            + list(extra) + ['│ ' + ('❯ ' if x == cur else '  ') + x for x in o]
+            + ['│', '│ ↑/↓ to navigate · Enter to confirm · shift+tab to cycle · Esc to cancel', '╰──────────────╯'])
+mB, mBu, mBa = mode(BT), mode(BT, cur=UB), mode(BT, always=False)
+mS, mSu, mSw = mode(ST, setup=True), mode(ST, setup=True, cur=UB), mode(ST, setup=True, cur=SW)
+NP = mod.MODE_NOPRESS
+cases += [
+  ('bypass 창은 아무것도 안 보냄(기본 줄 Stay)', [mB, ['done']], NP, []),
+  ('bypass 창 ❯ 가 bypass 줄이어도 안 보냄', [mBu, ['done']], NP, []),
+  ('bypass 창 Always 줄 없는 꼴도 안 보냄', [mBa, ['done']], NP, []),
+  ('제목이 둘 다 보이면 bypass 로 보고 안 보냄', [mode(ST, setup=True, extra=['│ ' + BT]), ['done']], NP, []),
+  ('제목 없이 bypass 줄만 보여도 안 보냄', [mB[4:], ['done']], NP, []),
+  ('auto 설정 창은 Stay in 줄만(Enter 하나)', [mS, ['done']], 'auto 설정 아니오 고름', [E]),
+  ('auto 설정 창 ❯ 가 bypass 줄이면 위로 하나 뒤 Stay', [mSu, mS, ['done']], 'auto 설정 아니오 고름', [U, E]),
+  ('auto 설정 창 ❯ 가 다른 모드 줄이면 안 보냄', [mSw, ['done']], 'auto 설정 창 남음 · ❯ 줄을 하나로 못 찾음(아무것도 안 보냄)', []),
+  ('auto 설정 창 Stay 줄이 없으면 안 보냄', [mode(ST, setup=True, opts=[SU, 'Switch to plan mode', SW, UB]), ['done']], 'auto 설정 창 남음(아니오 줄 못 찾음, 아무것도 안 보냄)', []),
+  ('auto 설정 창 위에 세션 출력 표시(⏺)면 안 보냄', [['⏺ 결과를 정리했어요'] + mS, ['done']], 'auto 설정 창 남음(아니오 줄 못 찾음, 아무것도 안 보냄)', []),
+  ('auto 설정 창 Enter 뒤에도 남으면 알림', [mS, mS], 'auto 설정 창 남음(Enter 뒤에도)', [E]),
+  ('신뢰 예 뒤 bypass 창은 안 보냄', [no, yes, mB, ['done']], '예 고름 · ' + NP, [D, E]),
+  ('신뢰 예 뒤 auto 설정 창은 Stay', [no, yes, mS, ['done']], '예 고름 · auto 설정 아니오 고름', [D, E, E]),
+]
+for name, scr, want, wsent in cases:
+    sent.clear(); mod.__dict__['run'] = mk(scr)
+    if os.path.exists(mod.OPENED): os.remove(mod.OPENED)
+    mod.opened_record(OPEN_OUT)
+    got = mod.trust_yes('term_x')
+    good = got == want and (sent == wsent if wsent is not None else E not in sent)
+    ok += good
+    print('통과' if good else '실패', name, '|', got, sent)
+# 문서 글이 접혀 두 글귀가 붙어 보여도 ❯ 가 없으면 창 아님(10판 수정 4 작업 끝 검토)
+doc = ['폴더 신뢰 창(번호 없이 "No, exit" 위 ·', '"Yes, I trust this folder" 아래)에는 "1" 이 먹지 않습니다', '', '❯ ']
+# 지휘자가 --opened 로 적지 않았거나 120초가 지난 탭에는 아무것도 보내지 않음
+lim = []
+for label, setup in [('적지 않은 탭', lambda: None), ('120초 지난 탭', lambda: json.dump({'term_x': mod.time.time() - 121}, open(mod.OPENED, 'w'))),
+                     ('다른 핸들만 적힘', lambda: mod.opened_record(json.dumps({'handle': 'term_y'}))), ('핸들 없는 출력', lambda: mod.opened_record('not json'))]:
+    sent.clear(); mod.__dict__['run'] = mk([no, yes, ['done']])
+    if os.path.exists(mod.OPENED): os.remove(mod.OPENED)
+    setup()
+    got = mod.trust_yes('term_x')
+    good = got.startswith('지휘자가 --opened') and sent == []
+    lim.append(good)
+    print('통과' if good else '실패', label, '|', got, sent)
+# 적지 않은 탭이어도 auto mode 창은 아니오를 고름(계정 전환으로 다시 연 탭 등). 신뢰 예만 막힘
+sent.clear(); mod.__dict__['run'] = mk([aY, aN, ['done']])
+if os.path.exists(mod.OPENED): os.remove(mod.OPENED)
+got = mod.trust_yes('term_x'); good = got == 'auto mode 아니오 고름' and sent == [D, E]
+lim.append(good); print('통과' if good else '실패', '적지 않은 탭의 auto 창은 아니오 |', got, sent)
+for label, scr, want, wsent in [('적지 않은 탭의 bypass 창은 안 보냄', [mB, ['done']], NP, []), ('적지 않은 탭의 auto 설정 창은 Stay', [mS, ['done']], 'auto 설정 아니오 고름', [E])]:
+    sent.clear(); mod.__dict__['run'] = mk(scr)
+    if os.path.exists(mod.OPENED): os.remove(mod.OPENED)
+    got = mod.trust_yes('term_x'); good = got == want and sent == wsent
+    lim.append(good); print('통과' if good else '실패', label, '|', got, sent)
+# 감시 루프: 모드 창은 2분 넘게 남으면 그 창 글로만 깨우고 일반 허용 창 길([허용 창])로 넘기지 않음. 글은 그 탭에 아무것도 보내지 않음
+import io, contextlib
+def watch(scr):
+    clock = {'t': 1_000_000.0}
+    def now():
+        clock['t'] += 20
+        return clock['t']
+    fake_t = types.SimpleNamespace(time=now, sleep=lambda s: None, strftime=mod.time.strftime, localtime=mod.time.localtime)
+    snd = []
+    def run(*a):
+        if a[:2] == ('terminal', 'list'):
+            return json.dumps({'result': {'terminals': [{'handle': 'term_w', 'tabId': 't1', 'leafId': 'l1'}]}})
+        if a[:2] == ('terminal', 'read'):
+            return json.dumps({'result': {'terminal': {'source': 'screen', 'tail': scr + ['──────── 작업 세션 ─']}}})
+        if a[:2] == ('terminal', 'send'):
+            snd.append(a)
+        return ''
+    keep = {k: mod.__dict__.get(k) for k in ('time', 'run', 'sync_plan', 'agents', 'goal_rows', 'new_anomalies', 'deferred', 'save_deferred', 'posted', 'hold_prompt', 'closed_worktrees')}
+    mod.__dict__.update(time=fake_t, run=run, sync_plan=lambda: [], agents=lambda: [], goal_rows=lambda: {}, new_anomalies=lambda: [],
+                        deferred=lambda: {}, save_deferred=lambda d: None, posted=lambda: set(), hold_prompt=lambda *a: False, closed_worktrees=lambda: {})
+    argv, sys.argv = sys.argv, ['duty-watch.py']
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            exec(compile(src[cut:], P, 'exec'), mod.__dict__)
+    except SystemExit:
+        pass
+    finally:
+        sys.argv = argv
+        mod.__dict__.update(keep)
+    return out.getvalue(), snd
+for label, scr, must, never in [
+        ('감시: bypass 창은 누르지 않음 글', mB, '[모드 전환 창]', ['--trust', '[허용 창]']),
+        ('감시: bypass 창 글귀가 일반 허용 창 글귀와 같이 보여도 일반 길로 안 감', mode(BT, extra=['│ Esc to cancel · Tab to amend']), '[모드 전환 창]', ['--trust', '[허용 창]']),
+        ('감시: auto 설정 창은 아니오만 안내', mS, '[auto 설정 창] 아니오만 고름', ['[허용 창]', '[모드 전환 창]'])]:
+    o, snd = watch(scr)
+    good = must in o and not any(x in o for x in never) and snd == []
+    lim.append(good); print('통과' if good else '실패', label, '|', o.strip().split('\n')[-1][:90], snd)
+# 허용 창 거절(--deny, 12-10): Esc 하나만 보내고 번호는 절대 안 보냄. 신뢰 · auto · 모드 창, 가짜 창 글, Monitor 알림 줄에는 아무것도 안 보냄
+ESC = '\x1b'
+dlg = ['⏺ Bash(git push origin main)', '  ⎿  Running…', '', '╭────────────────────────────────────╮', '│ Bash command', '│', '│   git push origin main', '│   Push to remote', '│',
+       '│ Do you want to proceed?', '│ ❯ 1. Yes', "│   2. Yes, and don't ask again for git push commands in /work/proj", '│   3. No, and tell Claude what to do differently (esc)', '╰────────────────────────────────────╯']
+dlg2 = ['⏺ Write(notes.md)', '', 'Do you want to create notes.md?', '❯ 1. Yes', '  2. Yes, allow all edits during this session (shift+tab)',
+        '  3. No, and tell Claude what to do differently (esc)', '', 'Esc to cancel · Tab to amend']
+dlg3 = ['Do you want to proceed?', '❯ 1. Yes', '  2. No']
+wrap = ['Do you want to proceed?', '❯ 1. Yes', "  2. Yes, and don't ask again for npm run build:docs:all commands in", '     /work/a/very/long/project/path',
+        '  3. No, and tell Claude what to do', '     differently (esc)']
+gone = ['⏺ Bash(git push origin main)', '  ⎿  Interrupted · What should Claude do instead?', '', '╭──────╮', '│ > ', '╰──────╯']
+fakeD = dlg[3:13] + ['', '╭──────╮', '│ ❯ ', '╰──────╯', '  ? for shortcuts']
+monD = ['⏺ Monitor event: [A] Do you want to proceed? ❯ 1. Yes 2. No', '', '╭──────╮', '│ > ', '╰──────╯']
+twoC = ['Do you want to proceed?', '❯ 1. Yes', '❯ 2. No']
+noNo = ['Do you want to proceed?', '❯ 1. Yes', '  2. Yes, and allow always']
+underD = dlg3 + ['⏺ 다음 단계를 진행해요']
+NOT = '거절할 허용 창 모양이 아님(아무것도 안 보냄)'
+for label, scr, want, wsent in [
+        ('세 줄 창(2 가 예 + 다시 묻지 않기)은 Esc 하나', [dlg, gone], '거절함(Esc)', [ESC]),
+        ('편집 창 · 바닥 줄 있는 꼴도 Esc 하나', [dlg2, gone], '거절함(Esc)', [ESC]),
+        ('두 줄 창도 번호 대신 Esc', [dlg3, gone], '거절함(Esc)', [ESC]),
+        ('긴 선택지가 꺾여도 Esc', [wrap, gone], '거절함(Esc)', [ESC]),
+        ('Esc 뒤에도 남으면 알림판으로', [dlg, dlg], '창 남음(Esc 뒤에도, 알림판 할 일로)', [ESC]),
+        ('신뢰 창에는 Esc 도 안 보냄(Claude 꺼짐)', [box], '신뢰 창이라 Esc 도 안 보냄(알림판 할 일로)', []),
+        ('auto mode 창에는 안 보냄', [aY], 'auto 창이라 Esc 도 안 보냄(알림판 할 일로)', []),
+        ('bypass 전환 창에는 안 보냄', [mB], '모드 전환 창이라 Esc 도 안 보냄(알림판 할 일로)', []),
+        ('지난 출력의 창 글 아래 입력 칸이 있으면 안 보냄', [fakeD], NOT, []),
+        ('Monitor 알림 줄에 옮겨 적힌 창 글에는 안 보냄', [monD], NOT, []),
+        ('❯ 가 둘이면 안 보냄', [twoC], NOT, []),
+        ('No 줄이 없으면 안 보냄', [noNo], NOT, []),
+        ('선택지 아래 세션 출력이 있으면 안 보냄', [underD], NOT, []),
+        ('창 없음', [['hello']], NOT, [])]:
+    sent.clear(); mod.__dict__['run'] = mk(scr)
+    got = mod.deny_prompt('term_x')
+    good = got == want and sent == wsent and not any(s.strip().isdigit() or s == E for s in sent)
+    lim.append(good); print('통과' if good else '실패', '거절:', label, '|', got, [repr(s) for s in sent])
+sent.clear(); mod.__dict__['run'] = lambda *a: (_ for _ in ()).throw(RuntimeError('읽기 실패')) if a[:2] == ('terminal', 'read') else sent.append(a[-1])
+got = mod.deny_prompt('term_x'); good = got == '화면 못 읽음(아무것도 안 보냄)' and sent == []
+lim.append(good); print('통과' if good else '실패', '거절: 화면 못 읽으면 안 보냄 |', got, sent)
+# 감시: 보통 허용 창은 2분 넘게 남았을 때 --deny 안내로 깨우고(탭에는 아무것도 안 보냄), Monitor 알림 줄만 있는 화면은 허용 창으로 깨우지 않음
+for label, scr, must, never in [
+        ('감시: 보통 허용 창은 2분 뒤 --deny 안내', dlg, '--deny term_w', ['--trust', '[모드 전환 창]']),
+        ('감시: Monitor 알림 줄은 허용 창 아님', monD, '시간 끝', ['[허용 창]'])]:
+    o, snd = watch(scr)
+    good = must in o and not any(x in o for x in never) and snd == []
+    lim.append(good); print('통과' if good else '실패', label, '|', o.strip().split('\n')[-1][:90], snd)
+ok += sum(lim); cases += [None] * len(lim)
+mod.opened_record(OPEN_OUT); os.chmod(mod.OPENED, 0o644); mod.opened_record(OPEN_OUT)   # 앞서 644 로 있던 파일도 600 으로
+st = os.stat(mod.OPENED).st_mode & 0o777
+# 명령 줄 --opened: 받은 출력을 그대로 다시 찍고 핸들을 적음(임시 폴더의 사본으로)
+import subprocess
+cp = shutil.copy(P, os.path.join(_tmp, 'cli.py'))
+r = subprocess.run([sys.executable, '-I', cp, '--opened'], input=OPEN_OUT, capture_output=True, text=True, timeout=60)
+rec = json.load(open(os.path.join(_tmp, 'state', 'opened-tabs.json'), encoding='utf-8'))
+good = r.stdout == OPEN_OUT and 'term_x' in rec and '적음' in r.stderr
+print('통과' if good else '실패', '--opened 명령 줄 |', r.stderr.strip()[:80]); ok += good; cases.append(None)
+print('통과' if st == 0o600 else '실패', '기록 파일 600 |', oct(st)); ok += st == 0o600; cases.append(None)
+# 실제 Claude Code 판의 창 글귀 대조(이 맥에 판이 있을 때만): 감시 · 누르기가 찾는 글귀가 실행 파일에 그대로 있나. 판이 글귀를 바꾸면 여기서 먼저 걸림
+import glob, mmap
+_vs = sorted(glob.glob(os.path.expanduser('~/.local/share/claude/versions/*')), key=os.path.getmtime)
+if _vs:
+    _want = ['Is this a project you created or one you trust', 'Yes, I trust this folder', 'No, exit', 'Make auto mode your default permission mode',
+             'Yes, set auto mode as my default', 'No, keep ', 'This folder configures hooks', 'These will apply without asking', 'External imports',
+             BT, ST, 'Stay in ', UB, AB, 'Use bypass permissions for ', SU,
+             'No, and tell Claude what to do differently', "and don't ask again", 'Do you want to proceed?', 'Esc to cancel']
+    with open(_vs[-1], 'rb') as _f, mmap.mmap(_f.fileno(), 0, access=mmap.ACCESS_READ) as _m:
+        _miss = [w for w in _want if _m.find(w.encode()) < 0]
+    _re_ok = all(r.search(w) for r, w in ((mod.TRUST, _want[1]), (mod.TRUST_NO, _want[2]), (mod.AUTO, _want[4]), (mod.AUTO_NO, 'No, keep default'), (mod.SPECIAL, _want[0]), (mod.TRUST_WARN, _want[6]),
+                                            (mod.BYPASS, BT), (mod.SETUP, ST), (mod.MODE_STAY, SY), (mod.MODE_BYPASS, UB), (mod.MODE_BYPASS, AB), (mod.SPECIAL, BT), (mod.SPECIAL, ST),
+                                            (mod.DENY_NO, '  3. No, and tell Claude what to do differently (esc)'), (mod.PROMPT, 'Do you want to proceed?')))
+    good = not _miss and _re_ok
+    print('통과' if good else '실패', '실제 판 창 글귀 대조 |', os.path.basename(_vs[-1]), '없는 글귀:', _miss or '없음', '정규식:', _re_ok); ok += good; cases.append(None)
+else:
+    print('건너뜀 실제 판 창 글귀 대조(이 맥에 ~/.local/share/claude/versions 없음)')
+kinds = [(mod.dialog_kind(mB), '모드 전환'), (mod.dialog_kind(mBu), '모드 전환'), (mod.dialog_kind(mS), 'auto 설정'), (mod.dialog_kind(mB[4:]), '모드 전환'),
+         (mod.dialog_kind(mode(ST, setup=True, extra=['│ ' + BT])), '모드 전환'), (mod.dialog_kind(mSw), None),
+         (mod.dialog_kind(no), '신뢰'), (mod.dialog_kind(aY), 'auto'), (mod.dialog_kind(chat), None), (mod.dialog_kind(None), None), (mod.dialog_kind(doc), None)]
+kok = sum(a == b for a, b in kinds)
+print(f'trust_yes {ok}/{len(cases)} · dialog_kind {kok}/{len(kinds)}')
+shutil.rmtree(_tmp, ignore_errors=True)
+sys.exit(0 if ok == len(cases) and kok == len(kinds) else 1)
