@@ -137,7 +137,7 @@ def watch(scr):
         if a[:2] == ('terminal', 'list'):
             return json.dumps({'result': {'terminals': [{'handle': 'term_w', 'tabId': 't1', 'leafId': 'l1'}]}})
         if a[:2] == ('terminal', 'read'):
-            return json.dumps({'result': {'terminal': {'source': 'screen', 'tail': scr + ['──────── 작업 세션 ─']}}})
+            return json.dumps({'result': {'terminal': {'source': 'screen', 'tail': (scr() if callable(scr) else scr) + ['──────── 작업 세션 ─']}}})
         if a[:2] == ('terminal', 'send'):
             snd.append(a)
         return ''
@@ -178,6 +178,11 @@ twoC = ['Do you want to proceed?', '❯ 1. Yes', '❯ 2. No']
 noNo = ['Do you want to proceed?', '❯ 1. Yes', '  2. Yes, and allow always']
 underD = dlg3 + ['⏺ 다음 단계를 진행해요']
 NOT = '거절할 허용 창 모양이 아님(아무것도 안 보냄)'
+monL = ['⏺ Monitor event: [A] 다른 탭 화면을 옮긴 알림이 길어 꺾임', '  Do you want to proceed? ❯ 1. Yes 2. No', '', '╭──────╮', '│ > ', '╰──────╯']
+inbox = dlg3 + ['', '╭──────╮', '│ > ', '╰──────╯', '  ? for shortcuts']
+chatNo = ['⏺ 고를 것:', '  ❯ 1. Yes', '  2. No', '', '> ']
+exitD = ['Do you want to proceed?', '❯ 1. Yes', '  2. No, exit']   # 신뢰 글귀 없이 No, exit 만(Esc 가 Claude 를 끌 수 있는 꼴)
+padD = dlg + [''] * 20
 for label, scr, want, wsent in [
         ('세 줄 창(2 가 예 + 다시 묻지 않기)은 Esc 하나', [dlg, gone], '거절함(Esc)', [ESC]),
         ('편집 창 · 바닥 줄 있는 꼴도 Esc 하나', [dlg2, gone], '거절함(Esc)', [ESC]),
@@ -192,17 +197,34 @@ for label, scr, want, wsent in [
         ('❯ 가 둘이면 안 보냄', [twoC], NOT, []),
         ('No 줄이 없으면 안 보냄', [noNo], NOT, []),
         ('선택지 아래 세션 출력이 있으면 안 보냄', [underD], NOT, []),
-        ('창 없음', [['hello']], NOT, [])]:
+        ('창 없음', [['hello']], NOT, []),
+        ('창 아래 빈 줄이 많아도(새 탭 · /clear 뒤) Esc', [padD, gone], '거절함(Esc)', [ESC]),
+        ('꺾인 Monitor 알림 둘째 줄의 창 글에는 안 보냄', [monL], NOT, []),
+        ('창 글 아래 > 입력 칸 · ? for shortcuts 면 안 보냄', [inbox], NOT, []),
+        ('대화 글 번호 목록이 No 로 끝나고 > 입력 칸이면 안 보냄', [chatNo], NOT, []),
+        ('No, exit 줄(신뢰 창 꼴)에는 안 보냄', [exitD], NOT, [])]:
     sent.clear(); mod.__dict__['run'] = mk(scr)
-    got = mod.deny_prompt('term_x')
+    got = mod.deny_prompt('term_x', mod.prompt_sig('term_x', mod.prompt_tail(scr[0])))
     good = got == want and sent == wsent and not any(s.strip().isdigit() or s == E for s in sent)
     lim.append(good); print('통과' if good else '실패', '거절:', label, '|', got, [repr(s) for s in sent])
 sent.clear(); mod.__dict__['run'] = lambda *a: (_ for _ in ()).throw(RuntimeError('읽기 실패')) if a[:2] == ('terminal', 'read') else sent.append(a[-1])
-got = mod.deny_prompt('term_x'); good = got == '화면 못 읽음(아무것도 안 보냄)' and sent == []
+got = mod.deny_prompt('term_x', 'ab' * 8); good = got == '화면 못 읽음(아무것도 안 보냄)' and sent == []
 lim.append(good); print('통과' if good else '실패', '거절: 화면 못 읽으면 안 보냄 |', got, sent)
+# 열쇠: 깨운 그 창일 때만. 열쇠가 없거나 다르면(그새 사람이 누르고 새 창이 뜸) 아무것도 안 보냄
+dlgB = [x.replace('git push origin main', 'rm -rf build').replace('git push commands', 'rm commands') for x in dlg]
+kA = mod.prompt_sig('term_x', mod.prompt_tail(dlg))
+for label, key, scr, want in [
+        ('열쇠 없으면 안 보냄', '', [dlg], '열쇠를 주세요'),
+        ('깨운 뒤 다른 창이 떴으면 안 보냄', kA, [dlgB], '깨운 그 창이 아님'),
+        ('같은 창이면 위쪽 진행 줄이 바뀌어도 같은 열쇠', kA, [['  ⎿  +7 more tool uses'] + dlg, gone], '거절함(Esc)')]:
+    sent.clear(); mod.__dict__['run'] = mk(scr)
+    got = mod.deny_prompt('term_x', key)
+    good = got.startswith(want) and (sent == [ESC] if want == '거절함(Esc)' else sent == [])
+    lim.append(good); print('통과' if good else '실패', '거절 열쇠:', label, '|', got, [repr(s) for s in sent])
 # 감시: 보통 허용 창은 2분 넘게 남았을 때 --deny 안내로 깨우고(탭에는 아무것도 안 보냄), Monitor 알림 줄만 있는 화면은 허용 창으로 깨우지 않음
 for label, scr, must, never in [
-        ('감시: 보통 허용 창은 2분 뒤 --deny 안내', dlg, '--deny term_w', ['--trust', '[모드 전환 창]']),
+        ('감시: 보통 허용 창은 2분 뒤 --deny 안내(핸들 + 열쇠)', dlg, '--deny term_w ' + mod.prompt_sig('term_w', mod.prompt_tail(dlg + ['──────── 작업 세션 ─'])), ['--trust', '[모드 전환 창]']),
+        ('감시: 창 위 진행 줄이 읽을 때마다 바뀌어도 2분 시계는 이어 셈', (lambda c=[0]: (c.__setitem__(0, c[0] + 1), ['  ⎿  +%d more tool uses' % c[0]] + dlg)[1]), '[허용 창] 2분 넘게 남음', ['--trust']),
         ('감시: Monitor 알림 줄은 허용 창 아님', monD, '시간 끝', ['[허용 창]'])]:
     o, snd = watch(scr)
     good = must in o and not any(x in o for x in never) and snd == []
@@ -213,7 +235,7 @@ st = os.stat(mod.OPENED).st_mode & 0o777
 # 명령 줄 --opened: 받은 출력을 그대로 다시 찍고 핸들을 적음(임시 폴더의 사본으로)
 import subprocess
 cp = shutil.copy(P, os.path.join(_tmp, 'cli.py'))
-r = subprocess.run([sys.executable, '-I', cp, '--opened'], input=OPEN_OUT, capture_output=True, text=True, timeout=60)
+r = subprocess.run([sys.executable, '-I', cp, '--opened'], input=OPEN_OUT, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)   # 자식은 UTF-8 로 씀(윈도우 기본 코드 페이지로 읽으면 깨짐)
 rec = json.load(open(os.path.join(_tmp, 'state', 'opened-tabs.json'), encoding='utf-8'))
 good = r.stdout == OPEN_OUT and 'term_x' in rec and '적음' in r.stderr
 print('통과' if good else '실패', '--opened 명령 줄 |', r.stderr.strip()[:80]); ok += good; cases.append(None)
