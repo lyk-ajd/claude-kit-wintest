@@ -283,6 +283,10 @@ live5 = [NAMEL, '❯', RULE, '  ⏵⏵ bypass permissions on (shift+tab to cycle
          '            new task? /clear to save 200k tokens', '                  /rc']
 draft = [NAMEL, '❯ 이따 볼 것', RULE, '  ⏵⏵ bypass permissions on (shift+tab to cycle)', '                  /rc', '  ⏺ main']
 slash = [NAMEL, '❯ /re', RULE, '  /remote-control     Connect this terminal for remote-control sessions', '  /release-notes      View release notes']
+# 작업 끝 검토 둘째 바퀴: 모드 전환 창 바닥 줄이 테두리 · 꺾임으로 아래에서 넷째 줄 위로 밀린 꼴, 꺾인 선택지 둘째 줄이 > 로 시작하는 권한 창
+mPush = mB[:-1] + ['│', mB[-1]]
+mWrap = [y for x in mB for y in (['│ ↑/↓ to navigate · Enter to confirm · shift+tab to cycle · Esc', '│ to cancel'] if 'to navigate' in x else [x])]
+wrapGT = [' Do you want to proceed?', ' ❯ 1. Yes', '   2. Yes, and always allow echo hi', '      > /tmp/x * from this project', '   3. No, and tell Claude what to do differently (esc)']
 automN = ['  Make auto mode your default permission mode?', '  Auto mode lets Claude handle permission prompts automatically.',
           '  ❯ Yes, set auto mode as my default permission mode', '    No, keep bypass permissions']
 for label, scr, must, never in [
@@ -300,6 +304,9 @@ for label, scr, must, never in [
         ('감시: 편집 창 선택지의 (shift+tab) 은 입력 칸 꼬리가 아님 → 깸', editN, '[허용 창] 2분 넘게 남음', ['--trust']),
         ('감시: 모드 전환 창(Use bypass permissions for …, 바닥 줄 없음) → 깸', modeN, '[모드 전환 창]', ['--trust', '[허용 창]']),
         ('감시: 모드 전환 창 바닥 줄에 shift+tab to cycle 가 있어도 → 깸', mB, '[모드 전환 창]', ['--trust', '[허용 창]']),
+        ('감시: 모드 전환 창 바닥 줄이 테두리로 넷째 줄 위로 밀려도 → 깸', mPush, '[모드 전환 창]', ['--trust', '[허용 창]']),
+        ('감시: 모드 전환 창 바닥 줄이 꺾여 밀려도 → 깸', mWrap, '[모드 전환 창]', ['--trust', '[허용 창]']),
+        ('감시: 꺾인 선택지 둘째 줄이 > 로 시작하는 권한 창 → 깸', wrapGT, '[허용 창] 2분 넘게 남음', ['--trust']),
         ('감시(윈도우 CRLF · > 입력 줄): 위쪽 창 글 + 맨 아래 입력 칸 → 안 깸', crlf(winP(past + inN)), '시간 끝', ['[허용 창]']),
         ('감시(윈도우 CRLF · > 선택 줄): 2.1.345 권한 창 실화면 꼴 → 깸', crlf(winP(permN)), '[허용 창] 2분 넘게 남음', ['--trust']),
         ('감시(윈도우 CRLF · > 선택 줄): 권한 창 바닥 줄이 아예 없는 꼴 → 깸', crlf(winP(permNF)), '[허용 창] 2분 넘게 남음', ['--trust']),
@@ -317,7 +324,9 @@ for label, scr, drawn, must, never in [
 ai = [(mod.at_input(past + inB), True), (mod.at_input(crlf(winP(past + inN))), True), (mod.at_input(permN), False), (mod.at_input(editN), False),
       (mod.at_input(mB), False), (mod.at_input(modeN), False), (mod.at_input([]), False), (mod.at_input(None), False), (mod.at_input(inB + ['', '', '']), True),
       (mod.at_input(past + live2), True), (mod.at_input(past + live5), True), (mod.at_input(past + draft), True), (mod.at_input(past + slash), True),
-      (mod.at_input(automN), False), (mod.at_input(crlf(winP(automN))), False), (mod.at_input(draft[:2]), False), (mod.at_input(permNF), False)]
+      (mod.at_input(automN), False), (mod.at_input(crlf(winP(automN))), False), (mod.at_input(draft[:2]), False), (mod.at_input(permNF), False),
+      (mod.at_input(mPush + ['─' * 20 + ' 작업 세션 ─']), False), (mod.at_input(mWrap + ['─' * 20 + ' 작업 세션 ─']), False), (mod.at_input(wrapGT), False),
+      (mod.at_input(crlf(winP(mPush))), False)]
 # 2.1.345 바닥 줄은 대소문자 없이 창 바닥 줄 · 허용 창 글귀로 봄, 세션이 일하는 줄(esc to interrupt)은 바닥 줄이 아님
 fp = [(bool(mod.FOOTER.search(FOOT345)), True), (bool(mod.PROMPT.search(FOOT345)), True), (bool(mod.FOOTER.search('✻ Working… (esc to interrupt)')), False),
       (bool(mod.FOOTER.search('  ⏵⏵ bypass permissions on · esc to interrupt')), False), (bool(mod.PROMPT.search('ctrl+x r 로 신고')), False)]
