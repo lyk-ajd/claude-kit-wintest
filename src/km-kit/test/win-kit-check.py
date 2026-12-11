@@ -771,7 +771,9 @@ else:
     MDF = os.path.join(D11, '빈칸 문안.md')
     open(MDF, 'w', encoding='utf-8').write('## 시험 채널\n\n○○님 안녕하세요.\n마감은 (확인 필요) 입니다. 확인 부탁드립니다.\n')
     MDQ = os.path.join(D11, '예시 문안.md')
-    open(MDQ, 'w', encoding='utf-8').write('## 시험 채널\n\n화면 이름은 「○○ 설정」처럼 짓습니다. 주소는 `https://x.example/{token}` 입니다. 확인 부탁드립니다.\n')
+    # 둘 것: 「」 안 예시, 주소 속 {고객번호}, 부탁하는 「채워 주세요」, 제목 꺾쇠(옛 판 정규식은 뒤 둘을 잘못 막았음)
+    open(MDQ, 'w', encoding='utf-8').write('## 시험 채널\n\n화면 이름은 「○○ 설정」처럼 짓습니다. 주소는 https://x.example/{고객번호} 입니다. '
+                                           '시트를 금요일까지 채워 주세요. <마이페이지> 메뉴에서 볼 수 있습니다.\n')
     for vn, ev in VARS:
         rc, o, e = run_raw([PYX, os.path.join(C, 'tools', 'msg-copy.py'), MDF, '--check'], env=ev)
         t, ok = u8(o + e)
@@ -779,7 +781,7 @@ else:
               '끝 ' + str(rc) + ' · 걸림 ' + str(t.count('고쳐 넣을 자리')) + ' / ' + tail(t, 120))
         rc, o, e = run_raw([PYX, os.path.join(C, 'tools', 'msg-copy.py'), MDQ, '--check'], env=ev)
         t, ok = u8(o + e)
-        check('11 UTF-8 모드 끔', f'msg-copy.py 빈칸 검사({vn}): 「」 안 예시 · 주소 속 {{token}} 은 둠', ok and '고쳐 넣을 자리' not in t and 'Traceback' not in t,
+        check('11 UTF-8 모드 끔', f'msg-copy.py 빈칸 검사({vn}): 「」 안 예시 · 주소 속 {{고객번호}} · 부탁 「채워 주세요」 · 제목 꺾쇠는 둠', ok and '고쳐 넣을 자리' not in t and 'Traceback' not in t,
               '끝 ' + str(rc) + ' / ' + tail(t, 120))
     # 스킬 adm 훅: 한글 Edit 글(입력 JSON)을 이 PC 글자표에서도 읽어 고친 줄의 설명 문단을 돌려보내는지. 표준 입력을 글자로 읽으면
     # cp949 에서 한글이 깨져 고친 줄을 못 찾고 조용히 통과한다(그래서 대조로 옛 읽기 사본은 통과해야 위 통과가 뜻이 있음)
@@ -790,7 +792,7 @@ else:
         LG = '이 화면은 정책을 고르는 곳입니다. 정책마다 금액 계산 방식이 달라서 고르기 전에 꼭 확인해야 합니다.'
         open(AP, 'w', encoding='utf-8').write('export default function P() {\n  return (\n    <main>\n      <h1>정책</h1>\n      <p>' + LG + '</p>\n    </main>\n  )\n}\n')
         INA = json.dumps({'hook_event_name': 'PostToolUse', 'tool_name': 'Edit',
-                          'tool_input': {'file_path': AP.replace('\\', '/'), 'old_string': '<p>x</p>', 'new_string': '<p>' + LG + '</p>'}}, ensure_ascii=False).encode('utf-8')
+                          'tool_input': {'file_path': AP, 'old_string': '<p>x</p>', 'new_string': '<p>' + LG + '</p>'}}, ensure_ascii=False).encode('utf-8')   # 윈도우는 역슬래시 경로 그대로
         OLDA = os.path.join(F, 'adm-old', 'check.py'); os.makedirs(os.path.dirname(OLDA), exist_ok=True)
         srcA = open(ADM, encoding='utf-8').read()
         open(OLDA, 'w', encoding='utf-8').write(srcA.replace("sys.stdin.buffer.read().decode('utf-8', 'replace')", 'sys.stdin.read()'))
