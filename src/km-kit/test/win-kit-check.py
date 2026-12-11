@@ -249,6 +249,13 @@ p = os.path.join(K, 'global', 'hooks', 'bg-stop-ok.mjs')
 if os.path.isfile(p):
     rc, o, e = run(['node', p, '--selftest'], cwd=os.path.join(K, 'global', 'hooks'), timeout=120)
     selftest_out('bg-stop-ok.mjs --selftest', rc, o, e)
+# 스킬 adm(사내 업무 도구 화면 글) 검사기 · 훅 시험: 시험 자료를 임시 폴더로 옮겨 돌림(가짜 .git, 범위 파일 없이)
+p = os.path.join(K, 'skills', 'skills', 'adm', 'scripts', 'selftest.py')
+if os.path.isfile(p) and PY:
+    rc, o, e = run([shutil.which(PY) or PY, '-B', p], timeout=180)
+    selftest_out('adm selftest.py', rc, o, e)
+elif not os.path.isfile(p):
+    check('4 훅 시험', 'adm selftest.py', None, '키트에 없음')
 # 지휘자 층 계정 전환의 계정 복사 확인 창 처리(창에 키를 안 보냄, 창1 고르기 · 창2 Continue 모두 사용자 몫). 진짜 Orca 화면 글자는 Actions 로 못 봄(처음 돌려 보고 확인)
 p = os.path.join(K, 'conductor', '.claude', 'conductor', 'lib', 'test_acct_gate.py')
 if os.path.isfile(p) and PY:
@@ -760,6 +767,45 @@ else:
 
     for vn, ev in VARS:
         tool11(f'msg-copy.py --check(한글 문안, {vn})', [PYX, os.path.join(C, 'tools', 'msg-copy.py'), MD11, '--check'], ev, ('고칠 것 있음', '받는 곳'))
+    # 문안 빈칸 검사(FILL): 사람이 고쳐 넣을 자리가 남은 한글 문안은 막고, 「」 안 예시는 둔다
+    MDF = os.path.join(D11, '빈칸 문안.md')
+    open(MDF, 'w', encoding='utf-8').write('## 시험 채널\n\n○○님 안녕하세요.\n마감은 (확인 필요) 입니다. 확인 부탁드립니다.\n')
+    MDQ = os.path.join(D11, '예시 문안.md')
+    open(MDQ, 'w', encoding='utf-8').write('## 시험 채널\n\n화면 이름은 「○○ 설정」처럼 짓습니다. 주소는 `https://x.example/{token}` 입니다. 확인 부탁드립니다.\n')
+    for vn, ev in VARS:
+        rc, o, e = run_raw([PYX, os.path.join(C, 'tools', 'msg-copy.py'), MDF, '--check'], env=ev)
+        t, ok = u8(o + e)
+        check('11 UTF-8 모드 끔', f'msg-copy.py 빈칸 검사({vn}): ○○ · (확인 필요) 두 줄을 막음', ok and t.count('고쳐 넣을 자리') == 2 and 'Traceback' not in t,
+              '끝 ' + str(rc) + ' · 걸림 ' + str(t.count('고쳐 넣을 자리')) + ' / ' + tail(t, 120))
+        rc, o, e = run_raw([PYX, os.path.join(C, 'tools', 'msg-copy.py'), MDQ, '--check'], env=ev)
+        t, ok = u8(o + e)
+        check('11 UTF-8 모드 끔', f'msg-copy.py 빈칸 검사({vn}): 「」 안 예시 · 주소 속 {{token}} 은 둠', ok and '고쳐 넣을 자리' not in t and 'Traceback' not in t,
+              '끝 ' + str(rc) + ' / ' + tail(t, 120))
+    # 스킬 adm 훅: 한글 Edit 글(입력 JSON)을 이 PC 글자표에서도 읽어 고친 줄의 설명 문단을 돌려보내는지. 표준 입력을 글자로 읽으면
+    # cp949 에서 한글이 깨져 고친 줄을 못 찾고 조용히 통과한다(그래서 대조로 옛 읽기 사본은 통과해야 위 통과가 뜻이 있음)
+    ADM = os.path.join(K, 'skills', 'skills', 'adm', 'scripts', 'check.py')
+    if os.path.isfile(ADM):
+        AR = os.path.join(F, '관리자 앱'); os.makedirs(os.path.join(AR, '.git'), exist_ok=True); os.makedirs(os.path.join(AR, 'app', 'admin'), exist_ok=True)
+        AP = os.path.join(AR, 'app', 'admin', 'page.tsx')
+        LG = '이 화면은 정책을 고르는 곳입니다. 정책마다 금액 계산 방식이 달라서 고르기 전에 꼭 확인해야 합니다.'
+        open(AP, 'w', encoding='utf-8').write('export default function P() {\n  return (\n    <main>\n      <h1>정책</h1>\n      <p>' + LG + '</p>\n    </main>\n  )\n}\n')
+        INA = json.dumps({'hook_event_name': 'PostToolUse', 'tool_name': 'Edit',
+                          'tool_input': {'file_path': AP.replace('\\', '/'), 'old_string': '<p>x</p>', 'new_string': '<p>' + LG + '</p>'}}, ensure_ascii=False).encode('utf-8')
+        OLDA = os.path.join(F, 'adm-old', 'check.py'); os.makedirs(os.path.dirname(OLDA), exist_ok=True)
+        srcA = open(ADM, encoding='utf-8').read()
+        open(OLDA, 'w', encoding='utf-8').write(srcA.replace("sys.stdin.buffer.read().decode('utf-8', 'replace')", 'sys.stdin.read()'))
+        shutil.copy2(os.path.join(os.path.dirname(ADM), 'rules.json'), os.path.join(os.path.dirname(OLDA), 'rules.json'))
+        for vn, ev in VARS:
+            rc, o, e = run_raw([PYX, ADM, '--hook'], inp=INA, env=dict(ev, ADM_SCOPE=''))
+            t, ok = u8(o + e)
+            check('11 UTF-8 모드 끔', f'adm check.py --hook(한글 Edit 글, {vn}): 고친 줄의 설명 문단을 돌려보냄', ok and '"block"' in t and 'R3' in t and 'Traceback' not in t,
+                  '끝 ' + str(rc) + ' / ' + tail(t, 120))
+            rc, o, e = run_raw([PYX, OLDA, '--hook'], inp=INA, env=dict(ev, ADM_SCOPE=''))
+            t, ok = u8(o + e)
+            RES.append(f'참고 | [11 UTF-8 모드 끔] 대조({vn}): 표준 입력을 글자로 읽는 옛 사본은 ' + ('막음(이 글자표는 함정이 없음)' if '"block"' in t else '조용히 통과(함정 재현됨)'))
+            print(RES[-1], flush=True)
+    else:
+        check('11 UTF-8 모드 끔', 'adm check.py --hook', None, '키트에 없음')
     I11 = '-I, 이 PC 기본 글자표'
     tool11(f'token-budget.py --status({I11})', [PYX, '-I', os.path.join(C, 'hooks', 'token-budget.py'), '--status'], E11, ('속도',))
     tool11(f'sc-hook-check.py({I11})', [PYX, '-I', os.path.join(C, 'tools', 'sc-hook-check.py')], E11, ('키 지킴',))
