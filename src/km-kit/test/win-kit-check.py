@@ -249,7 +249,7 @@ p = os.path.join(K, 'global', 'hooks', 'bg-stop-ok.mjs')
 if os.path.isfile(p):
     rc, o, e = run(['node', p, '--selftest'], cwd=os.path.join(K, 'global', 'hooks'), timeout=120)
     selftest_out('bg-stop-ok.mjs --selftest', rc, o, e)
-# 지휘자 층 계정 전환의 계정 복사 확인 창 처리(창1 → 창2 까지만, Continue 는 사용자 몫). 진짜 Orca 화면 글자는 Actions 로 못 봄(처음 돌려 보고 확인)
+# 지휘자 층 계정 전환의 계정 복사 확인 창 처리(창에 키를 안 보냄, 창1 고르기 · 창2 Continue 모두 사용자 몫). 진짜 Orca 화면 글자는 Actions 로 못 봄(처음 돌려 보고 확인)
 p = os.path.join(K, 'conductor', '.claude', 'conductor', 'lib', 'test_acct_gate.py')
 if os.path.isfile(p) and PY:
     rc, o, e = run([shutil.which(PY) or PY, '-B', '-I', p], timeout=120)
