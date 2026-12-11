@@ -256,6 +256,54 @@ if os.path.isfile(p) and PY:
     selftest_out('adm selftest.py', rc, o, e)
 elif not os.path.isfile(p):
     check('4 훅 시험', 'adm selftest.py', None, '키트에 없음')
+# adm 훅 넣기: 설정 조각을 합치면 PostToolUse 에 한 번만 들고(다시 합쳐도 그대로, 옛 꼴 줄은 키트 줄 하나로),
+# 설정에 든 명령 줄을 Claude Code 처럼 Git Bash 로 그대로 돌리면 사내 도구 화면의 설명 문단을 돌려보내는지(python3 이름 · 한글 입력까지)
+ADM_SRC = os.path.join(K, 'skills', 'skills', 'adm')
+ADM_KEY = 'skills/adm/scripts/check.py'
+
+
+def adm_entries(path):
+    try:
+        d = json.load(open(path, encoding='utf-8'))
+    except Exception:
+        return None
+    return [h.get('command', '') for e in ((d.get('hooks') or {}).get('PostToolUse') or []) for h in e.get('hooks', []) if ADM_KEY in h.get('command', '')]
+
+
+if os.path.isdir(ADM_SRC) and PY:
+    got = adm_entries(S)
+    check('4c adm 훅 넣기', '설정 합치기로 PostToolUse 에 한 번만 들어감', got is not None and len(got) == 1, str(got)[:160])
+    rc, o, e = run([shutil.which(PY) or PY, os.path.join(K, 'global', 'merge-settings.py'), '--write', '--target', S])
+    got2 = adm_entries(S)
+    check('4c adm 훅 넣기', '다시 합쳐도 그대로(한 번만)', rc == 0 and got2 == got, tail(o + e, 120))
+    SO = os.path.join(F, 'settings-old-adm.json')
+    json.dump({'hooks': {'PostToolUse': [
+        {'matcher': 'Write', 'hooks': [{'type': 'command', 'command': 'echo 내 훅'}]},
+        {'matcher': 'Edit', 'hooks': [{'type': 'command', 'command': 'python3 "' + FH + '/.claude/skills/adm/scripts/check.py" --hook'}]}]}},
+        open(SO, 'w', encoding='utf-8'), ensure_ascii=False)
+    rc, o, e = run([shutil.which(PY) or PY, os.path.join(K, 'global', 'merge-settings.py'), '--write', '--target', SO])
+    go = adm_entries(SO)
+    mine = json.load(open(SO, encoding='utf-8'))['hooks']['PostToolUse'] if go is not None else []
+    check('4c adm 훅 넣기', '옛 꼴 adm 줄은 키트 줄 하나로 · 내 훅은 그대로', rc == 0 and go == got and any('내 훅' in h.get('command', '') for x in mine for h in x.get('hooks', [])),
+          tail(o + e, 120) + ' / ' + str(go)[:100])
+    if got:
+        shutil.copytree(ADM_SRC, os.path.join(C, 'skills', 'adm'), ignore=shutil.ignore_patterns('__pycache__', 'local'), dirs_exist_ok=True)
+        AR4 = os.path.join(F, '관리자 도구'); os.makedirs(os.path.join(AR4, '.git'), exist_ok=True); os.makedirs(os.path.join(AR4, 'app', 'admin'), exist_ok=True)
+        AP4 = os.path.join(AR4, 'app', 'admin', 'page.tsx')
+        LG4 = '이 화면은 정책을 관리하는 곳입니다. 정책마다 적용 기간과 금액을 정할 수 있고 저장하면 바로 반영됩니다.'
+        BODY4 = 'export default function P() {\n  return (\n    <main>\n      <h1>정책</h1>\n      <p>' + LG4 + '</p>\n    </main>\n  )\n}\n'
+        open(AP4, 'w', encoding='utf-8').write(BODY4)
+        inp4 = json.dumps({'session_id': 'win-check', 'hook_event_name': 'PostToolUse', 'tool_name': 'Write', 'cwd': AR4,
+                           'tool_input': {'file_path': AP4, 'content': BODY4}, 'tool_response': {'type': 'create', 'filePath': AP4}}, ensure_ascii=False)
+        rc, o, e = bash(got[0], inp=inp4, timeout=60)
+        check('4c adm 훅 넣기', '설정 속 명령 줄 그대로(Git Bash · ' + PY + ')로 설명 문단을 돌려보냄', rc == 0 and '"block"' in o and 'R3' in o and 'Traceback' not in e,
+              '끝 ' + str(rc) + ' / ' + tail(o + e, 160))
+        inp5 = json.dumps({'session_id': 'win-check', 'hook_event_name': 'PostToolUse', 'tool_name': 'Write', 'cwd': F,
+                           'tool_input': {'file_path': os.path.join(F, 'memo.txt'), 'content': '메모'}, 'tool_response': {'type': 'create'}}, ensure_ascii=False)
+        rc, o, e = bash(got[0], inp=inp5, timeout=60)
+        check('4c adm 훅 넣기', '사내 도구가 아닌 파일은 조용히 지나감', rc == 0 and not o.strip() and 'Traceback' not in e, '끝 ' + str(rc) + ' / ' + tail(o + e, 120))
+elif not os.path.isdir(ADM_SRC):
+    check('4c adm 훅 넣기', '스킬 adm', None, '키트에 없음')
 # 지휘자 층 계정 전환의 계정 복사 확인 창 처리(창에 키를 안 보냄, 창1 고르기 · 창2 Continue 모두 사용자 몫). 진짜 Orca 화면 글자는 Actions 로 못 봄(처음 돌려 보고 확인)
 p = os.path.join(K, 'conductor', '.claude', 'conductor', 'lib', 'test_acct_gate.py')
 if os.path.isfile(p) and PY:
