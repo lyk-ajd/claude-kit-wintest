@@ -75,6 +75,7 @@ def mode(title, cur=SY, setup=False, always=True, extra=(), opts=None):
     return (['╭─ ' + title + ' ─────╮', '│'] + body + ['│ In bypass permissions mode, Claude Code will not ask for your approval before running potentially dangerous commands.', '│']
             + list(extra) + ['│ ' + ('❯ ' if x == cur else '  ') + x for x in o]
             + ['│', '│ ↑/↓ to navigate · Enter to confirm · shift+tab to cycle · Esc to cancel', '╰──────────────╯'])
+FOOT345 = ' tab to amend · ctrl+x r to report unwanted prompt · esc to cancel'   # 2.1.345 권한 창 바닥 줄(12-11 14:06 작성자 맥 당번 실화면, 소문자 · 60자 넘음)
 mB, mBu, mBa = mode(BT), mode(BT, cur=UB), mode(BT, always=False)
 mS, mSu, mSw = mode(ST, setup=True), mode(ST, setup=True, cur=UB), mode(ST, setup=True, cur=SW)
 NP = mod.MODE_NOPRESS
@@ -163,6 +164,7 @@ def watch(scr, drawn=None):   # drawn: 그려진 화면(--screen) 읽기가 기�
 for label, scr, must, never in [
         ('감시: bypass 창은 누르지 않음 글', mB, '[모드 전환 창]', ['--trust', '[허용 창]']),
         ('감시: bypass 창 글귀가 일반 허용 창 글귀와 같이 보여도 일반 길로 안 감', mode(BT, extra=['│ Esc to cancel · Tab to amend']), '[모드 전환 창]', ['--trust', '[허용 창]']),
+        ('감시: bypass 창 글귀 + 2.1.345 소문자 바닥 줄 글귀도 일반 길로 안 감', mode(BT, extra=['│' + FOOT345]), '[모드 전환 창]', ['--trust', '[허용 창]']),
         ('감시: auto 설정 창은 아니오만 안내', mS, '[auto 설정 창] 아니오만 고름', ['[허용 창]', '[모드 전환 창]'])]:
     o, snd = watch(scr)
     good = must in o and not any(x in o for x in never) and snd == []
@@ -174,6 +176,7 @@ dlg = ['⏺ Bash(git push origin main)', '  ⎿  Running…', '', '╭───�
 dlg2 = ['⏺ Write(notes.md)', '', 'Do you want to create notes.md?', '❯ 1. Yes', '  2. Yes, allow all edits during this session (shift+tab)',
         '  3. No, and tell Claude what to do differently (esc)', '', 'Esc to cancel · Tab to amend']
 dlg3 = ['Do you want to proceed?', '❯ 1. Yes', '  2. No']
+dlg345 = ['⏺ Bash(npm test)', '', ' Bash command', '   npm test', '   Run tests', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', FOOT345]
 wrap = ['Do you want to proceed?', '❯ 1. Yes', "  2. Yes, and don't ask again for npm run build:docs:all commands in", '     /work/a/very/long/project/path',
         '  3. No, and tell Claude what to do', '     differently (esc)']
 gone = ['⏺ Bash(git push origin main)', '  ⎿  Interrupted · What should Claude do instead?', '', '╭──────╮', '│ > ', '╰──────╯']
@@ -195,7 +198,9 @@ exitD = ['Do you want to proceed?', '❯ 1. Yes', '  2. No, exit']   # 신뢰 �
 padD = dlg + [''] * 20
 for label, scr, want, wsent in [
         ('세 줄 창(2 가 예 + 다시 묻지 않기)은 Esc 하나', [dlg, gone], '거절함(Esc)', [ESC]),
-        ('편집 창 · 바닥 줄 있는 꼴도 Esc 하나', [dlg2, gone], '거절함(Esc)', [ESC]),
+        ('편집 창 · 2.1.340 바닥 줄(Esc to cancel · Tab to amend) 꼴도 Esc 하나', [dlg2, gone], '거절함(Esc)', [ESC]),
+        ('2.1.345 권한 창 실화면(❯ 1. Yes · 2. No · 소문자 바닥 줄)도 Esc 하나', [dlg345, gone], '거절함(Esc)', [ESC]),
+        ('2.1.345 실화면 윈도우 꼴(CRLF)도 Esc 하나', [[x + '\r' for x in dlg345], gone], '거절함(Esc)', [ESC]),
         ('두 줄 창도 번호 대신 Esc', [dlg3, gone], '거절함(Esc)', [ESC]),
         ('긴 선택지가 꺾여도 Esc', [wrap, gone], '거절함(Esc)', [ESC]),
         ('Esc 뒤에도 남으면 알림판으로', [dlg, dlg], '창 남음(Esc 뒤에도, 알림판 할 일로)', [ESC]),
@@ -262,8 +267,9 @@ past = ['⏺ 지휘자 지시: 창이 뜨면 아래처럼 보여요', '  Do you 
 inB = ['╭────────────────╮', '│ >              │', '╰────────────────╯', '  ⏵⏵ bypass permissions on (shift+tab to cycle)']
 inN = ['────────────────', '❯ ', '────────────────', '  ? for shortcuts']
 inP = ['╭────────────────╮', '│ >              │', '╰────────────────╯', '  ⏸ plan mode on (shift+tab to cycle)']
-permN = ['⏺ Bash(npm test)', '', ' Bash command', '   npm test', '   Run tests', ' Do you want to proceed?', ' ❯ 1. Yes',
-         "   2. Yes, and don't ask again for npm test commands in /work/proj", '   3. No, and tell Claude what to do differently (esc)']
+permN = dlg345   # 2.1.345 권한 창 실화면 꼴(❯ 1. Yes · 2. No · 소문자 바닥 줄)
+permNF = ['⏺ Bash(npm test)', '', ' Bash command', '   npm test', '   Run tests', ' Do you want to proceed?', ' ❯ 1. Yes',
+          "   2. Yes, and don't ask again for npm test commands in /work/proj", '   3. No, and tell Claude what to do differently (esc)']   # 바닥 줄이 아예 없는 꼴(앞으로의 판 대비)
 editN = ['⏺ Write(notes.md)', '', ' Do you want to create notes.md?', ' ❯ 1. Yes', '   2. Yes, allow all edits during this session (shift+tab)',
          '   3. No, and tell Claude what to do differently (esc)']
 modeN = [x for x in mB if 'to navigate' not in x]   # 모드 전환 창 바닥 줄이 없는 꼴(맨 아래가 Use bypass permissions for … 선택지 · 테두리)
@@ -288,12 +294,15 @@ for label, scr, must, never in [
         ('감시: 위쪽 창 글 + 맨 아래 빈 ❯ 입력 줄 · ? for shortcuts → 안 깸', past + inN, '시간 끝', ['[허용 창]']),
         ('감시: 위쪽 창 글 + 계획 모드 입력 칸(⏸) → 안 깸', past + inP, '시간 끝', ['[허용 창]']),
         ('감시: 위쪽에 신뢰 창 글귀 + 맨 아래 입력 칸 → 안 깸(10분 뒤 한 번 깨움도 없음)', ['⏺ 설명: Yes, I trust this folder 와 No, exit 줄이 있어요', ''] + inB, '시간 끝', ['[허용 창]', '[신뢰']),
-        ('감시: 권한 창 바닥 줄 없음 → 깸', permN, '[허용 창] 2분 넘게 남음', ['--trust']),
+        ('감시: 2.1.345 권한 창 실화면(❯ 1. Yes · 2. No · 소문자 바닥 줄) → 깸', permN, '[허용 창] 2분 넘게 남음', ['--trust']),
+        ('감시: 권한 창 바닥 줄이 아예 없는 꼴 → 깸', permNF, '[허용 창] 2분 넘게 남음', ['--trust']),
+        ('감시: 2.1.345 실화면 바닥 줄만 남은 꼴(창 머리 · ❯ 1. Yes 가 화면 위로 밀림) → 깸', [' Do you want to', '   2. No', FOOT345], '[허용 창]', ['--trust']),
         ('감시: 편집 창 선택지의 (shift+tab) 은 입력 칸 꼬리가 아님 → 깸', editN, '[허용 창] 2분 넘게 남음', ['--trust']),
         ('감시: 모드 전환 창(Use bypass permissions for …, 바닥 줄 없음) → 깸', modeN, '[모드 전환 창]', ['--trust', '[허용 창]']),
         ('감시: 모드 전환 창 바닥 줄에 shift+tab to cycle 가 있어도 → 깸', mB, '[모드 전환 창]', ['--trust', '[허용 창]']),
         ('감시(윈도우 CRLF · > 입력 줄): 위쪽 창 글 + 맨 아래 입력 칸 → 안 깸', crlf(winP(past + inN)), '시간 끝', ['[허용 창]']),
-        ('감시(윈도우 CRLF · > 선택 줄): 권한 창 바닥 줄 없음 → 깸', crlf(winP(permN)), '[허용 창] 2분 넘게 남음', ['--trust']),
+        ('감시(윈도우 CRLF · > 선택 줄): 2.1.345 권한 창 실화면 꼴 → 깸', crlf(winP(permN)), '[허용 창] 2분 넘게 남음', ['--trust']),
+        ('감시(윈도우 CRLF · > 선택 줄): 권한 창 바닥 줄이 아예 없는 꼴 → 깸', crlf(winP(permNF)), '[허용 창] 2분 넘게 남음', ['--trust']),
         ('감시(윈도우 CRLF): 모드 전환 창 → 깸', crlf(mB), '[모드 전환 창]', ['--trust', '[허용 창]'])]:
     o, snd = watch(scr)
     good = must in o and not any(x in o for x in never) and snd == []
@@ -308,7 +317,12 @@ for label, scr, drawn, must, never in [
 ai = [(mod.at_input(past + inB), True), (mod.at_input(crlf(winP(past + inN))), True), (mod.at_input(permN), False), (mod.at_input(editN), False),
       (mod.at_input(mB), False), (mod.at_input(modeN), False), (mod.at_input([]), False), (mod.at_input(None), False), (mod.at_input(inB + ['', '', '']), True),
       (mod.at_input(past + live2), True), (mod.at_input(past + live5), True), (mod.at_input(past + draft), True), (mod.at_input(past + slash), True),
-      (mod.at_input(automN), False), (mod.at_input(crlf(winP(automN))), False), (mod.at_input(draft[:2]), False)]
+      (mod.at_input(automN), False), (mod.at_input(crlf(winP(automN))), False), (mod.at_input(draft[:2]), False), (mod.at_input(permNF), False)]
+# 2.1.345 바닥 줄은 대소문자 없이 창 바닥 줄 · 허용 창 글귀로 봄, 세션이 일하는 줄(esc to interrupt)은 바닥 줄이 아님
+fp = [(bool(mod.FOOTER.search(FOOT345)), True), (bool(mod.PROMPT.search(FOOT345)), True), (bool(mod.FOOTER.search('✻ Working… (esc to interrupt)')), False),
+      (bool(mod.FOOTER.search('  ⏵⏵ bypass permissions on · esc to interrupt')), False), (bool(mod.PROMPT.search('ctrl+x r 로 신고')), False)]
+good = all(a == b for a, b in fp)
+lim.append(good); print('통과' if good else '실패', '2.1.345 바닥 줄 판정(FOOTER · PROMPT) 다섯', '|', [a for a, b in fp])
 good = all(a == b for a, b in ai)
 lim.append(good); print('통과' if good else '실패', f'at_input 판정 {len(ai)}', '|', [a for a, b in ai])
 ok += sum(lim); cases += [None] * len(lim)
