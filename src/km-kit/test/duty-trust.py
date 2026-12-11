@@ -126,7 +126,7 @@ for label, scr, want, wsent in [('적지 않은 탭의 bypass 창은 안 보냄'
     lim.append(good); print('통과' if good else '실패', label, '|', got, sent)
 # 감시 루프: 모드 창은 2분 넘게 남으면 그 창 글로만 깨우고 일반 허용 창 길([허용 창])로 넘기지 않음. 글은 그 탭에 아무것도 보내지 않음
 import io, contextlib
-def watch(scr):
+def watch(scr, drawn=None):   # drawn: 그려진 화면(--screen) 읽기가 기본 읽기(stream)와 다를 때
     try:
         os.remove(mod.PROMPT_STATE)   # 앞 시험의 2분 시계(상태 파일)가 남지 않게
     except OSError:
@@ -141,7 +141,8 @@ def watch(scr):
         if a[:2] == ('terminal', 'list'):
             return json.dumps({'result': {'terminals': [{'handle': 'term_w', 'tabId': 't1', 'leafId': 'l1'}]}})
         if a[:2] == ('terminal', 'read'):
-            return json.dumps({'result': {'terminal': {'source': 'screen', 'tail': (scr() if callable(scr) else scr) + ['──────── 작업 세션 ─']}}})
+            v = drawn if drawn is not None and '--screen' in a else scr
+            return json.dumps({'result': {'terminal': {'source': 'screen', 'tail': (v() if callable(v) else v) + ['──────── 작업 세션 ─']}}})
         if a[:2] == ('terminal', 'send'):
             snd.append(a)
         return ''
@@ -268,7 +269,21 @@ editN = ['⏺ Write(notes.md)', '', ' Do you want to create notes.md?', ' ❯ 1.
 modeN = [x for x in mB if 'to navigate' not in x]   # 모드 전환 창 바닥 줄이 없는 꼴(맨 아래가 Use bypass permissions for … 선택지 · 테두리)
 crlf = lambda ls: [x + '\r' for x in ls]
 winP = lambda ls: [x.replace('❯', '>') for x in ls]
+# 실측 쉬는 화면 꼴(키트 slack-conductor 시험의 screens.json live-2 · live-5): 빈 ❯ 입력 줄 아래 모드 줄, 그 아래에 /rc · 백그라운드 작업 · 업데이트 알림 줄
+NAMEL, RULE = '─' * 40 + ' 세션 - main ─', '─' * 60
+live2 = [NAMEL, '❯', RULE, '  ⏵⏵ bypass permissions on · 4 shells · ⧉ page · ↓ to manage       2% until auto-compact', '                  /rc',
+         '  ⏺ main', '  ◯ general-purpose  waiting on 1 shell · since 3:17 AM']
+live5 = [NAMEL, '❯', RULE, '  ⏵⏵ bypass permissions on (shift+tab to cycle) · ⧉ page', '            ✔ Update installed · Restart to update',
+         '            new task? /clear to save 200k tokens', '                  /rc']
+draft = [NAMEL, '❯ 이따 볼 것', RULE, '  ⏵⏵ bypass permissions on (shift+tab to cycle)', '                  /rc', '  ⏺ main']
+slash = [NAMEL, '❯ /re', RULE, '  /remote-control     Connect this terminal for remote-control sessions', '  /release-notes      View release notes']
+automN = ['  Make auto mode your default permission mode?', '  Auto mode lets Claude handle permission prompts automatically.',
+          '  ❯ Yes, set auto mode as my default permission mode', '    No, keep bypass permissions']
 for label, scr, must, never in [
+        ('감시: 위쪽 창 글 + 쉬는 화면 live-2 꼴(모드 줄 아래 /rc · 백그라운드 줄) → 안 깸', past + live2, '시간 끝', ['[허용 창]']),
+        ('감시: 위쪽 창 글 + 쉬는 화면 live-5 꼴(모드 줄 아래 업데이트 · /clear 줄) → 안 깸', past + live5, '시간 끝', ['[허용 창]']),
+        ('감시: 위쪽 창 글 + 입력 칸 초안 글(아래 모드 줄 · 백그라운드 줄) → 안 깸', past + draft, '시간 끝', ['[허용 창]']),
+        ('감시: 위쪽 창 글 + 슬래시 명령 목록 → 안 깸', past + slash, '시간 끝', ['[허용 창]']),
         ('감시: 위쪽 대화 글에 ❯ 1. Yes 가 있고 맨 아래가 입력 칸(⏵⏵ bypass permissions on) → 안 깸', past + inB, '시간 끝', ['[허용 창]']),
         ('감시: 위쪽 창 글 + 맨 아래 빈 ❯ 입력 줄 · ? for shortcuts → 안 깸', past + inN, '시간 끝', ['[허용 창]']),
         ('감시: 위쪽 창 글 + 계획 모드 입력 칸(⏸) → 안 깸', past + inP, '시간 끝', ['[허용 창]']),
@@ -283,10 +298,19 @@ for label, scr, must, never in [
     o, snd = watch(scr)
     good = must in o and not any(x in o for x in never) and snd == []
     lim.append(good); print('통과' if good else '실패', label, '|', o.strip().split('\n')[-1][:90], snd)
+# 입력 칸 판정은 그려진 화면(--screen)으로만: 기본 읽기(stream)는 다시 그린 줄이 겹쳐 끝줄을 믿을 수 없다(키트 작업 끝 검토)
+for label, scr, drawn, must, never in [
+        ('감시: 기본 읽기 끝은 옛 입력 칸 꼬리인데 그려진 화면은 권한 창 → 깸', past + inB, permN, '[허용 창] 2분 넘게 남음', ['--trust']),
+        ('감시: 기본 읽기는 창처럼 보여도 그려진 화면이 입력 칸 → 안 깸', permN, past + inB, '시간 끝', ['[허용 창]'])]:
+    o, snd = watch(scr, drawn)
+    good = must in o and not any(x in o for x in never) and snd == []
+    lim.append(good); print('통과' if good else '실패', label, '|', o.strip().split('\n')[-1][:90], snd)
 ai = [(mod.at_input(past + inB), True), (mod.at_input(crlf(winP(past + inN))), True), (mod.at_input(permN), False), (mod.at_input(editN), False),
-      (mod.at_input(mB), False), (mod.at_input(modeN), False), (mod.at_input([]), False), (mod.at_input(None), False), (mod.at_input(inB + ['', '', '']), True)]
+      (mod.at_input(mB), False), (mod.at_input(modeN), False), (mod.at_input([]), False), (mod.at_input(None), False), (mod.at_input(inB + ['', '', '']), True),
+      (mod.at_input(past + live2), True), (mod.at_input(past + live5), True), (mod.at_input(past + draft), True), (mod.at_input(past + slash), True),
+      (mod.at_input(automN), False), (mod.at_input(crlf(winP(automN))), False), (mod.at_input(draft[:2]), False)]
 good = all(a == b for a, b in ai)
-lim.append(good); print('통과' if good else '실패', 'at_input 판정 아홉', '|', [a for a, b in ai])
+lim.append(good); print('통과' if good else '실패', f'at_input 판정 {len(ai)}', '|', [a for a, b in ai])
 ok += sum(lim); cases += [None] * len(lim)
 mod.opened_record(OPEN_OUT); os.chmod(mod.OPENED, 0o644); mod.opened_record(OPEN_OUT)   # 앞서 644 로 있던 파일도 600 으로
 st = os.stat(mod.OPENED).st_mode & 0o777
