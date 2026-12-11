@@ -255,6 +255,38 @@ for label, scr, must, never in [
         must = must.replace('KEY', mod.occ_key(rec) if rec else '기록 없음')
     good = must in o and not any(x in o for x in never) and snd == []
     lim.append(good); print('통과' if good else '실패', label, '|', o.strip().split('\n')[-1][:90], snd)
+# 감시: 맨 아래 3줄이 입력 칸 꼬리면 위쪽 글귀(지시 글 · 지난 창 글 · diff)로 깨지 않음, 창이 입력 칸을 가리면 깸(12-11).
+#   윈도우(Orca 윈도우판의 Claude Code)도 맨 아래 꼴이 같은지: 줄 끝 \r(CRLF) · 입력 줄 > · 선택 줄 > 1.(유니코드 못 쓰는 터미널의 대체 글자)로 같은 판정
+past = ['⏺ 지휘자 지시: 창이 뜨면 아래처럼 보여요', '  Do you want to proceed?', '  ❯ 1. Yes', '    2. No', '']
+inB = ['╭────────────────╮', '│ >              │', '╰────────────────╯', '  ⏵⏵ bypass permissions on (shift+tab to cycle)']
+inN = ['────────────────', '❯ ', '────────────────', '  ? for shortcuts']
+inP = ['╭────────────────╮', '│ >              │', '╰────────────────╯', '  ⏸ plan mode on (shift+tab to cycle)']
+permN = ['⏺ Bash(npm test)', '', ' Bash command', '   npm test', '   Run tests', ' Do you want to proceed?', ' ❯ 1. Yes',
+         "   2. Yes, and don't ask again for npm test commands in /work/proj", '   3. No, and tell Claude what to do differently (esc)']
+editN = ['⏺ Write(notes.md)', '', ' Do you want to create notes.md?', ' ❯ 1. Yes', '   2. Yes, allow all edits during this session (shift+tab)',
+         '   3. No, and tell Claude what to do differently (esc)']
+modeN = [x for x in mB if 'to navigate' not in x]   # 모드 전환 창 바닥 줄이 없는 꼴(맨 아래가 Use bypass permissions for … 선택지 · 테두리)
+crlf = lambda ls: [x + '\r' for x in ls]
+winP = lambda ls: [x.replace('❯', '>') for x in ls]
+for label, scr, must, never in [
+        ('감시: 위쪽 대화 글에 ❯ 1. Yes 가 있고 맨 아래가 입력 칸(⏵⏵ bypass permissions on) → 안 깸', past + inB, '시간 끝', ['[허용 창]']),
+        ('감시: 위쪽 창 글 + 맨 아래 빈 ❯ 입력 줄 · ? for shortcuts → 안 깸', past + inN, '시간 끝', ['[허용 창]']),
+        ('감시: 위쪽 창 글 + 계획 모드 입력 칸(⏸) → 안 깸', past + inP, '시간 끝', ['[허용 창]']),
+        ('감시: 위쪽에 신뢰 창 글귀 + 맨 아래 입력 칸 → 안 깸(10분 뒤 한 번 깨움도 없음)', ['⏺ 설명: Yes, I trust this folder 와 No, exit 줄이 있어요', ''] + inB, '시간 끝', ['[허용 창]', '[신뢰']),
+        ('감시: 권한 창 바닥 줄 없음 → 깸', permN, '[허용 창] 2분 넘게 남음', ['--trust']),
+        ('감시: 편집 창 선택지의 (shift+tab) 은 입력 칸 꼬리가 아님 → 깸', editN, '[허용 창] 2분 넘게 남음', ['--trust']),
+        ('감시: 모드 전환 창(Use bypass permissions for …, 바닥 줄 없음) → 깸', modeN, '[모드 전환 창]', ['--trust', '[허용 창]']),
+        ('감시: 모드 전환 창 바닥 줄에 shift+tab to cycle 가 있어도 → 깸', mB, '[모드 전환 창]', ['--trust', '[허용 창]']),
+        ('감시(윈도우 CRLF · > 입력 줄): 위쪽 창 글 + 맨 아래 입력 칸 → 안 깸', crlf(winP(past + inN)), '시간 끝', ['[허용 창]']),
+        ('감시(윈도우 CRLF · > 선택 줄): 권한 창 바닥 줄 없음 → 깸', crlf(winP(permN)), '[허용 창] 2분 넘게 남음', ['--trust']),
+        ('감시(윈도우 CRLF): 모드 전환 창 → 깸', crlf(mB), '[모드 전환 창]', ['--trust', '[허용 창]'])]:
+    o, snd = watch(scr)
+    good = must in o and not any(x in o for x in never) and snd == []
+    lim.append(good); print('통과' if good else '실패', label, '|', o.strip().split('\n')[-1][:90], snd)
+ai = [(mod.at_input(past + inB), True), (mod.at_input(crlf(winP(past + inN))), True), (mod.at_input(permN), False), (mod.at_input(editN), False),
+      (mod.at_input(mB), False), (mod.at_input(modeN), False), (mod.at_input([]), False), (mod.at_input(None), False), (mod.at_input(inB + ['', '', '']), True)]
+good = all(a == b for a, b in ai)
+lim.append(good); print('통과' if good else '실패', 'at_input 판정 아홉', '|', [a for a, b in ai])
 ok += sum(lim); cases += [None] * len(lim)
 mod.opened_record(OPEN_OUT); os.chmod(mod.OPENED, 0o644); mod.opened_record(OPEN_OUT)   # 앞서 644 로 있던 파일도 600 으로
 st = os.stat(mod.OPENED).st_mode & 0o777
