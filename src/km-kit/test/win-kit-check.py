@@ -204,6 +204,15 @@ for i in range(9):
         break
 check('3 훅 동작', '하위 에이전트 시간당 8번 뒤 9번째 막음', blocked == 8, '막힌 차례 ' + str(blocked) + ' ' + tail(e, 80))
 
+# 파비콘 지키기(수정 36): 등록 꼴(Bash|PowerShell, PreToolUse · PostToolUse)과, 등록 명령 그대로 Git Bash 로 new-app 알림
+freg = {ev: [h['command'] for m in (st.get('hooks') or {}).get(ev, []) for h in m.get('hooks', []) if 'favicon-guard' in h.get('command', '')] for ev in ('PreToolUse', 'PostToolUse')}
+check('3 훅 동작', '파비콘 지키기 등록(PreToolUse · PostToolUse)', bool(freg['PreToolUse']) and bool(freg['PostToolUse']), '')
+if freg['PostToolUse']:
+    rc, o, e = bash(freg['PostToolUse'][0], inp=sample('PostToolUse', 'Bash', {'command': 'pnpm new-app shop'}))
+    check('3 훅 동작', '파비콘 지키기: new-app 뒤 아이콘 바꾸기 한 줄', 'apps/shop/app/icon.svg' in o, tail(o + e))
+    rc, o, e = bash(freg['PreToolUse'][0], inp=sample('PreToolUse', 'Bash', {'command': 'git commit -m "git push 전에"'}))
+    check('3 훅 동작', '파비콘 지키기: 커밋 글 속 git push 는 그냥 지나감', rc == 0 and not o.strip(), tail(o + e))
+
 # 슬랙 웹 탭 입력 막기(수정 22): 등록 명령 꼴 그대로 Git Bash 로. 상태 파일은 node 의 홈(USERPROFILE) 아래 .claude/hooks/state/chrome-tabs.json
 SPFX = 'mcp__claude-in-chrome__'
 sreg = {ev: [h['command'] for m in (st.get('hooks') or {}).get(ev, []) for h in m.get('hooks', []) if 'slack-type-guard' in h.get('command', '')] for ev in ('PreToolUse', 'PostToolUse')}
@@ -254,6 +263,11 @@ p = os.path.join(K, 'global', 'hooks', 'compact-window.mjs')
 if os.path.isfile(p):
     rc, o, e = run(['node', p, '--selftest'], cwd=os.path.join(K, 'global', 'hooks'), timeout=300)
     selftest_out('compact-window.mjs --selftest', rc, o, e)
+# 파비콘 지키기: 임시 폴더에 묶음 · Vite · CRA 저장소를 만들어 push · PR 판정과 셸 따옴표 · PowerShell 읽기를 봄(가짜 홈 git 설정만)
+p = os.path.join(K, 'global', 'hooks', 'favicon-guard.mjs')
+if os.path.isfile(p):
+    rc, o, e = run(['node', p, '--selftest'], cwd=os.path.join(K, 'global', 'hooks'), timeout=300)
+    selftest_out('favicon-guard.mjs --selftest', rc, o, e)
 # 스킬 adm(사내 업무 도구 화면 글) 검사기 · 훅 시험: 시험 자료를 임시 폴더로 옮겨 돌림(가짜 .git, 범위 파일 없이)
 p = os.path.join(K, 'skills', 'skills', 'adm', 'scripts', 'selftest.py')
 if os.path.isfile(p) and PY:
