@@ -249,6 +249,11 @@ p = os.path.join(K, 'global', 'hooks', 'bg-stop-ok.mjs')
 if os.path.isfile(p):
     rc, o, e = run(['node', p, '--selftest'], cwd=os.path.join(K, 'global', 'hooks'), timeout=120)
     selftest_out('bg-stop-ok.mjs --selftest', rc, o, e)
+# 요약 문턱 훅: 가짜 홈(HOME · USERPROFILE)에 워크트리 · 프로젝트 main · 지휘자를 만들어 돌림. 윈도우에서는 경로 대소문자 시험이 하나 더 돔
+p = os.path.join(K, 'global', 'hooks', 'compact-window.mjs')
+if os.path.isfile(p):
+    rc, o, e = run(['node', p, '--selftest'], cwd=os.path.join(K, 'global', 'hooks'), timeout=300)
+    selftest_out('compact-window.mjs --selftest', rc, o, e)
 # 스킬 adm(사내 업무 도구 화면 글) 검사기 · 훅 시험: 시험 자료를 임시 폴더로 옮겨 돌림(가짜 .git, 범위 파일 없이)
 p = os.path.join(K, 'skills', 'skills', 'adm', 'scripts', 'selftest.py')
 if os.path.isfile(p) and PY:
