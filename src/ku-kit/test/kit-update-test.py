@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""새 판 올리기 시험: 가짜 설치에 사람이 고친 것(커스텀)을 넣고 kit-update.py 를 돌려, 겹친 항목에서만 물음이 나오고
+안 겹친 것은 그냥 들어가는지 숫자로 본다. 맥 · 윈도우 같은 파일로 돈다(윈도우는 GitHub Actions 에서 ci.ps1 이 부름).
+  python3 -B -I tests/kit-update-test.py [<키트 폴더>]     (기본: 이 저장소의 kit/)
+가짜 홈(HOME · USERPROFILE)과 --root 로 임시 폴더 안에서만 쓴다. 끝에 「합계 통과 N · 실패 M」.
+겪는 것: ① 옛 판 폴더가 기준(설치 기록 없는 기존 사용자) ② 답을 넣어 적용 → 설치 기록 → 같은 판을 다시 견주면 물음 0
+  ③ 기록도 옛 판도 없고 키트 기록(해시)만 ④ 기록이 있는 맥에 다음 판 ⑤ 줄 끝을 CRLF 로 바꿔 저장한 파일 ⑥ 진짜 키트 지도로 설치 기록 → 다시 견줌
+"""
+import json, os, shutil, subprocess, sys, tempfile, hashlib
+
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+KIT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(REPO, 'kit')
+TOOL = os.path.join(KIT, 'global', 'kit-update.py')
+T = tempfile.mkdtemp(prefix='kit-update-test-')
+HOME = os.path.join(T, 'home')
+os.makedirs(HOME)
+ENV = dict(os.environ, HOME=HOME, USERPROFILE=HOME, PYTHONIOENCODING='utf-8')
+RES = []
+
+
+def check(name, ok, note=''):
+    RES.append(bool(ok))
+    print(('통과' if ok else '실패') + ' | ' + name + (' | ' + str(note) if note else ''), flush=True)
+
+
+def wr(p, data):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, 'wb') as f:
+        f.write(data if isinstance(data, bytes) else data.encode('utf-8'))
+
+
+def rd(p):
+    with open(p, 'rb') as f:
+        return f.read()
+
+
+def run(*args):
+    p = subprocess.run([sys.executable, '-B', '-I', TOOL, *args, '--root', T], capture_output=True, text=True,
+                       encoding='utf-8', errors='replace', env=ENV, stdin=subprocess.DEVNULL)
+    return p.returncode, p.stdout + p.stderr
+
+
+def lines(n, tag='', edits=None):
+    out = []
+    for i in range(1, n + 1):
+        out.append((edits or {}).get(i, 'line %d %s' % (i, tag)))
+    return '\n'.join(out) + '\n'
+
+
+def plan_kinds(path):
+    with open(path, encoding='utf-8') as f:
+        p = json.load(f)
+    by = {}
+    for x in p['files']:
+        by[os.path.basename(x['dest'])] = x
+    return p, by
+
+
+def norm_sha(b):
+    if b.startswith(b'\xef\xbb\xbf'):
+        b = b[3:]
+    return hashlib.sha256(b.replace(b'\r\n', b'\n')).hexdigest()
+
+
+# ── 가짜 키트 두 판(옛 · 새) ─────────────────────────────────────────────
+OLD = os.path.join(T, 'kit-old')
+NEW = os.path.join(T, 'kit-new')
+MAP = {'entries': [
+    {'item': 'global', 'kit': 'global/hooks/', 'dest': '~/.claude/hooks/'},
+    {'item': 'global', 'kit': 'global/tools/', 'dest': '~/.claude/tools/'},
+    {'item': 'global', 'kit': 'global/CLAUDE.md.template', 'made': 'CLAUDE.md', 'dest': '~/.claude/CLAUDE.md'},
+    {'item': 'conductor', 'kit': 'conductor/.claude/conductor/', 'dest': '$CONDUCTOR/.claude/conductor/', 'optional': ['opt.py']},
+    {'item': 'conductor', 'kit': 'conductor/docs/', 'dest': '$CONDUCTOR/docs/'},
+]}
+BIN_OLD = b'\x00\x01old-binary\x00'
+BIN_NEW = b'\x00\x01new-binary\x00'
+for k, tag in ((OLD, 'v1'), (NEW, 'v2')):
+    v2 = k == NEW
+    wr(os.path.join(k, 'CHANGES.md'), '# 판마다\n\n## 시험 %s (%s)\n' % (tag, '2026-12-05' if v2 else '2026-12-01'))
+    wr(os.path.join(k, 'update-map.json'), json.dumps(MAP))
+    wr(os.path.join(k, 'global/hooks/a.mjs'), lines(20, edits={2: 'kit fix A'} if v2 else None))     # 안 고침 → 새 판
+    wr(os.path.join(k, 'global/hooks/b.mjs'), lines(20, edits={2: 'kit fix B'} if v2 else None))     # 다른 곳 고침 → 합침
+    wr(os.path.join(k, 'global/hooks/c.mjs'), lines(20, edits={2: 'kit fix C'} if v2 else None))     # 같은 곳 고침 → 물음
+    wr(os.path.join(k, 'global/hooks/c2.mjs'), lines(20, edits={5: 'kit fix C2'} if v2 else None))   # 같은 곳 고침 → 물음
+    wr(os.path.join(k, 'global/hooks/l.bin'), BIN_NEW if v2 else BIN_OLD)                            # 이진 고침 → 물음
+    wr(os.path.join(k, 'global/tools/d.py'), lines(10))                                              # 키트 안 바뀜, 사람 고침 → 그대로
+    wr(os.path.join(k, 'global/tools/e.py'), lines(10, 'e'))                                         # 둘 다 안 바뀜
+    wr(os.path.join(k, 'conductor/.claude/conductor/x.py'), lines(8, edits={1: 'kit fix X'} if v2 else None))  # 사람이 지움
+    wr(os.path.join(k, 'conductor/.claude/conductor/opt.py'), lines(5, 'opt'))                       # 선택 파일, 안 깖
+    wr(os.path.join(k, 'conductor/docs/j.md'), lines(12, edits={3: 'kit fix J'} if v2 else None))    # 사람이 CRLF 로만 저장
+    wr(os.path.join(k, 'global/CLAUDE.md.template'), 'template ' + tag + '\n')
+    if v2:
+        wr(os.path.join(k, 'global/tools/f.py'), lines(4, 'f'))                                      # 새 파일
+    else:
+        wr(os.path.join(k, 'global/hooks/m.mjs'), lines(3, 'm'))                                     # 새 판에서 빠짐
+# 채워 만드는 파일(전역 CLAUDE.md): 옛 판 · 새 판으로 채운 모습
+MADE_OLD, MADE_NEW = os.path.join(T, 'made-old'), os.path.join(T, 'made-new')
+wr(os.path.join(MADE_OLD, 'CLAUDE.md'), lines(30, 'rule'))
+wr(os.path.join(MADE_NEW, 'CLAUDE.md'), lines(30, 'rule', edits={28: 'new kit rule 28'}))
+
+# ── 옛 판을 가짜 홈에 깔고 사람이 고친다 ─────────────────────────────────
+CL = os.path.join(HOME, '.claude')
+COND = os.path.join(HOME, 'orca', 'projects', 'my-agents')
+for rel in ('a.mjs', 'b.mjs', 'c.mjs', 'c2.mjs', 'l.bin', 'm.mjs'):
+    wr(os.path.join(CL, 'hooks', rel), rd(os.path.join(OLD, 'global/hooks', rel)))
+for rel in ('d.py', 'e.py'):
+    wr(os.path.join(CL, 'tools', rel), rd(os.path.join(OLD, 'global/tools', rel)))
+wr(os.path.join(COND, '.claude/conductor/x.py'), rd(os.path.join(OLD, 'conductor/.claude/conductor/x.py')))
+wr(os.path.join(COND, 'docs/j.md'), rd(os.path.join(OLD, 'conductor/docs/j.md')))
+wr(os.path.join(CL, 'CLAUDE.md'), rd(os.path.join(MADE_OLD, 'CLAUDE.md')))
+# 사람이 고친 것
+wr(os.path.join(CL, 'hooks/b.mjs'), lines(20, edits={15: 'my edit B'}))
+wr(os.path.join(CL, 'hooks/c.mjs'), lines(20, edits={2: 'my edit C'}))
+wr(os.path.join(CL, 'hooks/c2.mjs'), lines(20, edits={5: 'my edit C2', 6: 'my edit C2b'}))
+wr(os.path.join(CL, 'hooks/l.bin'), b'\x00\x01my-binary\x00')
+wr(os.path.join(CL, 'tools/d.py'), lines(10, edits={4: 'my edit D'}))
+os.remove(os.path.join(COND, '.claude/conductor/x.py'))
+wr(os.path.join(COND, 'docs/j.md'), rd(os.path.join(OLD, 'conductor/docs/j.md')).replace(b'\n', b'\r\n'))
+wr(os.path.join(CL, 'CLAUDE.md'), lines(30, 'rule', edits={3: 'my rule 3'}))
+SNAP_CUSTOM = {p: rd(p) for p in (os.path.join(CL, 'hooks/b.mjs'), os.path.join(CL, 'hooks/c.mjs'), os.path.join(CL, 'tools/d.py'), os.path.join(CL, 'CLAUDE.md'))}
+VAR = ['--var', 'CONDUCTOR=' + COND]
+REC = os.path.join(HOME, '.conductor-kit', 'installed.json')
+
+# ① 옛 판 폴더가 기준(기록 없음)
+P1 = os.path.join(T, 'plan1.json')
+rc, o = run('plan', '--kit', NEW, '--old', OLD, '--made-new', MADE_NEW, '--made-base', MADE_OLD, '--out', P1, *VAR)
+check('① plan 이 돎(옛 판 폴더가 기준)', rc == 0, o.strip().splitlines()[0] if o.strip() else o)
+p1, by = plan_kinds(P1)
+want = {'a.mjs': 'update', 'b.mjs': 'merge', 'c.mjs': 'ask', 'c2.mjs': 'ask', 'l.bin': 'ask', 'd.py': 'keep', 'e.py': 'same',
+        'f.py': 'new', 'x.py': 'absent', 'opt.py': 'absent', 'j.md': 'update', 'CLAUDE.md': 'merge', 'm.mjs': 'gone'}
+bad = {k: by.get(k, {}).get('kind') for k, v in want.items() if by.get(k, {}).get('kind') != v}
+check('① 파일마다 가르기가 맞음(13개)', not bad, bad or '')
+asks = sorted(k for k, x in by.items() if x['kind'] == 'ask')
+check('① 겹친 것만 물음: 같은 곳을 고친 둘 · 이진 하나(3개)', asks == ['c.mjs', 'c2.mjs', 'l.bin'], asks)
+auto = sorted(k for k, x in by.items() if x['kind'] in ('new', 'update', 'history', 'merge'))
+check('① 안 겹친 것은 묻지 않고 넣을 것으로(5개: 안 고침 2 · 합침 2 · 새 파일 1)', auto == ['CLAUDE.md', 'a.mjs', 'b.mjs', 'f.py', 'j.md'], auto)
+check('① 물음 까닭 · 추천: 겹침은 합치기, 이진은 그대로 두기', by['c.mjs'].get('why') == 'conflict' and by['c.mjs'].get('rec') == 'merge'
+      and by['l.bin'].get('why') == 'binary' and by['l.bin'].get('rec') == 'keep', (by['c.mjs'].get('why'), by['l.bin'].get('why')))
+check('① plan 은 아무것도 쓰지 않음(고친 파일 그대로)', all(rd(p) == b for p, b in SNAP_CUSTOM.items()) and not os.path.exists(REC))
+rc, o = run('show', P1)
+check('① show 가 물을 것 3개와 추천을 보임', rc == 0 and '물을 것 3개' in o and '추천 합치기' in o, o.count('\n'))
+
+# 답: c 는 합치기(Claude 가 쓴 파일), c2 는 그대로, l 은 새 것으로
+MC = os.path.join(T, 'merged-c.mjs')
+wr(MC, lines(20, edits={2: 'kit fix C + my edit C'}))
+ANS = os.path.join(T, 'answers.json')
+wr(ANS, json.dumps({os.path.join(CL, 'hooks', 'c.mjs'): 'merge:' + MC, os.path.join(CL, 'hooks', 'c2.mjs'): 'keep',
+                    os.path.join(CL, 'hooks', 'l.bin'): 'new'}))
+BK = os.path.join(T, 'backup1')
+rc, o = run('apply', P1, '--backup', BK, '--answers', ANS)
+check('② apply 가 돎', rc == 0, o.strip().splitlines()[0] if o.strip() else o)
+b = rd(os.path.join(CL, 'hooks/b.mjs')).decode()
+check('② 합침: 사람 줄과 키트 줄이 둘 다 있음(b.mjs)', 'my edit B' in b and 'kit fix B' in b)
+cm = rd(os.path.join(CL, 'CLAUDE.md')).decode()
+check('② 채워 만든 파일도 합침: 사람 규칙 줄 + 새 판 규칙 줄(CLAUDE.md)', 'my rule 3' in cm and 'new kit rule 28' in cm)
+check('② 안 고친 파일은 새 판과 같아짐(a.mjs)', rd(os.path.join(CL, 'hooks/a.mjs')) == rd(os.path.join(NEW, 'global/hooks/a.mjs')))
+check('② CRLF 로만 저장한 파일은 안 고친 것으로 보고 새 판으로(j.md)', rd(os.path.join(COND, 'docs/j.md')) == rd(os.path.join(NEW, 'conductor/docs/j.md')))
+check('② 새 파일이 들어옴(f.py), 선택 파일 · 지운 파일은 안 들어옴(opt.py · x.py)', os.path.isfile(os.path.join(CL, 'tools/f.py'))
+      and not os.path.exists(os.path.join(COND, '.claude/conductor/opt.py')) and not os.path.exists(os.path.join(COND, '.claude/conductor/x.py')))
+check('② 키트가 안 바꾼 고친 파일은 그대로(d.py)', rd(os.path.join(CL, 'tools/d.py')) == SNAP_CUSTOM[os.path.join(CL, 'tools/d.py')])
+check('② 답대로: 합치기는 Claude 가 쓴 글, 그대로 두기는 사람 것, 새 것으로는 새 판', rd(os.path.join(CL, 'hooks/c.mjs')) == rd(MC)
+      and b'my edit C2' in rd(os.path.join(CL, 'hooks/c2.mjs')) and rd(os.path.join(CL, 'hooks/l.bin')) == BIN_NEW)
+check('② 새 판에서 빠진 파일은 지우지 않음(m.mjs)', os.path.isfile(os.path.join(CL, 'hooks/m.mjs')))
+bkb = os.path.join(BK, 'files', 'home', '.claude', 'hooks', 'b.mjs')
+check('② 바꾸기 전 파일이 백업에 그대로(b.mjs · c.mjs · CLAUDE.md)', os.path.isfile(bkb) and rd(bkb) == SNAP_CUSTOM[os.path.join(CL, 'hooks/b.mjs')]
+      and rd(os.path.join(BK, 'files', 'home', '.claude', 'CLAUDE.md')) == SNAP_CUSTOM[os.path.join(CL, 'CLAUDE.md')])
+rec = json.load(open(REC, encoding='utf-8'))
+check('② 설치 기록: 판 날짜 · 파일 해시 · 기준 사본', rec.get('date') == '2026-12-05' and len(rec['files']) >= 10
+      and all(os.path.isfile(os.path.join(HOME, '.conductor-kit', 'base', e['base'])) for e in rec['files'].values() if e.get('base')),
+      '파일 %d개' % len(rec['files']))
+
+P2 = os.path.join(T, 'plan2.json')
+rc, o = run('plan', '--kit', NEW, '--made-new', MADE_NEW, '--out', P2)
+p2, by2 = plan_kinds(P2)
+asks2 = [k for k, x in by2.items() if x['kind'] == 'ask']
+check('② 같은 판을 다시 견주면 물음 0(기록이 기준, 고른 답이 남음)', rc == 0 and not asks2 and p2['had_record'], asks2 or {k: x['kind'] for k, x in by2.items()})
+check('② 다시 견줘도 넣을 것 0', not [k for k, x in by2.items() if x['kind'] in ('new', 'update', 'history', 'merge')],
+      {k: x['kind'] for k, x in by2.items() if x['kind'] in ('new', 'update', 'history', 'merge')})
+
+# ③ 기록도 옛 판도 없는 기존 사용자: 키트 기록(해시)만
+HOME3 = os.path.join(T, 'home3')
+shutil.copytree(os.path.join(T, 'home'), HOME3, ignore=shutil.ignore_patterns('.conductor-kit'))
+# 옛 판 설치 + 고침 상태로 되돌린다
+for rel in ('a.mjs', 'b.mjs', 'c.mjs', 'l.bin'):   # 바꾸기 전 모습(백업)으로. c2.mjs 는 그대로 두기로 해 고친 채 남아 있음
+    wr(os.path.join(HOME3, '.claude', 'hooks', rel), rd(os.path.join(BK, 'files', 'home', '.claude', 'hooks', rel)))
+wr(os.path.join(HOME3, '.claude', 'CLAUDE.md'), SNAP_CUSTOM[os.path.join(CL, 'CLAUDE.md')])
+wr(os.path.join(HOME3, 'orca/projects/my-agents/docs/j.md'), rd(os.path.join(OLD, 'conductor/docs/j.md')).replace(b'\n', b'\r\n'))
+os.remove(os.path.join(HOME3, '.claude', 'tools', 'f.py'))
+NEW3 = os.path.join(T, 'kit-new3')
+shutil.copytree(NEW, NEW3)
+with open(os.path.join(NEW3, 'kit-history.tsv'), 'w', encoding='utf-8') as f:
+    seen = set()
+    for k, day in ((OLD, '2026-12-01'), (NEW, '2026-12-05')):
+        for d, _, fs in os.walk(k):
+            for n in fs:
+                if n in ('update-map.json', 'CHANGES.md', 'kit-history.tsv'):
+                    continue
+                full = os.path.join(d, n)
+                key = (norm_sha(rd(full)), os.path.relpath(full, k).replace(os.sep, '/'))
+                if key not in seen:
+                    seen.add(key)
+                    f.write('%s\t%s\t%s\n' % (key[0], key[1], day))
+ENV3 = dict(ENV, HOME=HOME3, USERPROFILE=HOME3)
+P3 = os.path.join(T, 'plan3.json')
+p = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', NEW3, '--made-new', MADE_NEW, '--out', P3, '--since', '2026-12-03',
+                    '--var', 'CONDUCTOR=' + os.path.join(HOME3, 'orca/projects/my-agents'), '--root', T],
+                   capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV3, stdin=subprocess.DEVNULL)
+p3, by3 = plan_kinds(P3)
+want3 = {'a.mjs': 'history', 'j.md': 'history', 'd.py': 'keep', 'e.py': 'same', 'f.py': 'new', 'x.py': 'absent',
+         'b.mjs': 'ask', 'c.mjs': 'ask', 'c2.mjs': 'ask', 'l.bin': 'ask', 'CLAUDE.md': 'ask'}
+bad3 = {k: by3.get(k, {}).get('kind') for k, v in want3.items() if by3.get(k, {}).get('kind') != v}
+check('③ 키트 기록 · 깐 날만: 안 고친 옛 판 파일(CRLF 포함)은 새 판으로, 한 번도 안 바뀐 파일의 고침은 그대로, 깐 뒤 생긴 파일만 새로', p.returncode == 0 and not bad3, bad3 or p.stderr[-300:])
+asks3 = sorted(k for k, x in by3.items() if x['kind'] == 'ask')
+check('③ 고친 파일은 기준이 없어 물음(5개, 추천 합치기 · 이진은 그대로 두기)', asks3 == ['CLAUDE.md', 'b.mjs', 'c.mjs', 'c2.mjs', 'l.bin']
+      and by3['b.mjs'].get('why') == 'nobase' and by3['b.mjs'].get('rec') == 'merge', asks3)
+
+p = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', NEW3, '--made-new', MADE_NEW, '--out', P3,
+                    '--var', 'CONDUCTOR=' + os.path.join(HOME3, 'orca/projects/my-agents'), '--root', T],
+                   capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV3, stdin=subprocess.DEVNULL)
+p3b, by3b = plan_kinds(P3)
+check('③ 깐 날을 모르면 없는 파일은 넣는 쪽(x.py · f.py 새 파일), 물음 수는 같음', by3b['x.py']['kind'] == 'new' and by3b['f.py']['kind'] == 'new'
+      and sorted(k for k, x in by3b.items() if x['kind'] == 'ask') == asks3, {k: by3b[k]['kind'] for k in ('x.py', 'f.py')})
+
+# ④ 기록이 있는 맥(①② 뒤)에 다음 판: c.mjs 는 다른 곳, d.py 는 사람이 안 고친 곳을 키트가 바꿈
+NEXT = os.path.join(T, 'kit-next')
+shutil.copytree(NEW, NEXT)
+wr(os.path.join(NEXT, 'CHANGES.md'), '# 판마다\n\n## 시험 v3 (2026-12-10)\n')
+wr(os.path.join(NEXT, 'global/hooks/c.mjs'), lines(20, edits={2: 'kit fix C', 18: 'kit v3 line 18'}))
+wr(os.path.join(NEXT, 'global/tools/d.py'), lines(10, edits={9: 'kit v3 D'}))
+wr(os.path.join(NEXT, 'global/hooks/c2.mjs'), lines(20, edits={5: 'kit fix C2 again'}))
+P4 = os.path.join(T, 'plan4.json')
+rc, o = run('plan', '--kit', NEXT, '--made-new', MADE_NEW, '--out', P4)
+p4, by4 = plan_kinds(P4)
+k4 = {k: by4[k]['kind'] for k in ('c.mjs', 'd.py', 'c2.mjs', 'b.mjs', 'a.mjs')}
+check('④ 기록이 기준: 사람이 합친 c.mjs · 고친 d.py 에 키트의 다른 곳 변경은 합침, 그대로 두기로 한 c2.mjs 의 같은 곳은 다시 물음',
+      k4 == {'c.mjs': 'merge', 'd.py': 'merge', 'c2.mjs': 'ask', 'b.mjs': 'keep', 'a.mjs': 'same'}, k4)
+rc, o = run('apply', P4, '--backup', os.path.join(T, 'backup4'))
+c4 = rd(os.path.join(CL, 'hooks/c.mjs')).decode()
+d4 = rd(os.path.join(CL, 'tools/d.py')).decode()
+check('④ 적용: 사람 줄이 남고 새 줄이 들어옴, 답 없는 물음(c2.mjs)은 그대로', 'kit fix C + my edit C' in c4 and 'kit v3 line 18' in c4
+      and 'my edit D' in d4 and 'kit v3 D' in d4 and b'my edit C2' in rd(os.path.join(CL, 'hooks/c2.mjs')), o.strip().splitlines()[-1] if o.strip() else '')
+P5 = os.path.join(T, 'plan5.json')
+rc, o = run('plan', '--kit', NEXT, '--made-new', MADE_NEW, '--out', P5)
+p5, by5 = plan_kinds(P5)
+check('④ 답 없이 둔 물음은 다음에도 또 물음(c2.mjs 하나)', sorted(k for k, x in by5.items() if x['kind'] == 'ask') == ['c2.mjs'])
+
+# ⑤ 계획 뒤에 파일이 바뀌면 쓰지 않음
+P6 = os.path.join(T, 'plan6.json')
+NEXT2 = os.path.join(T, 'kit-next2')
+shutil.copytree(NEXT, NEXT2)
+wr(os.path.join(NEXT2, 'global/hooks/a.mjs'), lines(20, edits={2: 'kit fix A', 19: 'kit v4 A'}))
+rc, o = run('plan', '--kit', NEXT2, '--made-new', MADE_NEW, '--out', P6)
+wr(os.path.join(CL, 'hooks/a.mjs'), lines(20, edits={2: 'kit fix A', 7: 'edited after plan'}))
+rc, o = run('apply', P6, '--backup', os.path.join(T, 'backup6'))
+check('⑤ 계획 뒤 바뀐 파일은 덮지 않고 「다시 plan」', rc == 1 and '다시 plan' in o and b'edited after plan' in rd(os.path.join(CL, 'hooks/a.mjs')))
+
+# ⑥ 진짜 키트 지도: 지휘자 층을 깐 모습으로 기록 → 다시 견주면 물음 · 넣을 것 0
+HOME6 = os.path.join(T, 'home6')
+COND6 = os.path.join(HOME6, 'proj', 'conductor')
+for sub in ('.claude/conductor', '.claude/hooks', 'docs'):
+    src = os.path.join(KIT, 'conductor', sub.replace('/', os.sep))
+    for d, dirs, fs in os.walk(src):
+        dirs[:] = [x for x in dirs if x != '__pycache__']
+        for n in fs:
+            if n.endswith('.pyc') or n in ('account-switch.py', 'accounts.example.json', 'effort-map.json'):
+                continue
+            full = os.path.join(d, n)
+            wr(os.path.join(COND6, sub, os.path.relpath(full, src)), rd(full))
+ENV6 = dict(ENV, HOME=HOME6, USERPROFILE=HOME6)
+REC6 = os.path.join(HOME6, '.conductor-kit', 'installed.json')
+p = subprocess.run([sys.executable, '-B', '-I', TOOL, 'record', '--kit', KIT, '--var', 'CONDUCTOR=' + COND6, '--only', 'conductor', '--root', T],
+                   capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV6, stdin=subprocess.DEVNULL)
+n6 = len(json.load(open(REC6, encoding='utf-8'))['files']) if os.path.isfile(REC6) else 0
+check('⑥ 진짜 키트 지도로 설치 기록(지휘자 층)', p.returncode == 0 and n6 > 20, '파일 %d개 %s' % (n6, p.stderr[-200:]))
+P7 = os.path.join(T, 'plan7.json')
+p = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', KIT, '--only', 'conductor', '--out', P7, '--root', T],
+                   capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV6, stdin=subprocess.DEVNULL)
+p7, by7 = plan_kinds(P7) if os.path.isfile(P7) else ({'files': []}, {})
+kinds7 = {}
+for x in p7['files']:
+    kinds7[x['kind']] = kinds7.get(x['kind'], 0) + 1
+check('⑥ 기록의 자리 값으로 다시 견주면 모두 같음(물음 0 · 넣을 것 0, 계정 도구 셋은 선택 파일)', p.returncode == 0 and set(kinds7) <= {'same', 'optional'}
+      and kinds7.get('optional', 0) == 3, kinds7)
+wr(os.path.join(COND6, '.claude', 'conductor', 'mem-care.py'), rd(os.path.join(COND6, '.claude', 'conductor', 'mem-care.py')).replace(b'\n', b'\r\n'))
+p = subprocess.run([sys.executable, '-B', '-I', TOOL, 'plan', '--kit', KIT, '--only', 'conductor', '--out', P7, '--root', T],
+                   capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV6, stdin=subprocess.DEVNULL)
+p7, by7 = plan_kinds(P7)
+check('⑥ 윈도우 편집기가 줄 끝만 CRLF 로 바꾼 파일은 「이미 같음」(물음 없음)', by7.get('mem-care.py', {}).get('kind') == 'same', by7.get('mem-care.py', {}).get('kind'))
+
+ok = sum(RES)
+print('합계 통과 %d · 실패 %d' % (ok, len(RES) - ok))
+shutil.rmtree(T, ignore_errors=True)
+sys.exit(0 if ok == len(RES) else 1)

@@ -1,0 +1,8 @@
+state/
+reports/
+.env*
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
+__pycache__/
+node_modules/
+config.json

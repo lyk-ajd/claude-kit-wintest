@@ -1,0 +1,13 @@
+{
+  "ownerUserId": "UXXXXXXXXXX",
+  "team": "T0000000000",
+  "channel": "CXXXXXXXXXX",
+  "conductor": {
+    "worktree": "",
+    "title": ""
+  },
+  "recordTtlMin": 60,
+  "waitNoteMin": 10,
+  "giveUpHours": 24,
+  "rotateMin": 120
+}
