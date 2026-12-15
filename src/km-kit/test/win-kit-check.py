@@ -328,6 +328,11 @@ p = os.path.join(K, 'conductor', '.claude', 'conductor', 'lib', 'test_acct_gate.
 if os.path.isfile(p) and PY:
     rc, o, e = run([shutil.which(PY) or PY, '-B', '-I', p], timeout=120)
     selftest_out('test_acct_gate.py', rc, o, e)
+# 지휘자 층 규칙 점검의 워크트리 판정(하위 에이전트 · 스크래치패드 워크트리 빼기)을 윈도우 git 이 적는 경로로
+p = os.path.join(K, 'conductor', '.claude', 'conductor', 'lib', 'test_rules_wt.py')
+if os.path.isfile(p) and PY:
+    rc, o, e = run([shutil.which(PY) or PY, '-B', '-I', p], timeout=120)
+    selftest_out('test_rules_wt.py', rc, o, e)
 
 # ── 4b. 「받았다 한 줄」 훅(18번 묶음 4절 6번이 지휘자 프로젝트에 깖): 키트 명령으로 놓고, 합친 줄을 Git Bash 로 ──
 ACK = os.path.join(K, 'conductor', '.claude', 'hooks', 'conductor-slack-ack.mjs')
