@@ -510,7 +510,7 @@ else:
 # ── 7. 전역 훅 · 도구가 윈도우 Orca 자리(가짜 orca.exe)를 실제로 부르나 ─────────────────
 # orca-title(제목 맞추기) · claude-home(계정 폴더) · net-resume(끊긴 턴 이어 가기)를 가짜 %LOCALAPPDATA%\Programs\orca\resources\bin\orca.exe 로 끝까지 돌린다.
 # net-resume 은 가짜 claude.exe 가 훅을 자식으로 불러, 윈도우 프로세스 표에서 대화 세션(claude, -p 아님)을 알아보는지까지 본다.
-FAKE_ORCA7 = r"""import json, os, subprocess, sys
+FAKE_ORCA7 = r"""import json, os, subprocess, sys, time
 def _out():
     try:
         sys.stdout.reconfigure(encoding='utf-8')
@@ -534,6 +534,8 @@ def orca():
 def claude():
     r = subprocess.run([os.environ['FAKE_NODE'], os.environ['FAKE_HOOK']], input=os.environ.get('FAKE_HOOK_INPUT', '{}').encode('utf-8'), capture_output=True)
     sys.stdout.write(r.stdout.decode('utf-8', 'replace'))
+    sys.stdout.flush()
+    time.sleep(float(os.environ.get('FAKE_CLAUDE_STAY') or 0))   # 진짜 claude 처럼 훅 뒤에도 떠 있음(net-resume 은 보내기 앞에 claude 가 살아 있는지 봄)
     sys.exit(r.returncode)
 """
 NODE7 = shutil.which('node')
@@ -593,17 +595,17 @@ else:
         except OSError:
             return ''
 
-    def stopfail(sid, args):
+    def stopfail(sid, args, stay='0'):
         inp = json.dumps({'hook_event_name': 'StopFailure', 'session_id': sid, 'transcript_path': tr, 'error': 'server_error',
                           'last_assistant_message': 'API Error: Connection lost mid-response. The response above may be incomplete.'})
         E = dict(E7, ORCA_TERMINAL_HANDLE='term-7', FAKE_HOOK=hk('net-resume.mjs'), FAKE_HOOK_INPUT=inp,
-                 NET_RESUME_PROBE_URL='https://github.com', NET_RESUME_POLL_MS='300')
+                 NET_RESUME_PROBE_URL='https://github.com', NET_RESUME_POLL_MS='300', FAKE_CLAUDE_STAY=stay)
         return run7([os.path.join(CB7, 'claude.exe')] + args, E)
 
     rc, o, e = stopfail('win7print', ['-p', 'x'])
     lg = nread()
     check('7 전역 Orca', 'net-resume: claude -p 가 부른 훅은 건너뜀', 'win7prin 건너뜀: 대화 세션이 아님' in lg, tail(lg + o + e, 200))
-    rc, o, e = stopfail('win7chat', ['--dangerously-skip-permissions'])
+    rc, o, e = stopfail('win7chat', ['--dangerously-skip-permissions'], stay='20')
     sent = False
     for _ in range(60):
         lg = nread()
@@ -613,6 +615,21 @@ else:
         time.sleep(1)
     check('7 전역 Orca', 'net-resume: 대화 세션을 알아보고 연결 확인 뒤 가짜 orca.exe 로 이어 가기를 보냄',
           sent and olog().count('terminal send --terminal term-7') == 2, tail(lg, 220) + ' / 부른 것: ' + tail(olog(), 160))
+    # 보내기 앞에 그 claude 가 끝났으면(탭을 닫음 · 다시 시작) 보내지 않음. 상태 파일에는 기다리던 감시 번호가 남아 있는데
+    # 그 번호를 다른 프로그램(이 시험 프로세스)이 쓰는 경우를 같이 본다(컴퓨터를 꺼 남은 표시: 「이미 기다리는 중」으로 빠지면 안 됨)
+    st7 = os.path.join(C, 'hooks', 'state', 'net-resume')
+    os.makedirs(st7, exist_ok=True)
+    json.dump({'resumes': [], 'watcher': os.getpid()}, open(os.path.join(st7, 'win7gone.json'), 'w'))
+    rc, o, e = stopfail('win7gone', ['--dangerously-skip-permissions'])
+    got = ''
+    for _ in range(60):
+        lg = nread()
+        hit = [x for x in lg.splitlines() if 'win7gone ' in x and any(w in x for w in ('이어 가기 보냄', '안 보냄', '보내기 실패', '포기'))]
+        if hit:
+            got = hit[-1]
+            break
+        time.sleep(1)
+    check('7 전역 Orca', 'net-resume: 남은 감시 표시는 걸러 내고, 보내기 앞에 claude 가 끝났으면 안 보냄', '안 보냄: 그 탭의 claude 가 끝남' in got and olog().count('terminal send --terminal term-7') == 2, tail(got or lg, 220))
 
 # ── 8. 전역 해제(명세 묶음 1 · 2 · 3 의 8. 되돌리기, 윈도우는 ~/.Trash 대신 "$B/trash") ─────────
 # 깔기 전 상태: .claude 가 비어 있었음(settings 는 {}). 훅 폴더 · 규칙 파일 · 하위 문서 · 지휘자 설정 · 키트 도구는 원래 없던 것이라 치운다.
@@ -855,6 +872,42 @@ else:
         t, ok = u8(o + e)
         check('11 UTF-8 모드 끔', f'msg-copy.py 빈칸 검사({vn}): 「」 안 예시 · 주소 속 {{고객번호}} · 부탁 「채워 주세요」 · 제목 꺾쇠 · [일시] 머리표는 둠', ok and '고쳐 넣을 자리' not in t and 'Traceback' not in t,
               '끝 ' + str(rc) + ' / ' + tail(t, 120))
+    # 슬랙 문안 첫 줄 호칭(멘션을 걸어 보내니 겹침): 슬랙 받는 곳 넷(쉼표 · 느낌표 · 「님 안녕하세요」 · 인사만 있는 첫 줄 다음 줄)은 막고,
+    # 메일 · 카카오톡 받는 곳과 본문 속 이름 · 「고객님께」는 둔다
+    MDH = os.path.join(D11, '호칭 문안.md')
+    open(MDH, 'w', encoding='utf-8').write('## 시험 채널\n\n홍길동 님, 자료 확인 부탁드립니다.\n\n## 다른 채널\n\n김철수 매니저님! 자료 확인 부탁드립니다.\n\n'
+                                           '## 셋째 채널\n\n홍길동님 안녕하세요.\n\n자료 확인 부탁드립니다.\n\n## 넷째 채널\n\n안녕하세요!\n\n김영희 님, 자료 확인 부탁드립니다.\n\n'
+                                           '## 거래처 메일\n\n홍길동 님,\n\n자료 확인 부탁드립니다.\n\n## 카카오톡\n\n홍길동 고객님, 안내드립니다.\n\n'
+                                           '## 다섯째 채널\n\n자료는 김영희 님께 받았습니다. 고객님께 보낼 안내도 확인 부탁드립니다.\n')
+    for vn, ev in VARS:
+        rc, o, e = run_raw([PYX, os.path.join(C, 'tools', 'msg-copy.py'), MDH, '--check'], env=ev)
+        t, ok = u8(o + e)
+        hit = [n for n in ('시험 채널', '다른 채널', '셋째 채널', '넷째 채널', '거래처 메일', '카카오톡', '다섯째 채널') if f'[{n}] 첫 줄이 호칭' in t]
+        check('11 UTF-8 모드 끔', f'msg-copy.py 호칭 검사({vn}): 슬랙 받는 곳 넷의 첫머리 호칭만 막고 메일 · 카카오톡 · 본문 속 이름은 둠',
+              ok and hit == ['시험 채널', '다른 채널', '셋째 채널', '넷째 채널'] and t.count('첫 줄이 호칭') == 4 and 'Traceback' not in t,
+              '끝 ' + str(rc) + ' · 걸림 ' + ', '.join(hit) + ' / ' + tail(t, 160))
+    # 문안 낱말 검사(adm 낱말표): 지은 말 · AI 말투 이름(꼴 · 늘 · 판 · 정한 타깃)은 막고, 「열어」 · 「늘어」 · 수 낱말 뒤 「가지」 · 「」 인용은 둠.
+    # msg-copy 는 홈(윈도우 USERPROFILE)의 .claude/skills/adm/scripts/check.py 를 읽으므로 가짜 홈에 키트 adm 을 놓고, adm 이 없는 홈이면 건너뛰는지도 본다
+    ADM_SRC11 = os.path.join(K, 'skills', 'skills', 'adm')
+    if os.path.isdir(ADM_SRC11):
+        shutil.copytree(ADM_SRC11, os.path.join(C, 'skills', 'adm'), ignore=shutil.ignore_patterns('__pycache__', 'local'), dirs_exist_ok=True)
+        MDW = os.path.join(D11, '낱말 문안.md')
+        open(MDW, 'w', encoding='utf-8').write('## 시험 채널\n\n보고서 꼴로 정리했습니다.\n\n늘 켜 두는 설정입니다.\n\n이번 판에서 바뀐 점입니다.\n\n- 정한 타깃: 세 곳\n\n'
+                                               '문을 열어 두었습니다. 사용자가 늘어났습니다. 열한 가지 경우를 봤습니다. 「꼴」 대신 「형식」으로 썼습니다. 가입자가 늘고 있습니다. 한두 가지만 부탁드립니다. 회의에 가지 못했습니다. 판(버전) → 버전.\n')
+        NOADM = os.path.join(F, '스킬 없는 홈'); os.makedirs(NOADM, exist_ok=True)
+        for vn, ev in VARS:
+            rc, o, e = run_raw([PYX, os.path.join(C, 'tools', 'msg-copy.py'), MDW, '--check'], env=ev)
+            t, ok = u8(o + e)
+            got = [w for w in ('「꼴로」', '「늘」', '「판에서」', '「정한 타깃」') if w in t]
+            check('11 UTF-8 모드 끔', f'msg-copy.py 낱말 검사({vn}): 꼴 · 늘 · 판 · 정한 타깃 네 줄을 막고 열어 · 늘어 · 늘고 · 열한 가지 · 한두 가지 · 가지 못했습니다 · 「」 인용 · 바꾸기 소개는 막지 않음',
+                  ok and got == ['「꼴로」', '「늘」', '「판에서」', '「정한 타깃」'] and t.count('지은 말 · AI 말투 이름 「') == 4 and rc == 1 and 'Traceback' not in t,
+                  '끝 ' + str(rc) + ' · 걸림 ' + ', '.join(got) + ' / ' + tail(t, 160))
+            rc, o, e = run_raw([PYX, os.path.join(C, 'tools', 'msg-copy.py'), MDW, '--check'], env=dict(ev, HOME=NOADM.replace('\\', '/'), USERPROFILE=NOADM))
+            t, ok = u8(o + e)
+            check('11 UTF-8 모드 끔', f'msg-copy.py 낱말 검사({vn}): adm 스킬이 없는 홈이면 건너뜀(통과)', ok and rc == 0 and '업계에서' not in t and 'Traceback' not in t,
+                  '끝 ' + str(rc) + ' / ' + tail(t, 120))
+    else:
+        check('11 UTF-8 모드 끔', 'msg-copy.py 낱말 검사: 키트 adm 스킬', False, '없음: ' + ADM_SRC11)
     # 스킬 adm 훅: 한글 Edit 글(입력 JSON)을 이 PC 글자표에서도 읽어 고친 줄의 설명 문단을 돌려보내는지. 표준 입력을 글자로 읽으면
     # cp949 에서 한글이 깨져 고친 줄을 못 찾고 조용히 통과한다(그래서 대조로 옛 읽기 사본은 통과해야 위 통과가 뜻이 있음)
     ADM = os.path.join(K, 'skills', 'skills', 'adm', 'scripts', 'check.py')
