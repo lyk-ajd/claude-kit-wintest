@@ -675,7 +675,7 @@ except subprocess.TimeoutExpired:
             else { Pass }
         }
 
-        Check 'install: 파일 복사 · 작업 등록(매일 22:30, 현재 사용자, 3시간, 겹치면 건너뜀, 놓치면 켜진 뒤)' {
+        Check 'install: 파일 복사 · 작업 등록(매일 22:30, 현재 사용자, 4시간, 겹치면 건너뜀, 놓치면 켜진 뒤)' {
             $r = Invoke-Child $Inst @('-AgentDir', ('"' + $AgentDir + '"'))
             if ($r.Code -ne 0) { Fail ('끝 코드 ' + $r.Code + ': ' + (Get-Tail ($r.Out + $r.Err) 4)); return }
             $script:Installed = $true
@@ -686,7 +686,7 @@ except subprocess.TimeoutExpired:
             $want = '-File "' + (Join-Path $AgentDir 'run.ps1') + '"'
             if ($t.Triggers[0].StartBoundary -notmatch 'T22:30:00') { Fail ('시각: ' + $t.Triggers[0].StartBoundary) }
             elseif ([string]$t.Principal.LogonType -ne 'Interactive') { Fail ('로그인 방식: ' + $t.Principal.LogonType) }
-            elseif ([string]$s.ExecutionTimeLimit -ne 'PT3H') { Fail ('시간 제한: ' + $s.ExecutionTimeLimit) }
+            elseif ([string]$s.ExecutionTimeLimit -ne 'PT4H') { Fail ('시간 제한: ' + $s.ExecutionTimeLimit) }
             elseif (@('IgnoreNew', '2') -notcontains [string]$s.MultipleInstances) { Fail ('겹침: ' + $s.MultipleInstances) }
             elseif (-not $s.StartWhenAvailable) { Fail '놓친 실행을 켜진 뒤 돌리지 않음' }
             elseif ($act.Execute -ne 'powershell.exe' -or $act.Arguments.IndexOf($want) -lt 0 -or $act.Arguments -notmatch '-ExecutionPolicy Bypass') { Fail ('실행: ' + $act.Execute + ' ' + $act.Arguments) }
@@ -1179,6 +1179,61 @@ print(('ok' if not bad else 'bad') + ' 봇 없음 0건 · 받은 글 11개 중 4
         $moved = @(Get-Lines (Join-Path $St 'board-pending-handled.log')).Count - $h0
         if ($d.Code -ne 0 -or $left -ne 0 -or $moved -ne $want) { Fail ('--done: 끝 코드 ' + $d.Code + ', 남은 파일 ' + $left + ', 옮긴 줄 ' + $moved + '/' + $want); return }
         Pass ('끝 코드 3, 알림 하나(' + ($notes[0] -replace '^.*화면 알림 하나\(새 줄 \d+\): ', '').Substring(0, 20) + '…), 같은 실행 둘째 알림 안 띄움 · 같은 날 다른 실행은 띄움, --done 으로 ' + $moved + '줄 옮김')
+    }
+
+    # ── 다시 돌리기 · 실제 시계 상한(원본 708e13a 를 키트가 윈도우로 옮김, 12-22) ─────────────
+    Check '다시 돌리기: 네트워크 끊김 밤은 끝 코드 3 · redo.json 에 그 날짜, 다음 정규 밤(--date 없이)이 그 날짜를 먼저 다시 돌려 목록이 빔' {
+        $redo = Join-Path $St 'redo.json'
+        foreach ($f in @('done-ids.txt', 'redo.json')) { Remove-Item -LiteralPath (Join-Path $St $f) -Force -ErrorAction SilentlyContinue }
+        $n0 = @(Get-Lines $RunLog).Count
+        $env:FEEDBACK_LOOP_FAKE_FAIL = 'net'
+        try { $r = Invoke-Run @('--date', $Day) 300 } finally { Set-Env 'FEEDBACK_LOOP_FAKE_FAIL' '' }
+        $new = @(Get-Lines $RunLog | Select-Object -Skip $n0)
+        if ($r.Code -ne 3) { Fail ('끊김 밤 끝 코드 ' + $r.Code + ': ' + (Get-Tail ($new -join "`n") 3)); return }
+        if (@($new | Where-Object { $_ -match '끝 rc=3' }).Count -lt 1) { Fail 'run.log 에 끝 rc=3 없음'; return }
+        $j = $null
+        try { $j = (Read-Text $redo) | ConvertFrom-Json } catch { }
+        if (-not $j -or -not (@($j.PSObject.Properties.Name) -contains $Day)) { Fail ('redo.json: ' + (Read-Text $redo)); return }
+        Remove-Item -LiteralPath (Join-Path $St 'done-ids.txt') -Force -ErrorAction SilentlyContinue
+        $n1 = @(Get-Lines $RunLog).Count
+        $r2 = Invoke-Run @() 600
+        $new2 = @(Get-Lines $RunLog | Select-Object -Skip $n1)
+        $redoLines = @($new2 | Where-Object { $_ -match ('다시 돌리기 ' + $Day) })
+        if ($redoLines.Count -ne 1) { Fail ('다시 돌리기 줄 ' + $redoLines.Count + '개: ' + (Get-Tail ($new2 -join "`n") 4)); return }
+        if ($r2.Code -ne 0) { Fail ('정규 밤 끝 코드 ' + $r2.Code + ': ' + (Get-Tail ($new2 -join "`n") 4)); return }
+        $left = Read-Text $redo
+        $k = $null
+        try { $k = $left | ConvertFrom-Json } catch { }
+        if ($k -and (@($k.PSObject.Properties.Name) -contains $Day)) { Fail ('다시 돌린 뒤에도 목록에 남음: ' + $left); return }
+        Pass ('끊김 밤 rc 3 · 목록에 ' + $Day + ', 다음 정규 밤이 먼저 다시 돌림(rc 0) · 목록 빔')
+    }
+
+    Check '실제 시계 상한(Invoke-PyUntil): 끝 코드는 그대로 넘기고, 마감을 넘으면 띄운 파이썬과 그 아래 자식까지 끄고 142 · 기록 「실제 시계 마감을 넘어 끔」' {
+        if (-not $OnWin) { Skip 'taskkill 은 윈도우에만'; return }
+        $tk = $null; $pe = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $AgentDir 'run.ps1'), [ref]$tk, [ref]$pe)
+        $fns = @($ast.FindAll({ param($n) ($n -is [System.Management.Automation.Language.FunctionDefinitionAst]) -and (@('Get-Epoch', 'Invoke-PyUntil') -contains $n.Name) }, $true))
+        if ($fns.Count -ne 2) { Fail ('설치한 run.ps1 에서 함수를 못 찾음: ' + $fns.Count); return }
+        foreach ($f in $fns) { . ([scriptblock]::Create($f.Extent.Text)) }
+        $Log = Join-Path $Root 'until.log'
+        $c7 = Invoke-PyUntil -PyArgs @('-c', 'import sys; sys.exit(7)') -UntilAt ((Get-Epoch) + 120)
+        if ($c7 -ne 7) { Fail ('끝 코드 7 이 ' + $c7 + ' 로'); return }
+        $pidFile = Join-Path $Root 'grandchild.pid'
+        $code = "import subprocess, sys, time; p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)']); open(r'" + $pidFile + "', 'w').write(str(p.pid)); time.sleep(600)"
+        $t0 = Get-Date
+        $c = Invoke-PyUntil -PyArgs @('-c', $code) -UntilAt ((Get-Epoch) + 20)
+        $secs = [int]((Get-Date) - $t0).TotalSeconds
+        Start-Sleep -Seconds 2
+        $gc = ([string](Read-Text $pidFile)).Trim()
+        $alive = $false
+        if ($gc -match '^\d+$') { $alive = [bool](Get-Process -Id ([int]$gc) -ErrorAction SilentlyContinue) }
+        $log = Read-Text $Log
+        if ($c -ne 142) { Fail ('끝 코드 ' + $c + ', ' + $secs + '초'); return }
+        if ($secs -gt 60) { Fail ('끄기까지 ' + $secs + '초'); return }
+        if ($gc -notmatch '^\d+$') { Fail '손자 번호를 못 남김(파이썬이 안 떴음)'; return }
+        if ($alive) { try { Stop-Process -Id ([int]$gc) -Force } catch { }; Fail ('손자 프로세스 ' + $gc + ' 가 남음'); return }
+        if ($log -notmatch '실제 시계 마감을 넘어 끔') { Fail ('기록 줄 없음: ' + (Get-Tail $log 2)); return }
+        Pass ('끝 코드 7 그대로, 마감 20초 → ' + $secs + '초에 142 · 손자까지 꺼짐')
     }
 
     # ── 작업 스케줄러로 실제 실행 ───────────────────────────────────────

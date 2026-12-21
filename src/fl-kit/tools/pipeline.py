@@ -47,7 +47,7 @@ def _run_batches(name, msgs, mode, budget, phase, model, size, log):
         for res in ex.map(one, _batches(msgs, size)):
             out.update(res)
     missing = [m for m in msgs if m['id'] not in out]
-    if missing and budget.ok():
+    if missing and budget.ok() and not C.HALT['why']:  # 멈춘 뒤(연속 실패 · 시간 상한)에는 다시 묻지 않는다
         log(f'{phase}: 답이 빠진 {len(missing)}건 다시 묻기')
         with ThreadPoolExecutor(WORKERS) as ex:
             for res in ex.map(one, _batches(missing, max(1, size // 2))):
@@ -55,8 +55,11 @@ def _run_batches(name, msgs, mode, budget, phase, model, size, log):
     return out
 
 
-def scan(msgs, mode, budget, log, model=None):
+def scan(msgs, mode, budget, log, model=None, missed=None):
+    """missed: 집합을 주면 1차 거름 답이 끝내 없던 id 를 넣는다(보고서가 거름 결과와 부르기 실패를 가르게)."""
     res = _run_batches('scan.md', msgs, mode, budget, 'scan', model or MODELS['scan'], BATCH['scan'], log)
+    if missed is not None:
+        missed.update(m['id'] for m in msgs if m['id'] not in res)
     # 답이 끝내 없는 메시지는 후보로 넘긴다(놓치지 않는 쪽).
     return {m['id']: int(res.get(m['id'], {}).get('c', 1) or 0) for m in msgs}
 
@@ -73,9 +76,11 @@ def detect(msgs, mode, budget, log):
     """1차 거름 + 확정. id → 확정 결과(label Y/N ...).
     1차 거름은 늘 메시지만 본다: T1 1바퀴(11-20)에서 Haiku 가 앞뒤 대화를 보면 오히려 엄격해져 정답 57건 중 51건만
     넘겼고, 메시지만 보면 56건을 넘겼다(후보는 89 → 100건, 비용은 확정 단계 약 12% 늘어남)."""
-    cand = scan(msgs, 'msg', budget, log)
+    missed = set()
+    cand = scan(msgs, 'msg', budget, log, missed=missed)
     picked = [m for m in msgs if cand.get(m['id'])]
-    log(f'1차 거름(메시지만): {len(msgs)}건 중 후보 {len(picked)}건, 확정은 {"앞뒤 대화" if mode == "full" else "메시지만"}')
+    log(f'1차 거름(메시지만): {len(msgs)}건 중 후보 {len(picked)}건' + (f'(거름 답 없이 넘긴 {len(missed)}건)' if missed else '')
+        + f', 확정은 {"앞뒤 대화" if mode == "full" else "메시지만"}')
     ver = verify(picked, mode, budget, log)
     out = {}
     for m in msgs:
@@ -84,6 +89,8 @@ def detect(msgs, mode, budget, log):
         else:
             r = dict(ver.get(m['id']) or {'id': m['id'], 'label': '?'})
             r['stage'] = 'verify'
+            if m['id'] in missed:
+                r['noscan'] = True  # 거름 답이 없어 후보로 넘김(거름이 고른 것이 아님)
             out[m['id']] = r
     return out
 
@@ -408,8 +415,8 @@ def judge_useful(props, b, log, msgs, phase='nightly-useful'):
         try:
             text, _ = C.call_claude(USEFUL_SYS, '\n\n'.join(blocks), 'opus', b, phase, timeout=1500)
             rows = C.parse_json(text)
-        except C.OverBudget:
-            log(f'useful 상한: {k + 1}번째 안부터 판정 없음')
+        except C.OverBudget as e:
+            log(f'useful {"멈춤(" + str(e) + ")" if isinstance(e, C.Halted) else "상한"}: {k + 1}번째 안부터 판정 없음')
             break
         except Exception as e:
             log(f'useful 묶음 실패({k + 1}~{k + len(batch)}번째 안, 판정 없음): {e}')

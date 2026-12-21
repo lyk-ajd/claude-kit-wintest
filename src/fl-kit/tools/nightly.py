@@ -6,6 +6,8 @@
   python3 -I tools/nightly.py --dry           끝까지 돌리되 상태(본 메시지 · 관찰함 · 낸 기억)를 갱신하지 않음. 보고서에 시험 실행 표시
   python3 -I tools/nightly.py --max-weight 3000000   하룻밤 가중 상한(usage-watch 식). 넘으면 멈추고 남은 것은 다음 밤
   python3 -I tools/nightly.py --dry --limit 20       시험용: 앞 20건만
+  python3 -I tools/nightly.py --redo-list            실행기용: 앞 실행이 끝까지 못 돈 날짜(먼저 다시 돌릴 것), 한 줄에 하나
+  python3 -I tools/nightly.py --date 2026-11-20 --redo   실행기용: 그 날짜 다시 돌림(볼 메시지가 없으면 보고서 없이 목록에서 뺌)
 
 규칙 파일은 고치지 않는다. 안은 reports/<날짜>.md 와 state/nightly/<날짜>.json 에만.
 """
@@ -54,6 +56,16 @@ DECIDE = ('python3 -I ~/Agents/feedback-loop/tools/decide.py' if not C.WIN
                                              os.path.join(C.AGENT_HOME, 'tools', 'decide.py').replace('\\', '/')))
 JUDGE_MIN = 200_000  # 쓸모 판정 몫: 앞 단계가 상한을 거의 썼어도 이만큼은 쓴다(안 10개에 약 0.1M, 추천의 질이 먼저라 앞 단계가 상한을 써도 남김)
 REPORT_AT = '@@REPORT@@'  # 결정 요청 줄의 보고서 자리(같은 날 두 번째 실행이면 파일 이름이 -2 라서 저장할 때 채움)
+# 끝까지 못 돈 날짜(모델 부르기 실패 · 멈춤 · 상한 · 실행이 꺼짐)는 다음 실행이 먼저 다시 돌린다
+# (실패한 밤 뒤 아무도 다시 돌리지 않으면 그 날짜 메시지가 며칠째 판정 없이 남는다).
+REDO = os.path.join(C.STATE, 'redo.json')
+REDO_GAVEUP = os.path.join(C.STATE, 'redo-gaveup.jsonl')  # 그만둔 날짜: 다음 진짜 실행의 알림판 위험 줄로 한 번
+REDO_TRIES = 3  # 처음 실행 + 다시 돌림 두 번까지. 그래도 못 끝내면 그만두고 알림판으로
+MAX_REDO = 2  # 한 실행에서 다시 돌릴 날짜 수(오래된 것부터). 남으면 다음 실행
+REDO_MIN = 500_000  # 하룻밤 상한이 이만큼도 안 남으면 다시 돌리기는 다음 실행으로(하루 치를 도는 데 보통 쓰는 양)
+# 먼저 다시 돌리기는 실행기(run.sh · run.ps1)가 한다
+REDO_SAY = '다음 실행이 이 날짜를 먼저 다시 돌려 봄'
+RUN_SECS = 7200  # 실행기가 마감(FEEDBACK_LOOP_DEADLINE)을 안 주면(손으로 돌릴 때) 시작부터 2시간(실행기 상한과 같음)
 NIGHT_AT = '@@NIGHT@@'  # decide 명령의 밤 자리: 같은 날 두 번째 실행이면 <날짜>-2 (안 번호가 P1 부터 다시라 날짜만 쓰면 첫 실행 안에 답이 붙음)
 
 
@@ -64,12 +76,72 @@ def owner(f):
 MARK = re.compile(r'^> (CLAUDE\.md 로 옮김|MD 로 올릴 것|기억에 둠)', re.M)
 
 
-def log(s):
+def log(s, out=None):
     line = f'{dt.datetime.now():%F %H:%M:%S} {s}'
-    print(line, flush=True)
+    print(line, flush=True, file=out or sys.stdout)
     os.makedirs(C.STATE, exist_ok=True)
     with open(os.path.join(C.STATE, 'nightly.log'), 'a') as f:
         f.write(line + '\n')
+
+
+def load_redo():
+    try:
+        with open(REDO, encoding='utf-8') as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in d.items() if re.fullmatch(r'\d{4}-\d{2}-\d{2}', k) and isinstance(v, dict)} if isinstance(d, dict) else {}
+
+
+def save_redo(d):
+    tmp = REDO + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(d, f, ensure_ascii=False, indent=1, sort_keys=True)
+    os.replace(tmp, REDO)
+
+
+def redo_note(day, why, start=False):
+    """그 날짜를 다시 돌림 목록에 적는다. start 는 모델을 부르기 전: 시도 수를 올리고, 실행이 꺼져도(rc 142 · 143) 목록에 남는다."""
+    d = load_redo()
+    now = dt.datetime.now(C.KST).isoformat(timespec='seconds')
+    e = d.get(day) or {'tries': 0, 'first': now}
+    e['tries'] = int(e.get('tries') or 0) + (1 if start else 0)
+    e['why'], e['at'] = why, now
+    d[day] = e
+    save_redo(d)
+
+
+def redo_clear(day):
+    d = load_redo()
+    if d.pop(day, None) is not None:
+        save_redo(d)
+
+
+def redo_list(today):
+    """다시 돌릴 날짜: 오래된 것부터 MAX_REDO 개(오늘 밤 날짜는 이 실행이 보니 뺌). REDO_TRIES 번 돌린 날짜는 그만두고 REDO_GAVEUP 에."""
+    d = load_redo()
+    gave = sorted(k for k, v in d.items() if int(v.get('tries') or 0) >= REDO_TRIES)
+    if gave:
+        with open(REDO_GAVEUP, 'a', encoding='utf-8') as f:
+            for k in gave:
+                f.write(json.dumps({'day': k, 'tries': d[k].get('tries'), 'why': d[k].get('why')}, ensure_ascii=False) + '\n')
+                # 표준 출력은 실행기가 날짜 목록으로 읽으니 기록 줄은 표준 오류로
+                log(f'다시 돌리기 그만둠: {k} {d[k].get("tries")}번 돌려도 못 끝냄({d[k].get("why")}) → 다음 실행 알림판 위험 줄로', sys.stderr)
+                d.pop(k)
+        save_redo(d)
+    return sorted(k for k in d if k != today)[:MAX_REDO]
+
+
+def night_spent():
+    """실행기 한 번(앞 날짜 다시 돌리기 + 그날)이 이미 쓴 가중. 하룻밤 상한을 나눠 쓰게."""
+    try:
+        start = float(os.environ.get('FEEDBACK_LOOP_START') or 0)
+    except ValueError:
+        return 0.0
+    if not start:
+        return 0.0
+    return float(sum(r.get('weight', 0) for r in C.read_jsonl(USAGE) if r.get('ts', 0) >= start
+                     and str(r.get('tag', '')).startswith('nightly-') and not str(r.get('tag', '')).endswith('-dry')))
 
 
 def read_first(path):
@@ -589,13 +661,23 @@ def render_report(day, ctx, dry):
     # 모델 부르기가 모두 실패한 밤(로그인 만료 등)은 「0건 · 0개」만 보면 왜 위험인지 몰라 까닭을 요약에 넣는다(키트 Orca 없는 맥 시험).
     # 대화 없이 지침 기억만 본 밤도 위험으로 올린다: 지금은 원인 단계 실패가 failed 로 잡히지만, 거기 안 잡히는 길이 생겨도 알림판 줄이 비지 않게
     mf = extra.get('model_fail')
-    trouble = extra.get('classify_failed') or extra.get('failed') or extra.get('undecided') or cost.get('stopped') or mf
-    fix = '지휘자가 state/nightly.log 확인. 못 본 것은 다음 밤에 다시 봄'
+    halt = extra.get('halt')  # 연속 실패 · 실제 시계 마감으로 남은 부르기를 멈춤
+    trouble = extra.get('classify_failed') or extra.get('failed') or extra.get('undecided') or cost.get('stopped') or mf or halt
+    say = REDO_SAY if extra.get('redo') else '다음 밤에 다시 봄(앞 2일 안)'  # 목록에 남지 않은 밤(가벼운 누락 · 윈도우)은 앞 2일 안에서
+    redo = f'못 본 것은 {say}'
+    fix = f'지휘자가 state/nightly.log 확인. {redo}'
     # 무엇을 못 봤는지: 메시지 N건, 없으면 지침 기억 N개(괄호를 겹치지 않게, 보고서 줄이 「0건」이 되지 않게)
     mf_what = (f' {mf["n"]}건' if mf['n'] else f' 지침 기억 {mf["mems"]}개' if mf['mems'] else '') if mf else ''
+    calls = extra.get('calls') or {}
+    nf, nok = int(calls.get('fail') or 0), int(calls.get('ok') or 0)
+    heavy = bool(mf or halt or (nf and nf * 5 >= nf + nok))  # 부르기의 20% 넘게 실패
+    fixmap = {'로그인 필요': f'지휘자가 사용자에게 Claude 다시 로그인을 부탁(터미널에서 claude 를 열고 /login). {redo}',
+              '결제 · 구독 문제': f'지휘자가 밤 실행 계정(이 PC 의 기본 Claude 로그인)의 결제 · 구독을 확인. {redo}',
+              '네트워크 끊김': f'네트워크(VPN · DNS) 끊김이라 손으로 할 것 없음. {redo}'}
     if mf:
-        fix = ('지휘자가 사용자에게 Claude 다시 로그인을 부탁(터미널에서 claude 를 열고 /login). 못 본 메시지는 다음 밤에 다시 봄'
-               if mf['why'] == '로그인 필요' else fix)
+        fix = fixmap.get(mf['why'], fix)
+    elif halt:  # 연속 실패면 그 까닭대로, 시간 상한이면 손으로 할 것 없음
+        fix = fixmap.get(calls.get('why'), f'손으로 할 것 없음. {redo}')
     # 알림판은 사람 할 일 · 결정만. 답 전인 앞 안에 근거가 더해진 것은 이미 남은 결정과 겹쳐 올리지 않고 보고서에만 적는다.
     # 다시 묻는 것은 아니오였던 안에 근거가 늘었을 때만
     reask = reasked(cls)
@@ -617,7 +699,14 @@ def render_report(day, ctx, dry):
     summary = (f'{day} 정정 · 불만 {len(conf)}건, 규칙 고칠 안 {len(props)}개'
                f'(지켜지지않음 {kinds.get("지켜지지않음", 0)} · 규칙없음 {kinds.get("규칙없음", 0)})')
     if mf:
-        summary = f'{day} 판정 못 함{mf_what}(모델 부르기 실패: {mf["why"]}), 정정 · 불만 · 고칠 안은 다음 밤에 다시 봄'
+        summary = f'{day} 판정 못 함{mf_what}(모델 부르기 실패: {mf["why"]}), 정정 · 불만 · 고칠 안은 {say}'
+    elif trouble:  # 일부만 못 본 밤: 「0건 · 0개」만으로는 왜 위험인지 몰라 까닭을 붙인다
+        part = ([f'판정 못 한 메시지 {extra["undecided"]}건'] if extra.get('undecided') else []) + \
+               (['가중 상한'] if cost.get('stopped') else []) + (['원인 · 안 단계 못 함'] if extra.get('classify_failed') else [])
+        if not part and extra.get('failed'):
+            part = [f'실패한 묶음 {extra["failed"]}개']
+        why = halt or (f'모델 부르기 실패 {nf}건: {calls.get("why")}' if heavy and nf else '')
+        summary += ', ' + ' · '.join(part) + (f'({why})' if why else '') if part else (f', {why}' if why else '')
     # 따로 두기로 한 계정이 평소 계정과 대화를 같은 곳에 저장하면 그 대화를 못 빼고 밤 실행 계정으로 넘긴다: 사용자가 고른 경계라 위험으로 올림.
     # 따로 두기 목록 줄이 어느 계정과도 안 맞으면(오타 · 둘 이상과 맞는 짧은 앞부분) 빼려던 계정이 읽히고 있을 수 있어 같이 올림.
     # 사람이 읽는 줄이라 경로 · 링크 · 키트 결정 번호 없이 쉬운 말로, 추천은 예 · 아니오로 답할 물음. 예일 때 할 일은 키트 global.md (차)
@@ -630,19 +719,25 @@ def render_report(day, ctx, dry):
     if bad:
         risks.append(f'따로 두기로 적어 두신 줄 중 맞는 계정이 없는 줄이 있어요({", ".join(bad)}). 빼려던 계정 대화가 지금 읽히고 있을 수 있어요')
         fixes.append('Claude 계정 목록을 보고 그 줄을 맞는 계정으로 고칠까요?(예 / 아니오, 없어진 계정이면 그 줄을 지움)')
+    for g in extra.get('gaveup') or []:  # 세 번 돌려도 못 끝낸 날짜: 그 날 메시지는 더 보지 않으니 지휘자가 알게
+        risks.append(f'{g.get("day")} 대화는 {g.get("tries")}번 돌려도 끝까지 못 봐 다시 돌리기를 그만둠({g.get("why")})')
+        fixes.append(f'지휘자가 state/nightly.log 로 까닭을 고친 뒤 손으로 run.sh --date {g.get("day")}')
     board = (f'[알림판] 위험 | 피드백 루프 | {day} ' + '. '.join(risks) + ' | 추천: ' + ' · '.join(fixes)
              + ' | 답 전할 곳: 지휘자') if risks else ''
     if not risks and not (props or reask):
         ctx['quiet'] = f'알림판 안 보냄(안 0 · 위험 없음, 사용자 할 것 없음): {summary}'
+    noscan = sum(1 for r in res.values() if r.get('noscan'))  # 1차 거름 답이 없어 후보로 넘긴 것(거름이 고른 것이 아님)
+    rb = extra.get('redo_before')
     L = [title, '', *([board, ''] if board else []), *([ask, ''] if ask else []), '## 한눈에', '',
-         f'- 사람 메시지 {len(msgs)}건{src} → 1차 후보 {cand}건 → 확정 정정 · 불만 {len(conf)}건{csrc} (사람 메시지 중 {rate})',
+         *([f'- 다시 돌림: 앞 실행이 끝까지 못 돈 날짜({rb.get("why")}), 이번이 {int(rb.get("tries") or 0) + 1}번째'] if rb else []),
+         f'- 사람 메시지 {len(msgs)}건{src} → 1차 후보 {cand}건' + (f'(그중 거름 답 없이 넘긴 {noscan}건)' if noscan else '')
+         + f' → 확정 정정 · 불만 {len(conf)}건{csrc} (사람 메시지 중 {rate})',
          f'- 원인: 지켜지지않음 {causes.get("지켜지지않음", 0)} · 규칙없음 {causes.get("규칙없음", 0)} · 방향틀림 {causes.get("방향틀림", 0)}',
          f'- 비용: 가중 {cost["w"] / 1e6:.2f}M (상한 {cost["cap"] / 1e6:.1f}M) · 호출 {cost["n"]}번 · {cost["secs"] / 60:.0f}분' +
          (' · **상한에 걸려 남은 메시지는 다음 밤으로**' if cost.get('stopped') else ''),
-         *([f'- **판정 못 함{mf_what}: 모델 부르기가 모두 실패({mf["why"]}), 다음 밤에 다시 봄**'] if mf else
-           [f'- 판정 못 한 메시지 {extra["undecided"]}건: 다음 밤에 다시 봄'] if extra.get('undecided') else []),
-         *([f'- 버린 안 {extra["dropped"]}개: 규칙 파일(CLAUDE.md · ~/.claude/docs/*.md)이 아닌 곳을 고치자는 안(state/nightly.log)'] if extra.get('dropped') else []),
-         *([f'- 버린 안 {extra["loosen"]}개: 권한 · 승인 · 비밀값을 느슨하게 하는 안(이 루프로 내지 않음, 필요하면 사람이 직접 씀, state/nightly.log)'] if extra.get('loosen') else []),
+         *([f'- **판정 못 함{mf_what}: 모델 부르기가 모두 실패({mf["why"]}), {say}**'] if mf else
+           [f'- **남은 모델 부르기 멈춤({halt}). 판정 못 한 메시지 {extra.get("undecided", 0)}건은 {say}**'] if halt else
+           [f'- 판정 못 한 메시지 {extra["undecided"]}건: ' + say] if extra.get('undecided') else []),
          f'- 기록 훅 받은편지: {extra.get("inbox", "없음(윈도우, 판정에는 영향 없음)" if C.WIN else "설치 전")} · 기록 파일 낱말 적중 {sum(1 for m in msgs if m["fam"] and m.get("via") != "slack")}건',
          *([f'- {extra["accounts"]}'] if extra.get('accounts') else []),
          '']
@@ -722,11 +817,19 @@ def render_report(day, ctx, dry):
         L.append(f'| `{m["id"]}` | {where(m)} | {r.get("kind", "")} | {it.get("cause", "")} | {r.get("evidence", "")} |')
     L += ['', '## 에이전트 개선 제안 (근거 있는 것만)', '']
     tips = []
-    if msgs and cand / len(msgs) > 0.5:
-        tips.append(f'1차 거름이 느슨함: 후보 {cand}/{len(msgs)}건. 확정 비용이 커지니 scan 지시문을 조이는 안을 시험')
-    if extra.get('classify_failed'):
-        tips.append('원인 · 안 단계가 실패하거나 상한에 걸림: 오늘 확정 정정은 다음 밤에 다시 봄')
-    if extra.get('failed'):
+    # 모델 부르기가 많이 실패한 밤은 거름이 답을 못 해 모두 후보로 넘어간다(후보 수가 메시지 수와 같아짐).
+    # 그때 「거름이 느슨함」을 내면 지시문을 잘못 조이게 되니 실패를 실패로 적고 거름 제안은 내지 않는다.
+    # 거름 느슨 판단도 거름이 실제로 답한 메시지만으로 센다.
+    if heavy:
+        head = ', '.join(([f'모델 부르기 실패 {nf}건({calls.get("why") or "까닭 모름"})'] if nf else []) + ([f'남은 부르기 멈춤({halt})'] if halt else []))
+        tips.append(f'{head}: 거름 · 판정 결과가 아니라 모델을 못 부른 것이라 거름 · 지시문 제안은 내지 않음. '
+                    f'판정 못 한 메시지 {extra.get("undecided", 0)}건은 {say}')
+    judged, jc = len(msgs) - noscan, cand - noscan
+    if not heavy and judged and jc / judged > 0.5:
+        tips.append(f'1차 거름이 느슨함: 후보 {jc}/{judged}건. 확정 비용이 커지니 scan 지시문을 조이는 안을 시험')
+    if extra.get('classify_failed') and not heavy:
+        tips.append(f'원인 · 안 단계가 실패하거나 상한에 걸림: 오늘 확정 정정은 {say}')
+    if extra.get('failed') and not heavy:
         tips.append(f'실패한 묶음 {extra["failed"]}개: state/nightly.log 확인')
     if cost.get('stopped'):
         tips.append('가중 상한에 걸림: 상한을 올릴지, 1차 거름을 조일지 지휘자가 정함')
@@ -743,13 +846,33 @@ def main():
     ap.add_argument('--plan', action='store_true')
     ap.add_argument('--max-weight', type=float, default=DEFAULT_MAX)
     ap.add_argument('--limit', type=int, default=0, help='시험용: 앞에서 N 건만')
+    ap.add_argument('--redo', action='store_true', help='실행기가 붙임: 앞 실행이 끝까지 못 돈 날짜를 다시 돌림')
+    ap.add_argument('--redo-list', action='store_true', help='실행기가 부름: 먼저 다시 돌릴 날짜를 한 줄에 하나')
     a = ap.parse_args()
-    now = dt.datetime.now(C.KST)
+    # 그날 날짜는 실행기 시작 때(FEEDBACK_LOOP_START)로 센다: 앞 날짜 다시 돌리기가 정오를 넘겨도 그 밤 날짜를 잡게
+    try:
+        now = dt.datetime.fromtimestamp(float(os.environ.get('FEEDBACK_LOOP_START') or 0) or time.time(), C.KST)
+    except (ValueError, OverflowError, OSError):
+        now = dt.datetime.now(C.KST)
     day = a.date or (now.date() if now.hour >= 12 else now.date() - dt.timedelta(days=1)).isoformat()
+    if a.redo_list:
+        os.makedirs(C.STATE, exist_ok=True)
+        print('\n'.join(redo_list(day)))
+        return 0
     d0 = dt.date.fromisoformat(day)
     days = {(d0 - dt.timedelta(days=k)).isoformat() for k in range(LOOKBACK + 1)}
     done = read_set(DONE)
     t0 = time.time()
+    # 실제 시계 마감: 실행기가 준 값(실제 시계 감시와 같은 시각), 없으면 시작부터 RUN_SECS. 10분 전부터 새로 부르지 않음(common.SOFT_MARGIN)
+    try:
+        C.DEADLINE['at'] = float(os.environ.get('FEEDBACK_LOOP_DEADLINE') or 0) or t0 + RUN_SECS
+    except ValueError:
+        C.DEADLINE['at'] = t0 + RUN_SECS
+    C.ON_HALT.append(log)
+    C.HALT['on'] = True  # 연속 실패 끊기는 밤 실행만(common.HALT)
+    # 하룻밤 상한은 실행기 한 번이 나눠 쓴다: 앞 날짜 다시 돌리기가 쓴 만큼 이 실행 상한에서 뺀다
+    spent = 0.0 if (a.dry or a.plan) else night_spent()
+    a.max_weight = max(0.0, a.max_weight - spent)
     files = C.session_files(since_day=min(days))
     if not os.path.exists(DONE):  # 첫 밤: 그날만
         days = {day}
@@ -771,10 +894,22 @@ def main():
     nsl = sum(1 for m in msgs if m.get('via') == 'slack')
     log(f'== {day} 시작: 볼 메시지 {len(msgs)}건(그날 {sum(1 for m in msgs if m["day"] == day)}'
         + (f' · 슬랙 {nsl}, 대화 기록과 겹쳐 뺀 {sinfo["dup"]} · 봇이 넣은 탭을 찾아 앞뒤를 붙인 {sinfo["ctx"]}' + (f' · 따로 두기 PC 라 탭을 못 찾아 뺀 {sinfo["sep"]}' if sinfo['sep'] else '') if sinfo['dir'] else '')
-        + f') · 상한 {a.max_weight / 1e6:.1f}M' + (' · 시험 실행' if a.dry else ''))
+        + f') · 상한 {a.max_weight / 1e6:.1f}M' + (f'(이 실행에서 앞 날짜 다시 돌리기가 쓴 {spent / 1e6:.2f}M 뺌)' if spent else '')
+        + (' · 시험 실행' if a.dry else '') + (' · 다시 돌림' if a.redo else ''))
     if a.plan:
         print(json.dumps({'day': day, 'msgs': len(msgs), 'by_day': collections.Counter(m['day'] for m in msgs), 'slack': nsl}, ensure_ascii=False))
         return
+    redo_before = load_redo().get(day) if not a.dry else None
+    if a.redo and not a.dry:
+        if not msgs:  # 그 날짜 메시지를 뒤 실행이 이미 봄(앞 날 안 본 것도 같이 보므로). 빈 보고서를 남기지 않는다
+            log(f'다시 돌림 {day}: 볼 메시지 0건(뒤 실행이 이미 봄) → 다시 돌림 목록에서 뺌, 보고서 없음')
+            redo_clear(day)
+            return 0
+        if a.max_weight < REDO_MIN:
+            log(f'다시 돌림 {day}: 하룻밤 상한이 {a.max_weight / 1e6:.2f}M 남아 다음 실행으로')
+            return 0
+    if not a.dry:  # 모델을 부르기 전에 적어 둔다: 실행이 꺼져도(실제 시계 감시 · 재설치) 다음 실행이 이 날짜를 다시 돌림
+        redo_note(day, '끝까지 못 돎(실행이 중간에 꺼짐)', start=True)
     tag = f'nightly-{day}' + ('-dry' if a.dry else '')
     b1 = C.Budget(a.max_weight * 0.7, USAGE, tag)  # 원인 · 안 단계 몫을 남겨 둔다
     failed = []
@@ -797,8 +932,10 @@ def main():
                                      issued=[q for i, q in enumerate(issued)
                                              if q.get('status') == '답 전' or i >= len(issued) - ISSUED_IN_PROMPT])
             classify_ok = True
+        except C.Halted as e:
+            log(f'원인 · 안 단계: 모델 부르기 멈춤({e})이라 건너뜀({REDO_SAY})')
         except C.OverBudget:
-            log('원인 · 안 단계: 가중 상한에 걸려 건너뜀(다음 밤에)')
+            log(f'원인 · 안 단계: 가중 상한에 걸려 건너뜀({REDO_SAY})')
         except Exception as e:
             failed.append(str(e))
             log(f'원인 · 안 단계 실패: {e}')
@@ -873,6 +1010,14 @@ def main():
     all_failed = C.CALLS['fail'] > 0 and C.CALLS['ok'] == 0
     if all_failed:
         extra['model_fail'] = {'n': undecided, 'mems': len(mems), 'why': C.fail_reason(C.CALLS['last'])}
+    extra['calls'] = {'ok': C.CALLS['ok'], 'fail': C.CALLS['fail'], 'why': C.fail_reason(C.CALLS['last']) if C.CALLS['fail'] else ''}
+    if C.HALT['why']:
+        extra['halt'] = C.HALT['why']
+    if redo_before:
+        extra['redo_before'] = redo_before
+    gaveup = C.read_jsonl(REDO_GAVEUP) if not a.dry else []
+    if gaveup:
+        extra['gaveup'] = gaveup
     acc = C.accounts()
     extra['accounts'] = acc['line']
     if acc['notsep']:
@@ -881,6 +1026,18 @@ def main():
         extra['skip_bad'] = acc['bad']
     if not classify_ok and conf_pairs:
         extra['classify_failed'] = True
+    # 이 날짜를 다시 돌릴 까닭(없으면 끝까지 봄). 판정 못 한 메시지 · 원인 단계를 못 한 정정은 done 에 안 들어가 다시 돌릴 때 다시 뽑힌다
+    # 다시 돌림 목록에는 실행이 제 일을 못 끝낸 밤만 넣는다(모두 실패 · 멈춤 · 상한 · 원인 단계 못 함 · 부르기 20% 넘게 실패로 판정 못 함).
+    # 부르기는 잘 됐는데 답이 몇 건 빠진 밤은 예전처럼 다음 두 밤이 앞 2일 안에서 다시 본다: 꾸준히 답이 빠지는 메시지 하나가
+    # 날짜마다 목록에 올라 다른 날짜를 막고 「세 번 못 봄」 위험 줄을 내지 않게
+    nf, nok = C.CALLS['fail'], C.CALLS['ok']
+    heavy = bool(nf) and nf * 5 >= nf + nok
+    incomplete = bool(undecided or extra.get('classify_failed'))
+    left = (f'모델 부르기 모두 실패({extra["model_fail"]["why"]})' if all_failed else
+            (C.HALT['why'] or ('가중 상한' if stopped else '원인 · 안 단계 실패' if extra.get('classify_failed') else
+                                f'판정 못 한 메시지 {undecided}건(모델 부르기 실패 {nf}건)'))
+            if incomplete and (C.HALT['why'] or stopped or extra.get('classify_failed') or heavy) else '')
+    extra['redo'] = bool(left)
     ctx_quiet = {'msgs': msgs, 'res': res, 'cls': cls, 'cost': cost, 'extra': extra}
     report, board, ask = render_report(day, ctx_quiet, a.dry)
     report, board, ask = C.mask_names(report, names), C.mask_names(board, names), C.mask_names(ask, names)
@@ -909,7 +1066,7 @@ def main():
                              for m, v in conf_pairs],
                'counts': {'msgs': len(msgs), 'slack': sum(1 for m in msgs if m.get('via') == 'slack'), 'cand': sum(1 for r in res.values() if r.get('stage') == 'verify'),
                           'confirmed': len(conf_pairs)},
-               'res': {i: {k: r.get(k) for k in ('label', 'stage', 'kind', 'evidence')} for i, r in res.items()},
+               'res': {i: {k: r.get(k) for k in ('label', 'stage', 'kind', 'evidence')} | ({'noscan': True} if r.get('noscan') else {}) for i, r in res.items()},
                'classify': cls}
     with open(os.path.join(C.STATE, 'nightly', f'{day}{suffix}.json'), 'w') as f:
         json.dump(C.strip_dashes(machine), f, ensure_ascii=False, indent=1)
@@ -917,7 +1074,13 @@ def main():
         f.write(board + '\n')
     with open(os.path.join(C.STATE, 'ask-line.txt'), 'w') as f:  # 지휘자 탭: 안이 있으면 [결정 요청] 한 줄, 없으면 빈 줄
         f.write(ask + '\n')
+    if gaveup:  # 알림판 위험 줄에 실었으니 한 번만
+        os.remove(REDO_GAVEUP)
     if not a.dry:
+        if left:
+            redo_note(day, left)
+        else:
+            redo_clear(day)
         # 확정(Y)은 원인 · 안 단계가 성공했을 때만 본 것으로 둔다. 실패 · 상한이면 다음 밤에 다시(앞 날들도 LOOKBACK 안에서 다시 뽑힘)
         add_set(DONE, [i for i, r in res.items() if r.get('label') == 'N' or (r.get('label') == 'Y' and classify_ok)])
         today_obs = [{'lesson': o.get('lesson'), 'ids': o.get('ids', []), 'first_day': day, 'count': len(o.get('ids', [])) or 1}
@@ -930,9 +1093,11 @@ def main():
             add_set(MEM_SEEN, [mem_hash(b) for _, b in mems if mem_hash(b) not in lost or mem_hash(b) in retry])
             add_set(MEM_RETRY, [h for h in lost if h not in retry])
     log(f'== 끝: 확정 {len(conf_pairs)} · 안 {len(cls.get("proposals", []))} · 가중 {cost["w"] / 1e6:.2f}M · {cost["secs"] / 60:.1f}분'
-        + (f' · 모델 부르기 모두 실패({extra["model_fail"]["why"]}) → 끝 코드 3' if all_failed else ''))
-    # 3: 보고서 · 알림판 줄은 썼지만 판정은 못 함. run.sh · run.ps1 은 0 처럼 알림판 줄을 보내고 끝 코드는 그대로 남긴다
-    return 3 if all_failed else 0
+        + (f' · 끝까지 못 봄({left})' + (', 다음 실행이 이 날짜를 먼저 다시 돌림' if extra['redo'] and not a.dry else '')
+           + ' → 끝 코드 3' if left else ''))
+    # 3: 보고서 · 알림판 줄은 썼지만 끝까지 못 봄(모델 부르기 실패 · 멈춤 · 상한 · 판정 못 한 메시지). 이 날짜는 다시 돌림 목록에 남는다.
+    # run.sh · run.ps1 은 0 처럼 알림판 줄을 보내고 끝 코드는 그대로 남긴다
+    return 3 if left else 0
 
 
 if __name__ == '__main__':

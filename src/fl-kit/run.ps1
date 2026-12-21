@@ -3,8 +3,10 @@
 #   run.ps1                     그날 대화
 #   run.ps1 --dry               상태를 갱신하지 않는 시험 실행(알림판 · 지휘자 탭에 안 보냄)
 #   run.ps1 --date 2026-11-20 --max-weight 6000000
-# 맥과 다른 점: 잠금은 파일을 쥐고 있는 동안만(Enter-Lock, 끊긴 실행의 잠금이 남지 않음), 2시간 상한은 프로세스 트리째 끄기,
+# 맥과 다른 점: 잠금은 파일을 쥐고 있는 동안만(Enter-Lock, 끊긴 실행의 잠금이 남지 않음), 실제 시계 상한은 띄운 프로세스의 트리째 끄기(Invoke-PyUntil),
 #   파이썬은 -X utf8 로(윈도우 기본 글자표가 cp949 라 기록 · 상태 파일이 깨지지 않게), 못 보낸 알림은 BurntToast → WinRT 토스트로 화면 알림(Orca 없는 PC 는 그 밤 새 줄을 알림 하나로, 맥과 같음).
+# 하룻밤 흐름은 run.sh 와 같다: 앞 실행이 끝까지 못 돈 날짜(state\redo.json)를 먼저 다시 돌리고(시작부터 45분 안, 한 번에 둘까지) 그다음 그날(자기 시작부터 2시간).
+#   마감은 시험 · 점검용으로 FEEDBACK_LOOP_DAY_SECS · FEEDBACK_LOOP_REDO_SECS 로 바꿀 수 있다.
 # 윈도우 공용 함수는 세팅 키트 win-common 의 복사본(win\wincommon.ps1, 고칠 때는 원본에서). 시험용 바꿔 끼우기: FEEDBACK_LOOP_PYTHON · FEEDBACK_LOOP_CLAUDE
 # 한글이 든 파일이라 BOM 있는 UTF-8 로 저장한다(5.1 은 BOM 이 없으면 한글이 깨짐). 5.1 에 없는 문법(?: ?? && ||)은 쓰지 않는다.
 $ErrorActionPreference = 'Continue'
@@ -36,7 +38,7 @@ function Find-Python39 {
     return $null
 }
 
-# 파이썬을 -X utf8 -I 로 돌리고 출력을 run.log 에 붙인다. 끝 코드(시간 초과는 맥 perl alarm 과 같은 142)
+# 파이썬을 -X utf8 -I 로 돌리고 출력을 run.log 에 붙인다. 끝 코드(시간 초과는 142). 알림판 보내기 같은 짧은 일용: 오래 도는 nightly.py 는 Invoke-PyUntil
 function Invoke-Py {
     param([string[]]$PyArgs, [int]$TimeoutSec = 900)
     $r = Invoke-Native $script:Py.Exe (@($script:Py.Pre) + @('-X', 'utf8', '-I') + $PyArgs) $TimeoutSec
@@ -50,6 +52,58 @@ function Invoke-Py {
     return [int]$r.Code
 }
 
+# 지금 시각(epoch 초, 실제 시계). 맥 run.sh 의 date +%s 와 같다
+function Get-Epoch {
+    $epoch = New-Object DateTime -ArgumentList 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)
+    return [int64][Math]::Floor(([DateTime]::UtcNow - $epoch).TotalSeconds)
+}
+
+# nightly.py 를 실제 시계 마감(epoch 초)까지만 돌린다(맥 run.sh 의 run_until 과 같은 뜻).
+# 한 번에 길게 기다리지 않고 15초마다 실제 시계를 다시 봐서, PC 가 잠든 시간도 세고 마감을 넘으면 띄운 프로세스(와 그 아래 자식)만 끈다.
+# 끝 코드: 마감을 넘어 껐으면 142(맥과 같음), 못 띄웠으면 1. 출력은 run.log 에 붙인다
+function Invoke-PyUntil {
+    param([string[]]$PyArgs, [int64]$UntilAt)
+    $so = [System.IO.Path]::GetTempFileName()
+    $se = [System.IO.Path]::GetTempFileName()
+    $code = 1
+    try {
+        $argv = @($script:Py.Pre) + @('-X', 'utf8', '-I') + $PyArgs
+        $a = @($argv | Where-Object { $null -ne $_ -and $_ -ne '' })
+        $sp = @{ FilePath = $script:Py.Exe; NoNewWindow = $true; PassThru = $true; RedirectStandardOutput = $so; RedirectStandardError = $se }
+        if ($a.Count -gt 0) {
+            $sp.ArgumentList = (($a | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' ')
+        }
+        $p = Start-Process @sp
+        $null = $p.Handle   # Windows PowerShell 5.1 에서 끝 코드를 잃지 않게 핸들을 잡아 둔다
+        $over = $false
+        while (-not $p.WaitForExit(15000)) {
+            if ((Get-Epoch) -ge $UntilAt) { $over = $true; break }
+        }
+        if ($over) {
+            Write-Log $Log '실제 시계 마감을 넘어 끔'
+            try { & taskkill.exe /T /F /PID $p.Id 2>&1 | Out-Null } catch { }
+            try { if (-not $p.HasExited) { $p.Kill() } } catch { }
+            try { $null = $p.WaitForExit(5000) } catch { }   # 끈 뒤 출력 파일을 놓을 때까지 잠깐
+            $code = 142
+        } else {
+            $code = [int]$p.ExitCode
+        }
+    } catch {
+        Write-Log $Log ('파이썬 실행 못 함: ' + $_.Exception.Message)
+        $code = 1
+    }
+    $text = ''
+    try { $text += (Read-Utf8 $so) } catch { }
+    try { $text += (Read-Utf8 $se) } catch { }
+    if ($text) {
+        if (-not $text.EndsWith("`n")) { $text += "`n" }
+        Add-Utf8 $Log $text
+    }
+    Remove-Item -LiteralPath $so -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $se -Force -ErrorAction SilentlyContinue
+    return [int]$code
+}
+
 function Send-Board {
     param([string[]]$BArgs = @())
     # 탭 사정이면 1분 간격 3번 다시 보므로 10분
@@ -59,6 +113,44 @@ function Send-Board {
 # 지휘자 탭에 못 보내면 안 있는 밤은 알림판 줄이 비어 있어 아무도 모르니 알림판에 위험 한 줄(run.sh ask_fail 과 같은 글)
 function Send-AskFail {
     $null = Send-Board -BArgs @('--line', ('[알림판] 위험 | 피드백 루프 | ' + (Get-Date -Format 'MM-dd HH:mm') + ' 규칙 고칠 안 결정 요청을 지휘자 탭에 못 보냄(state/board-pending-지휘자.txt 에 남아 다음 밤에 다시 보냄) | 추천: 지휘자가 그 파일 줄과 state/board-send.log 보고 안 정하기 | 답 전할 곳: 지휘자'))
+}
+
+# 밤 실행 한 번이 끝난 뒤 알림판 줄 보내기(맥 run.sh 의 night() 뒷부분과 같은 갈래). $Since 는 그 실행을 시작한 때:
+# 이번 실행이 새로 쓴 줄만 보낸다(지난 줄을 다시 보내지 않게). $Risk · $Fix 는 실패 때 알림판 위험 줄에 적을 까닭 · 추천
+function Send-NightLines {
+    param([int]$Rc, [datetime]$Since, [bool]$IsTest, [string]$Risk, [string]$Fix)
+    $boardLine = Join-Path $St 'board-line.txt'
+    $askLine = Join-Path $St 'ask-line.txt'
+    # 알림판: 위험 줄만 차 있고 위험 없는 밤은 비어 있어 보내지 않는다. 안이 있는 밤은 [결정 요청] 줄을 탭 "지휘자" 로(run.sh 와 같은 갈래)
+    if ($IsTest) {
+    } elseif (($Rc -eq 0 -or $Rc -eq 3) -and (Test-Path -LiteralPath $boardLine) -and ((Get-Item -LiteralPath $boardLine).LastWriteTime -ge $Since)) {
+        # rc 3 = 끝까지 못 봄(모델 부르기 실패 · 멈춤 · 상한), 보고서 · 알림판 줄은 씀(run.sh 와 같음)
+        $null = Send-Board
+        $r2 = Send-Board -BArgs @('--tab', '지휘자', '--src', $askLine)
+        # board-send 4 = Orca 없는 PC 라 파일에만 남김: 위험 아님
+        if ($r2 -ne 0 -and $r2 -ne 4) { Send-AskFail }
+    } elseif ($Rc -ne 0) {
+        $null = Send-Board -BArgs @('--line', ('[알림판] 위험 | 피드백 루프 | ' + (Get-Date -Format 'MM-dd HH:mm') + ' ' + $Risk + ' | 추천: ' + $Fix + ' | 답 전할 곳: 지휘자'))
+    } else {
+        $null = Send-Board -BArgs @('--pending-only')
+        $r2 = Send-Board -BArgs @('--tab', '지휘자', '--pending-only')
+        if ($r2 -ne 0 -and $r2 -ne 4) { Send-AskFail }
+    }
+}
+
+# nightly.py 한 번(그날 또는 다시 돌릴 날짜 하나)과 그 줄 보내기. $UntilAt = 실제 시계 마감(epoch 초). 끝 코드를 돌려준다
+function Invoke-NightOnce {
+    param([int64]$UntilAt, [string]$What, [string[]]$NArgs)
+    $isTest = ($NArgs -contains '--dry') -or ($NArgs -contains '--plan')
+    $since = Get-Date
+    $env:FEEDBACK_LOOP_DEADLINE = [string]$UntilAt   # nightly.py 가 10분 전부터 새 모델 부르기를 멈추고 보고서를 쓴다. 끄기는 그래도 안 끝날 때의 뒤받침
+    $rc = Invoke-PyUntil -PyArgs (@((Join-Path $Tools 'nightly.py')) + $NArgs) -UntilAt $UntilAt
+    Write-Log $Log ('끝 rc=' + $rc)
+    $how = $(if ($rc -eq 142) { '실제 시계 상한을 넘어 꺼져' } else { '중간에 멈춰' })
+    $risk = '저녁 일괄 실패(rc ' + $rc + '): ' + $What + ' 실행이 ' + $how + ' 그 날짜 보고 없음'
+    $fix = '다음 실행이 그 날짜를 먼저 다시 돌림(손으로 할 것 없음). 세 번 돌려도 안 되면 알림판에 따로 알림'
+    Send-NightLines -Rc $rc -Since $since -IsTest $isTest -Risk $risk -Fix $fix
+    return $rc
 }
 
 function Invoke-Night {
@@ -71,36 +163,40 @@ function Invoke-Night {
         return 1
     }
     $isTest = ($NightArgs -contains '--dry') -or ($NightArgs -contains '--plan')
-    $start = Get-Date
     $claude = Find-Claude -Override ([string]$env:FEEDBACK_LOOP_CLAUDE)
     if (-not $claude) {
         Write-Log $Log 'claude 를 못 찾음(claude.exe · claude.cmd · %USERPROFILE%\.local\bin\claude.exe) → 못 돎'
+        Write-Log $Log '끝 rc=1'
+        Send-NightLines -Rc 1 -Since (Get-Date) -IsTest $isTest -Risk '저녁 일괄 실패(claude 를 못 찾음), 오늘 아침 보고 없음' -Fix '지휘자가 state/run.log · state/nightly.log 보고 손으로 다시 돌리기'
         $rc = 1
-        $why = 'claude 를 못 찾음'
     } else {
         $env:FEEDBACK_LOOP_CLAUDE = $claude   # nightly.py 가 같은 claude 를 부르게(tools\common.py claude_bin)
-        # 한 번 실행이 멈춰도 다음 밤이 막히지 않게 상한 2시간
-        $rc = Invoke-Py -PyArgs (@((Join-Path $Tools 'nightly.py')) + $NightArgs) -TimeoutSec 7200
-        $why = 'rc ' + $rc
-    }
-    Write-Log $Log ('끝 rc=' + $rc)
-
-    # 알림판: 위험 줄만 차 있고 위험 없는 밤은 비어 있어 보내지 않는다. 안이 있는 밤은 [결정 요청] 줄을 탭 "지휘자" 로(run.sh 와 같은 갈래)
-    $boardLine = Join-Path $St 'board-line.txt'
-    $askLine = Join-Path $St 'ask-line.txt'
-    if ($isTest) {
-    } elseif (($rc -eq 0 -or $rc -eq 3) -and (Test-Path -LiteralPath $boardLine) -and ((Get-Item -LiteralPath $boardLine).LastWriteTime -ge $start)) {
-        # rc 3 = 모델 부르기가 모두 실패(로그인 만료 등), 보고서 · 알림판 줄은 씀(run.sh 와 같음)
-        $null = Send-Board
-        $r2 = Send-Board -BArgs @('--tab', '지휘자', '--src', $askLine)
-        # board-send 4 = Orca 없는 PC 라 파일에만 남김: 위험 아님
-        if ($r2 -ne 0 -and $r2 -ne 4) { Send-AskFail }
-    } elseif ($rc -ne 0) {
-        $null = Send-Board -BArgs @('--line', ('[알림판] 위험 | 피드백 루프 | ' + (Get-Date -Format 'MM-dd HH:mm') + ' 저녁 일괄 실패(' + $why + '), 오늘 아침 보고 없음 | 추천: 지휘자가 state/run.log · state/nightly.log 보고 손으로 다시 돌리기 | 답 전할 곳: 지휘자'))
-    } else {
-        $null = Send-Board -BArgs @('--pending-only')
-        $r2 = Send-Board -BArgs @('--tab', '지휘자', '--pending-only')
-        if ($r2 -ne 0 -and $r2 -ne 4) { Send-AskFail }
+        # 하룻밤: 앞 실행이 끝까지 못 돈 날짜를 먼저 다시 돌리고 그다음 그날(run.sh 와 같음). 다시 돌리기는 모두 시작부터 REDO_SECS(45분) 안에서,
+        # 하나라도 끝까지 못 돌면(네트워크 · 결제가 아직이면) 나머지는 다음 실행으로. 그날 실행은 자기 시작부터 DAY_SECS(2시간).
+        # 하룻밤 가중 상한(3.0M)은 nightly 가 이 실행기 한 번 전체로 나눠 쓴다(FEEDBACK_LOOP_START). 손으로 준 날짜(--date) · 시험 실행은 다시 돌리기 없음
+        $nightStart = Get-Epoch
+        $env:FEEDBACK_LOOP_START = [string]$nightStart
+        $daySecs = 7200
+        $redoSecs = 2700
+        if ($env:FEEDBACK_LOOP_DAY_SECS -match '^\d+$') { $daySecs = [int]$env:FEEDBACK_LOOP_DAY_SECS }
+        if ($env:FEEDBACK_LOOP_REDO_SECS -match '^\d+$') { $redoSecs = [int]$env:FEEDBACK_LOOP_REDO_SECS }
+        if (-not ($isTest -or ($NightArgs -contains '--date'))) {
+            $redoEnd = $nightStart + $redoSecs
+            $rl = Invoke-Native $script:Py.Exe (@($script:Py.Pre) + @('-X', 'utf8', '-I', (Join-Path $Tools 'nightly.py'), '--redo-list')) 120
+            if ($rl.Err) { Add-Utf8 $Log (([string]$rl.Err).TrimEnd() + "`n") }
+            $days = @(([string]$rl.Out -split "`r?`n") | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^\d{4}-\d{2}-\d{2}$' })
+            foreach ($d in $days) {
+                $left = $redoEnd - (Get-Epoch)
+                if ($left -lt 1200) {
+                    Write-Log $Log ('다시 돌리기 ' + $d + ': 남은 시간 ' + $left + '초라 다음 실행으로')
+                    break
+                }
+                Write-Log $Log ('다시 돌리기 ' + $d + ': 앞 실행이 끝까지 못 돈 날짜')
+                $r = Invoke-NightOnce -UntilAt $redoEnd -What ($d + ' 다시 돌림') -NArgs @('--date', $d, '--redo')
+                if ($r -ne 0) { break }
+            }
+        }
+        $rc = Invoke-NightOnce -UntilAt ((Get-Epoch) + $daySecs) -What '그날' -NArgs $NightArgs
     }
     # Orca 없는 PC: 이 밤에 파일에만 남긴 줄을 쉬운 말 화면 알림 하나로(실행 한 번에 하나). Orca 있는 PC 는 아무것도 안 함
     if (-not $isTest) { $null = Send-Board -BArgs @('--notify') }

@@ -58,8 +58,10 @@ REPORT_RUN = os.path.join(C.STATE, 'report-run.txt')  # nightly 가 적는 「�
 # 오늘 밤 다시 보낼 때 나이가 24시간 앞뒤 몇 분으로 갈림. 원래 흐름(못 보내면 다음 밤에 다시)을 한 번은 살리고 이틀 지난 줄은 자르게 30시간
 STALE_H = 30
 # 허용 · 선택 창(duty-watch PROMPT 와 같은 꼴에 질문 창 하나 더)
+# 신뢰 창은 Claude Code 2.1.353 부터 「Quick safety check: is this a project you created or one you trust?」로 소문자이고
+# 머리 「Accessing workspace」도 없다. 옛 대문자 문구와 둘 다 잡게 그 부분만 대소문자를 가리지 않는다
 PROMPT = re.compile(r'Do you want to (proceed|make this edit|create|allow)|❯ 1\. Yes|Esc to cancel · Tab to amend'
-                    r'|Would you like to proceed|Is this a project you created or one you trust|Enter to select')
+                    r'|Would you like to proceed|(?i:is this a project you created or one you trust)|Enter to select')
 
 
 def orca_candidates():

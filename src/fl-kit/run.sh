@@ -30,11 +30,43 @@ cleanup() { rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null; }
 trap cleanup EXIT
 trap 'cleanup; exit 143' TERM INT HUP
 
-# 한 번 실행이 멈춰도 다음 밤이 막히지 않게 상한 2시간(맥에는 timeout 이 없어 perl alarm)
-start=$(date +%s)
-perl -e 'alarm shift; exec @ARGV' 7200 python3 -I "$AGENT_HOME/tools/nightly.py" "$@" >> "$LOG" 2>&1
-rc=$?
-echo "$(date '+%F %T') 끝 rc=$rc" >> "$LOG"
+# 실제 시계 상한: perl alarm 으로 건 2시간은 맥이 잠든 시간을 세지 않아 한 번의 실행이 몇 시간씩 이어질 수 있다.
+# run_until 은 15초마다 실제 시계(time)를 보고 마감을 넘으면 자식 프로세스 나무(python 과 claude -p 까지)를 TERM, 20초 뒤 KILL 로 끈다.
+# 끝 코드 142 는 예전 alarm 과 같은 값. 자식을 따로 프로세스 묶음으로 떼지 않는다: launchd 가 작업을 끌 때 묶음째 정리해 남는 것이 없게.
+# nightly.py 는 같은 마감을 FEEDBACK_LOOP_DEADLINE 으로 받아 10분 전부터 새 모델 부르기를 멈추고 보고서를 쓴다. 끄기는 그래도 안 끝날 때의 뒤받침.
+run_until() {  # $1 = 마감(epoch), 나머지 = 명령
+  perl -MPOSIX=:sys_wait_h,strftime -e '
+    my $end = shift;
+    my $pid = fork;
+    defined $pid or exit 1;
+    if (!$pid) { exec @ARGV; exit 127 }
+    sub tree {  # $pid 와 그 아래 모든 프로세스
+      my %kids;
+      for (`ps -axo pid=,ppid=`) { my ($p, $pp) = split; push @{$kids{$pp}}, $p if defined $pp }
+      my @out; my @q = ($pid);
+      while (@q) { my $x = shift @q; push @out, $x; push @q, @{$kids{$x} || []} }
+      return @out;
+    }
+    sub stop {  # 나무를 TERM, 자식이 20초 안에 안 끝나면 그때 나무에 KILL
+      my @t = tree();
+      kill "TERM", @t;
+      for (1 .. 20) { return if waitpid($pid, WNOHANG) == $pid; sleep 1 }
+      kill "KILL", grep { kill 0, $_ } @t;
+      waitpid($pid, 0);
+    }
+    $SIG{$_} = sub { stop(); exit 143 } for qw(TERM INT HUP);
+    $SIG{CHLD} = sub {};  # 자식이 끝나면 sleep 을 깨워 바로 끝 코드를 넘김
+    while (1) {
+      if (waitpid($pid, WNOHANG) == $pid) { exit(($? & 127) ? 128 + ($? & 127) : $? >> 8) }
+      if (time >= $end) {
+        print STDERR strftime("%Y-%m-%d %H:%M:%S", localtime) . " 실제 시계 마감을 넘어 끔\n";
+        stop();
+        exit 142;
+      }
+      sleep 15;
+    }' "$@"
+}
+
 # 시험 실행(--dry · --plan)은 알림판 · 지휘자 탭 줄을 건드리지도 보내지도 않는다(--plan 은 줄을 새로 쓰지 않아 지난 줄이 남아 있음).
 # 안이 있는 밤은(반영은 사용자 예 뒤에만, 지휘자는 추천을 붙여 묻는다) state/ask-line.txt 의 [결정 요청] 줄을 지휘자 탭(~/.claude/conductor-project 의 main 탭)으로 보낸다.
 # 알림판 줄(board-line.txt)은 위험 줄만 차 있고, 위험 없는 밤은 비어 있어 보내지 않는다(안 0 밤 결과는 run.log 에만).
@@ -61,21 +93,58 @@ ask_send() {
   local r=$?
   (( r == 0 || r == 4 )) || ask_fail
 }
-# nightly 끝 코드 3 = 모델 부르기가 모두 실패(로그인 만료 등). 보고서 · 알림판 줄(판정 못 함 까닭)은 썼으니 0 처럼 보내고 끝 코드는 3 으로 남긴다.
-# 실패 갈래(rc != 0)를 먼저 보면 rc 3 밤이 「저녁 일괄 실패(rc 3)」로 덮여 까닭이 사라져서, 새로 쓴 알림판 줄이 있는 rc 3 은 보내는 갈래로 먼저 받는다
-if (( ${@[(I)--dry]} || ${@[(I)--plan]} )); then
-  :
-elif (( rc == 0 || rc == 3 )) && [[ -f $ST/board-line.txt ]] && (( $(stat -f %m "$ST/board-line.txt") >= start )); then
-  # 이번 실행이 새로 쓴 줄만 보낸다(지난 줄을 다시 보내지 않게)
-  python3 -I "$AGENT_HOME/tools/board-send.py" >> "$LOG" 2>&1
-  ask_send --src "$ST/ask-line.txt"
-elif (( rc != 0 )); then
-  # 실패(로그인 만료 · 멈춤 · 시간 초과)면 아침에 지휘자가 보도록 알림판 줄을 위험으로 덮어쓴다
-  board_risk "저녁 일괄 실패(rc $rc), 오늘 아침 보고 없음" '지휘자가 state/run.log · state/nightly.log 보고 손으로 다시 돌리기'
-else
-  python3 -I "$AGENT_HOME/tools/board-send.py" --pending-only >> "$LOG" 2>&1
-  ask_send --pending-only
+
+# 밤 실행 한 번과 그 줄 보내기. $1 = 마감(epoch), $2 = 알림판 줄에 적을 이름, 나머지 = nightly 인자
+# nightly 끝 코드 3 = 보고서 · 알림판 줄은 썼지만 끝까지 못 봄(모델 부르기 실패 · 멈춤 · 상한, 그 날짜는 다시 돌림 목록에).
+# 0 처럼 보내고 끝 코드는 3 으로 남긴다. 실패 갈래(rc != 0)를 먼저 보면 rc 3 밤이 「저녁 일괄 실패(rc 3)」로 덮여 까닭이 사라지므로
+# 새로 쓴 알림판 줄이 있는 rc 3 은 보내는 갈래로 먼저 받는다
+night() {
+  local until_at=$1 what=$2 s r
+  shift 2
+  s=$(date +%s)
+  start=$s  # board_risk 가 「이번 밤 실행이 쓴 줄」을 가리는 기준
+  export FEEDBACK_LOOP_DEADLINE=$until_at
+  run_until $until_at python3 -I "$AGENT_HOME/tools/nightly.py" "$@" >> "$LOG" 2>&1
+  r=$?
+  echo "$(date '+%F %T') 끝 rc=$r" >> "$LOG"
+  if (( ${@[(I)--dry]} || ${@[(I)--plan]} )); then
+    :
+  elif (( r == 0 || r == 3 )) && [[ -f $ST/board-line.txt ]] && (( $(stat -f %m "$ST/board-line.txt") >= s )); then
+    # 이번 실행이 새로 쓴 줄만 보낸다(지난 줄을 다시 보내지 않게)
+    python3 -I "$AGENT_HOME/tools/board-send.py" >> "$LOG" 2>&1
+    ask_send --src "$ST/ask-line.txt"
+  elif (( r != 0 )); then
+    # 실패(로그인 만료 · 멈춤 · 시간 초과)면 아침에 지휘자가 보도록 알림판 줄을 위험으로 덮어쓴다
+    board_risk "저녁 일괄 실패(rc $r): $what 실행이 $( (( r == 142 )) && echo '실제 시계 상한을 넘어 꺼져' || echo '중간에 멈춰') 그 날짜 보고 없음" '다음 실행이 그 날짜를 먼저 다시 돌림(손으로 할 것 없음). 세 번 돌려도 안 되면 알림판에 따로 알림'
+  else
+    python3 -I "$AGENT_HOME/tools/board-send.py" --pending-only >> "$LOG" 2>&1
+    ask_send --pending-only
+  fi
+  return $r
+}
+
+# 하룻밤: 앞 실행이 끝까지 못 돈 날짜를 먼저 다시 돌리고 그다음 그날(실패한 밤 뒤 아무도 다시 돌리지 않으면
+# 그 날짜 메시지가 며칠째 판정 없이 남는다). 다시 돌리기는 모두 시작부터 REDO_SECS(45분) 안에서,
+# 하나라도 끝까지 못 돌면(네트워크 · 결제가 아직이면) 나머지는 다음 실행으로. 그날 실행은 자기 시작부터 DAY_SECS(2시간).
+# 하룻밤 가중 상한(3.0M)은 nightly 가 이 실행기 한 번 전체로 나눠 쓴다(FEEDBACK_LOOP_START). 손으로 준 날짜(--date) · 시험 실행은 다시 돌리기 없음
+NIGHT_START=$(date +%s)
+export FEEDBACK_LOOP_START=$NIGHT_START
+DAY_SECS=${FEEDBACK_LOOP_DAY_SECS:-7200}
+REDO_SECS=${FEEDBACK_LOOP_REDO_SECS:-2700}
+if ! (( ${@[(I)--dry]} || ${@[(I)--plan]} || ${@[(I)--date]} )); then
+  redo_end=$(( NIGHT_START + REDO_SECS ))
+  for d in $(python3 -I "$AGENT_HOME/tools/nightly.py" --redo-list 2>> "$LOG" | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); do
+    left=$(( redo_end - $(date +%s) ))
+    if (( left < 1200 )); then
+      echo "$(date '+%F %T') 다시 돌리기 $d: 남은 시간 ${left}초라 다음 실행으로" >> "$LOG"
+      break
+    fi
+    echo "$(date '+%F %T') 다시 돌리기 $d: 앞 실행이 끝까지 못 돈 날짜" >> "$LOG"
+    night $redo_end "$d 다시 돌림" --date $d --redo || break
+  done
 fi
+night $(( $(date +%s) + DAY_SECS )) "그날" "$@"
+rc=$?
 # 보고서는 30일 뒤 지운다(대화 짧은 인용이 들어 있음). 밤 기록(nightly/*.json)은 지우지 않고 인용 든 칸(res · confirmed · classify 의 안 밖)만 뺀다.
 # 안(classify.proposals 의 번호 · 열쇠 · 파일 · 줄 · 바꿀 글)은 오래된 거절 안에 근거가 늘어 다시 정할 때 decide.py 와 이미 낸 안 거르기가 읽는다. 거절 보관 · 답 기록은 남긴다
 find "$AGENT_HOME/reports" -type f -mtime +30 -name '*.md' -delete 2>/dev/null

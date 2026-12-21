@@ -4,6 +4,9 @@
 - 지시문 첫머리로 단계를 알아보고, 받은 id 마다 정해 둔 답을 --output-format json 꼴로 낸다.
   1차 거름: 모두 후보 / 확정: 모두 정정 / 원인 · 안: 안 둘(P1 · P2) / 쓸모 판정: 모두 쓸모 있음.
 - FEEDBACK_LOOP_FAKE_FAIL=login 이면 로그인 없는 claude 처럼 is_error 답과 끝 코드 1.
+  net · billing 은 12-18 · 12-16 실제 실패 글(ENOTFOUND · 결제 밀림)로, hang 은 FEEDBACK_LOOP_FAKE_HANG 초 멈춤(실제 시계 상한 시험, 12-21).
+  FEEDBACK_LOOP_FAKE_FAIL_PHASE=verify 처럼 주면 그 단계만 실패(일부 실패 밤 흉내).
+- FEEDBACK_LOOP_FAKE_SKIP=1 이면 확정 단계 답에서 마지막 id 를 늘 빼먹는다(부르기는 잘 되는데 답이 빠지는 밤, 12-21).
 """
 import json
 import os
@@ -27,6 +30,8 @@ def main():
     elif '**확정**하는 판정자' in system:
         phase, out = 'verify', [{'id': i, 'label': 'Y', 'kind': '정정', 'evidence': '표로 하라고 했잖아',
                                  'claude_did': '표 대신 글로 정리함', 'lesson': '정리 형식을 사용자가 말한 대로 따른다'} for i in ids]
+        if os.environ.get('FEEDBACK_LOOP_FAKE_SKIP') and out:
+            out = out[:-1]
     elif '**원인**을 가리고' in system:
         first, last = (ids[0], ids[-1]) if ids else ('', '')
         phase, out = 'classify', {
@@ -52,8 +57,16 @@ def main():
         # 병렬 호출이 한 파일에 덧붙이면 윈도우에서 줄이 겹칠 수 있어 호출마다 한 파일
         with open(os.path.join(d, f'call-{time.time_ns()}-{os.getpid()}.json'), 'w', encoding='utf-8') as f:
             json.dump({'phase': phase, 'ids': len(ids), 'sysfile': bool(sf), 'syslen': len(system), 'argv': argv}, f, ensure_ascii=False)
-    if os.environ.get('FEEDBACK_LOOP_FAKE_FAIL') == 'login':  # 로그인 없는 PC 흉내(키트 시험의 실제 글, 12-06 지휘자 F-a)
-        print(json.dumps({'type': 'result', 'is_error': True, 'result': 'Not logged in · Please run /login'}, ensure_ascii=False))
+    fail = os.environ.get('FEEDBACK_LOOP_FAKE_FAIL')
+    if fail and os.environ.get('FEEDBACK_LOOP_FAKE_FAIL_PHASE', phase) != phase:
+        fail = None
+    if fail == 'hang':
+        time.sleep(float(os.environ.get('FEEDBACK_LOOP_FAKE_HANG') or 3600))
+    texts = {'login': 'Not logged in · Please run /login',  # 로그인 없는 PC 흉내(키트 시험의 실제 글, 12-06 지휘자 F-a)
+             'net': f'API Error: Unable to connect to API server {chr(0x2014)} check your internet or DNS (ENOTFOUND)',  # 12-18 nightly.log
+             'billing': "Claude Code can't use your Claude subscription, usually because a payment is past due"}  # 12-16 · 12-17 nightly.log
+    if fail in texts:
+        print(json.dumps({'type': 'result', 'is_error': True, 'result': texts[fail]}, ensure_ascii=False))
         sys.exit(1)
     model = arg('--model') or 'opus'
     print(json.dumps({'type': 'result', 'is_error': False, 'result': json.dumps(out, ensure_ascii=False),

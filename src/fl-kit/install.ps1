@@ -4,7 +4,7 @@
 #   install.ps1 -Uninstall        작업 스케줄러에서 작업을 뺌. 설치 폴더 · 보고서 · state 는 그대로 남김
 #   install.ps1 -AgentDir <폴더>  설치 위치(기본 %USERPROFILE%\Agents\feedback-loop. 시험할 때 바꿈)
 # 작업: \feedback-loop\nightly = 매일 22:30 run.ps1. 사람 계정으로 로그인해 있을 때만 돈다(헤드리스 claude 가 그 사용자 로그인을 씀).
-#   PC 가 꺼져 있었으면 켜진 뒤 돈다(정오 전이면 nightly.py 가 어제 것을 봄). 겹치면 새것은 건너뜀. 3시간 넘으면 작업 스케줄러가 멈춤.
+#   PC 가 꺼져 있었으면 켜진 뒤 돈다(정오 전이면 nightly.py 가 어제 것을 봄). 겹치면 새것은 건너뜀. 4시간 넘으면 작업 스케줄러가 멈춤.
 # 설치 위치에 이미 다른 내용의 파일이 있으면 덮기 전에 state\backup\<시각>\ 에 복사해 둔다.
 # 세팅 키트 pc-optimizer 의 install.ps1 꼴, 공용 함수는 win\wincommon.ps1(키트 win-common 복사본). 한글이 든 파일이라 BOM 있는 UTF-8 로 저장한다.
 param(
@@ -99,8 +99,8 @@ if ($DryRun) {
     Say '미리보기였으므로 아무것도 바꾸지 않았음'
     exit 0
 }
-# 밤 실행 2시간 상한(run.ps1) + 알림판 보내기 몇 분이라 작업 상한은 3시간
-try { $reg = Register-UserTask -TaskPath $TaskPath -Name $TaskName -Script $script -When Daily -AtHour 22.5 -LimitMinutes 180 -Description 'feedback-loop nightly' }
+# 밤 실행: 앞 날짜 다시 돌리기 45분 + 그날 2시간(run.ps1, 실제 시계 기준) + 알림판 보내기 몇 번(한 번에 최대 10분)이라 작업 상한은 4시간
+try { $reg = Register-UserTask -TaskPath $TaskPath -Name $TaskName -Script $script -When Daily -AtHour 22.5 -LimitMinutes 240 -Description 'feedback-loop nightly' }
 catch { Say ('!! 작업 ' + $TaskName + ' 등록 실패: ' + $_.Exception.Message + ' (회사 PC 면 작업 등록이 정책으로 막혔을 수 있어요)'); exit 1 }
 Say ('작업 ' + $TaskName + ': 매일 22:30 등록함 (' + $reg.State + ', 로그인 방식 ' + $reg.Principal.LogonType + ')')
 Say ('설치 완료: feedback-loop → ' + $AgentDir + '. 처음 한 번은 run.ps1 --dry 로 시험해 보세요(Claude 를 부르므로 비용이 듭니다).')
