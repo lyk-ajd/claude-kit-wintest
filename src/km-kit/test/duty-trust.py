@@ -45,9 +45,13 @@ OPEN_OUT = json.dumps({'result': {'terminal': {'handle': 'term_x', 'title': 'x'}
 box = ['╭─ Accessing workspace: ────────╮', '│ /work/new-proj', '│ Quick safety check: Is this a project you created or one you trust?',
        '│ ❯ No, exit', '│   Yes, I trust this folder', '│ Enter to confirm · Esc to cancel', '╰──────────────╯']
 boxy = [x.replace('│ ❯ No', '│   No').replace('│   Yes', '│ ❯ Yes') for x in box]
+# Claude Code 2.1.353: 창 머리 「Accessing workspace」 없음, 질문이 소문자 「is this a project」(12-21 실행 파일 대조)
+box353 = ['╭──────────────╮'] + [x.replace('Is this', 'is this') for x in box[1:]]
+boxy353 = [x.replace('│ ❯ No', '│   No').replace('│   Yes', '│ ❯ Yes') for x in box353]
 fake = [Q, '❯ No, exit', '  Yes, I trust this folder', '', '╭──────╮', '│ ❯ ', '╰──────╯', '  ? for shortcuts']
 cases += [
   ('테두리 · 바닥 줄이 있는 실제 꼴', [box, boxy, ['done']], '예 고름', [D, E]),
+  ('2.1.353 꼴(창 머리 없이 소문자 질문)도 예 고름', [box353, boxy353, ['done']], '예 고름', [D, E]),
   ('세션 출력 아래 입력 칸이 있으면 창 아님', [fake], '신뢰 창 없음(아무것도 안 보냄)', []),
   ('세션 출력 표시(⏺)가 있으면 안 보냄', [['⏺ 결과를 정리했어요'] + no], '신뢰 창 없음(아무것도 안 보냄)', []),
   ('창 머리가 없으면 안 보냄', [['❯ No, exit', '  Yes, I trust this folder']], '신뢰 창 없음(아무것도 안 보냄)', []),
@@ -300,7 +304,7 @@ for label, scr, must, never in [
         ('감시: 위쪽에 신뢰 창 글귀 + 맨 아래 입력 칸 → 안 깸(10분 뒤 한 번 깨움도 없음)', ['⏺ 설명: Yes, I trust this folder 와 No, exit 줄이 있어요', ''] + inB, '시간 끝', ['[허용 창]', '[신뢰']),
         ('감시: 2.1.345 권한 창 실화면(❯ 1. Yes · 2. No · 소문자 바닥 줄) → 깸', permN, '[허용 창] 2분 넘게 남음', ['--trust']),
         ('감시: 권한 창 바닥 줄이 아예 없는 꼴 → 깸', permNF, '[허용 창] 2분 넘게 남음', ['--trust']),
-        ('감시: 2.1.345 실화면 바닥 줄만 남은 꼴(창 머리 · ❯ 1. Yes 가 화면 위로 밀림) → 깸', [' Do you want to', '   2. No', FOOT345], '[허용 창]', ['--trust']),
+        ('감시: 2.1.345 실화면 바닥 줄만 남은 꼴(창 머리 · ❯ 1. Yes 가 화면 위로 밀림) → 창 모양 아님으로 10분 뒤 한 번 깸(12-21 원본 438d1e9)', [' Do you want to', '   2. No', FOOT345], '[허용 창 글귀, 창 모양 아님', ['--trust', '--deny term_']),
         ('감시: 편집 창 선택지의 (shift+tab) 은 입력 칸 꼬리가 아님 → 깸', editN, '[허용 창] 2분 넘게 남음', ['--trust']),
         ('감시: 모드 전환 창(Use bypass permissions for …, 바닥 줄 없음) → 깸', modeN, '[모드 전환 창]', ['--trust', '[허용 창]']),
         ('감시: 모드 전환 창 바닥 줄에 shift+tab to cycle 가 있어도 → 깸', mB, '[모드 전환 창]', ['--trust', '[허용 창]']),
@@ -347,15 +351,18 @@ print('통과' if good else '실패', '--opened 명령 줄 |', r.stderr.strip()[
 print('통과' if st == 0o600 else '실패', '기록 파일 600 |', oct(st)); ok += st == 0o600; cases.append(None)
 # 실제 Claude Code 판의 창 글귀 대조(이 맥에 판이 있을 때만): 감시 · 누르기가 찾는 글귀가 실행 파일에 그대로 있나. 판이 글귀를 바꾸면 여기서 먼저 걸림
 import glob, mmap
-_vs = sorted(glob.glob(os.path.expanduser('~/.local/share/claude/versions/*')), key=os.path.getmtime)
+_vs = sorted((v for v in glob.glob(os.path.expanduser('~/.local/share/claude/versions/*')) if os.path.isfile(v)), key=os.path.getmtime)   # 12-16 무렵부터 bundles/ 폴더가 같이 있음(판 이름은 그 안 실행 파일로 가는 링크)
 if _vs:
     _want = ['Is this a project you created or one you trust', 'Yes, I trust this folder', 'No, exit', 'Make auto mode your default permission mode',
              'Yes, set auto mode as my default', 'No, keep ', 'This folder configures hooks', 'These will apply without asking', 'External imports',
              BT, ST, 'Stay in ', UB, AB, 'Use bypass permissions for ', SU,
              'No, and tell Claude what to do differently', "and don't ask again", 'Do you want to proceed?', 'Esc to cancel']
     with open(_vs[-1], 'rb') as _f, mmap.mmap(_f.fileno(), 0, access=mmap.ACCESS_READ) as _m:
-        _miss = [w for w in _want if _m.find(w.encode()) < 0]
-    _re_ok = all(r.search(w) for r, w in ((mod.TRUST, _want[1]), (mod.TRUST_NO, _want[2]), (mod.AUTO, _want[4]), (mod.AUTO_NO, 'No, keep default'), (mod.SPECIAL, _want[0]), (mod.TRUST_WARN, _want[6]),
+        # 첫 글자 소문자로 바뀐 꼴은 실제로 바뀐 두 글귀(2.1.353 「is this a project」 · 「esc to cancel」, 감시 정규식도 대소문자 없이 봄)만 받는다.
+        # 다른 글귀(예: 신뢰 창 훅 경고)가 바뀌면 대소문자를 가리는 정규식이 놓치니 여기서 걸려야 한다(키트 작업 끝 검토 12-21)
+        _lc = {'Is this a project you created or one you trust', 'Esc to cancel'}
+        _miss = [w for w in _want if _m.find(w.encode()) < 0 and not (w in _lc and _m.find((w[:1].lower() + w[1:]).encode()) >= 0)]
+    _re_ok = all(r.search(w) for r, w in ((mod.TRUST, _want[1]), (mod.TRUST_NO, _want[2]), (mod.AUTO, _want[4]), (mod.AUTO_NO, 'No, keep default'), (mod.SPECIAL, _want[0]), (mod.SPECIAL, 'is this a project you created or one you trust'), (mod.TRUST_WARN, _want[6]),
                                             (mod.BYPASS, BT), (mod.SETUP, ST), (mod.MODE_STAY, SY), (mod.MODE_BYPASS, UB), (mod.MODE_BYPASS, AB), (mod.SPECIAL, BT), (mod.SPECIAL, ST),
                                             (mod.DENY_NO, '  3. No, and tell Claude what to do differently (esc)'), (mod.PROMPT, 'Do you want to proceed?')))
     good = not _miss and _re_ok
@@ -364,7 +371,7 @@ else:
     print('건너뜀 실제 판 창 글귀 대조(이 맥에 ~/.local/share/claude/versions 없음)')
 kinds = [(mod.dialog_kind(mB), '모드 전환'), (mod.dialog_kind(mBu), '모드 전환'), (mod.dialog_kind(mS), 'auto 설정'), (mod.dialog_kind(mB[4:]), '모드 전환'),
          (mod.dialog_kind(mode(ST, setup=True, extra=['│ ' + BT])), '모드 전환'), (mod.dialog_kind(mSw), None),
-         (mod.dialog_kind(no), '신뢰'), (mod.dialog_kind(aY), 'auto'), (mod.dialog_kind(chat), None), (mod.dialog_kind(None), None), (mod.dialog_kind(doc), None)]
+         (mod.dialog_kind(no), '신뢰'), (mod.dialog_kind(box353), '신뢰'), (mod.dialog_kind(aY), 'auto'), (mod.dialog_kind(chat), None), (mod.dialog_kind(None), None), (mod.dialog_kind(doc), None)]
 kok = sum(a == b for a, b in kinds)
 print(f'trust_yes {ok}/{len(cases)} · dialog_kind {kok}/{len(kinds)}')
 shutil.rmtree(_tmp, ignore_errors=True)

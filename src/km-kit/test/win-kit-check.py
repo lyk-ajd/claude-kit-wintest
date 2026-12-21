@@ -328,6 +328,12 @@ p = os.path.join(K, 'conductor', '.claude', 'conductor', 'lib', 'test_acct_gate.
 if os.path.isfile(p) and PY:
     rc, o, e = run([shutil.which(PY) or PY, '-B', '-I', p], timeout=120)
     selftest_out('test_acct_gate.py', rc, o, e)
+# 당번 감시 허용 창 거절(--deny) · 계정 복사 창 · 창 모양 판정(12-21 원본 438d1e9 옮김): 윈도우 「> 1.」 선택 표시 · CRLF 화면 · 감시 루프를 가짜 화면으로.
+# 진짜 Orca 에 닿지 않음(run 을 바꿔 끼움). 실제 Orca 화면 글자는 Actions 로 못 봄(처음 돌려 보고 확인)
+p = os.path.join(K, 'conductor', '.claude', 'conductor', 'lib', 'test_duty_watch.py')
+if os.path.isfile(p) and PY:
+    rc, o, e = run([shutil.which(PY) or PY, '-B', '-I', p], timeout=300)
+    selftest_out('test_duty_watch.py', rc, o, e)
 # 지휘자 층 규칙 점검의 워크트리 판정(하위 에이전트 · 스크래치패드 워크트리 빼기)을 윈도우 git 이 적는 경로로
 p = os.path.join(K, 'conductor', '.claude', 'conductor', 'lib', 'test_rules_wt.py')
 if os.path.isfile(p) and PY:
