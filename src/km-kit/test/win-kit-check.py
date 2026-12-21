@@ -346,7 +346,7 @@ if os.path.isfile(p) and PY:
 # 새벽 탭 정리 · Orca 알림 띄우기 · 메모리 돌보기(12-22 원본 667460b 옮김): 모두 가짜 Orca. ORCA_BIN 을 없는 자리로 줘 진짜 탭에 닿을 길을 막는다
 _orca_bin = ENV.get('ORCA_BIN')
 ENV['ORCA_BIN'] = os.path.join(F, 'no-orca')
-for t in ('test_tab_tidy.py', 'test_orca_bell.py', 'test_mem_care.py'):
+for t in ('test_tab_tidy.py', 'test_orca_bell.py', 'test_mem_care.py', 'test_name_sync.py'):
     p = os.path.join(K, 'conductor', '.claude', 'conductor', 'lib', t)
     if os.path.isfile(p) and PY:
         rc, o, e = run([shutil.which(PY) or PY, '-B', '-I', p], timeout=300)
