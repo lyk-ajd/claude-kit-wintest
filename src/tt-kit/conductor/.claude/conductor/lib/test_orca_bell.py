@@ -32,16 +32,17 @@ F = os.path.join(tmp, 'state', 'acct-bell.json')
 PIDS = {'term_a': 100, 'term_b': 101}
 WT = {'unread': False, 'isActive': False, 'agents': [dict(paneKey='Pterm_a:L', stateStartedAt=1, lastAssistantMessage='어제 답')]}
 RANG, WAITS, SETS = [], [], []
-STUCK = []   # 읽음으로 안 바뀌는 Orca
+LOST = []   # 워크트리 목록을 못 주는 횟수
 
 
 def sh(*a, timeout=20):
     if a[1:3] == ('worktree', 'set'):
-        SETS.append(a[4:6])
-        if a[4] == 'path:/wt/a' and not STUCK:
-            WT['unread'] = a[5] == '--unread'
+        SETS.append(a)
         return '{}'
     if a[1:3] == ('worktree', 'ps'):
+        if LOST:
+            LOST.pop()
+            raise TimeoutError
         return json.dumps({'result': {'worktrees': [dict(WT, path='/wt/a'), dict(path='/wt/b', unread=True)]}})
     if a[1:3] == ('terminal', 'list'):
         return json.dumps({'result': {'terminals': [dict(handle='term_a', recordedPaneKey='Pterm_a:L'), dict(handle='term_b', tabId='Pterm_b', leafId='L')]}})
@@ -68,7 +69,7 @@ def fresh():
     RANG.clear()
     WAITS.clear()
     SETS.clear()
-    STUCK.clear()
+    LOST.clear()
     WT.update(unread=False, isActive=False)
     PIDS.update(term_a=100, term_b=101)
 
@@ -108,23 +109,34 @@ fresh()
 check('벨은 썼는데 Orca 에 안 뜨면 못 띄운 것(3초까지 기다려 봄)', notify('term_a', bell=rings(mark=False)) is False and WAITS == [1, 1, 1] and len(RANG) == 1, (WAITS, RANG))
 check('안 뜬 창에도 다시 울리지 않고, 계속 못 띄운 것으로 답함', notify('term_a', now=1050.0) is False and len(RANG) == 1, RANG)
 fresh()
-WT['isActive'] = True
-check('지금 보고 있는 워크트리는 표시가 안 켜져도 띄운 것', notify('term_a', bell=rings(mark=False)) is True)
-fresh()
 check('폴더를 모르면 떴는지 못 보니 못 띄운 것으로 봄(글로도 알리게)', notify('term_a', wt=None, bell=rings(mark=False)) is False and WAITS == [] and len(RANG) == 1)
+# 표시로 못 가리는 곳(이미 읽지 않음 · 보고 있음): 이 컴퓨터에서 벨이 뜬 것을 본 적이 있어야 띄운 것
+for name, st in (('이미 읽지 않음이던 곳', dict(unread=True)), ('지금 보고 있는 곳', dict(isActive=True)), ('보고 있고 읽지 않음인 곳', dict(unread=True, isActive=True))):
+    fresh()
+    WT.update(st)
+    check(name + ': 뜬 것을 본 적이 없으면 울려도 못 띄운 것(글로도 알림)', notify('term_a', bell=rings(mark=False)) is False and len(RANG) == 1)
+    fresh()
+    notify('term_a')
+    WT.update({'unread': False, **st})
+    was = dict(WT)
+    check(name + ': 본 적이 있으면 띄운 것이고, 읽지 않음 표시는 건드리지 않음', notify('term_b', now=1010.0, bell=rings(mark=False)) is True and len(RANG) == 2 and WT == was and SETS == [], (RANG, SETS))
+    PIDS['term_b'] = 901
+    check(name + ': 30일 넘은 기록은 치지 않음', notify('term_b', now=1000.0 + 31 * 86400, bell=rings(mark=False)) is False and len(RANG) == 3)
 fresh()
-WT['unread'] = True
-check('이미 읽지 않음이던 곳: 잠깐 읽음으로 바꾸고 울려 정말 떴는지 봄', notify('term_a') is True and SETS == [('path:/wt/a', '--read')] and WT['unread'] is True, SETS)
-fresh()
-WT['unread'] = True
-check('이미 읽지 않음이던 곳에 벨이 안 뜨면 못 띄운 것이고, 읽지 않음은 되돌림', notify('term_a', bell=rings(mark=False)) is False and SETS == [('path:/wt/a', '--read'), ('path:/wt/a', '--unread')] and WT['unread'] is True, SETS)
-fresh()
-WT['unread'] = True
-check('벨을 못 써도 읽지 않음은 되돌림', notify('term_a', bell=rings(False)) is False and WT['unread'] is True and b._load(F) == {}, SETS)
-fresh()
-WT['unread'] = True
-STUCK.append(1)
-check('읽음으로 못 바꾸면 떴는지 못 가리니 못 띄운 것', notify('term_a') is False and len(RANG) == 1 and WT['unread'] is True, SETS)
+notify('term_a')
+WT['unread'] = False
+check('본 적이 있어도, 안 보는 곳의 꺼진 표시가 안 켜지면 못 띄운 것', notify('term_b', bell=rings(mark=False)) is False)
+for name, n in (('울리기 전', 1), ('읽은 답을 적을 때와 울리기 전', 2)):
+    fresh()
+    notify('term_a')
+    WT['unread'] = True
+    LOST[:] = [1] * 2 if n == 2 else [1]
+    if n == 1:
+        b.note_read, _nr = (lambda *a: None), b.note_read
+    r = notify('term_b', bell=rings(mark=False))
+    if n == 1:
+        b.note_read = _nr
+    check(f'{name} 워크트리 목록을 못 읽으면 못 띄운 것(원래 켜져 있던 표시를 벨 덕으로 보지 않음)', r is False and len(RANG) == 2, RANG)
 fresh()
 check('벨을 못 쓰면 못 띄운 것이고 기록도 안 남김', notify('term_a', bell=rings(False)) is False and b._load(F) == {})
 check('다음에는 다시 울려 봄', notify('term_a') is True and len(RANG) == 2)

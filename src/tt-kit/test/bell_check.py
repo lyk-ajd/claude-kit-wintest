@@ -116,8 +116,9 @@ def try_ring(w, name, again=False):
     orca('worktree', 'set', '--worktree', 'id:' + w['id'], '--read')
     time.sleep(3)
     u0 = unread(w['path'])
-    if os.path.exists(st):
-        os.remove(st)
+    for f in (st, st + '.ok'):   # 이 창에서 정말 떴는지만 보게 앞 기록을 지움
+        if os.path.exists(f):
+            os.remove(f)
     t0 = time.time()
     r = b.notify(t['handle'], key(t), w['path'], path=st)
     took = round(time.time() - t0, 1)
@@ -136,15 +137,16 @@ def try_ring(w, name, again=False):
     ck(name + ': 같은 창에는 다시 울리지 않음', b.notify(t['handle'], key(t), w['path'], path=st) is True and os.path.getmtime(st) == n0)
     if not again:
         return
-    set_ = lambda how: orca('worktree', 'set', '--worktree', 'id:' + w['id'], how)
-    for name2, bell, want in (('이미 읽지 않음이던 곳: 벨이 뜬 것을 가려냄', b.ring, True), ('이미 읽지 않음이던 곳: 벨이 안 뜨면 못 띄운 것이고 읽지 않음은 되돌림', lambda p: True, False)):
-        set_('--unread')
+    for seen in (True, False):
+        orca('worktree', 'set', '--worktree', 'id:' + w['id'], '--unread')
         time.sleep(2)
         u0 = unread(w['path'])
         os.remove(st)
-        r = b.notify(t['handle'], key(t), w['path'], path=st, bell=bell)
+        if not seen:
+            os.remove(st + '.ok')
+        r = b.notify(t['handle'], key(t), w['path'], path=st)
         time.sleep(1)
-        ck(name + ': ' + name2, u0 is True and r is want and unread(w['path']) is True, (u0, r, unread(w['path'])))
+        ck(f"{name}: 이미 읽지 않음이던 곳은 이 컴퓨터에서 뜬 것을 본 적이 {'있으면 띄운 것' if seen else '없으면 글로도 알림'}, 표시는 그대로", u0 is True and r is seen and unread(w['path']) is True, (u0, r, unread(w['path'])))
 
 
 term(B, 'front', 'Write-Output front')

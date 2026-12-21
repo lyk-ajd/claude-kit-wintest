@@ -206,7 +206,7 @@ def facts(now=None):
                          own=wid.partition('::')[0] in own, looking=bool(w.get('isActive')),
                          live=bool(l), pid=l and l['pid'], remote=bool(l and l['remote']), sid=sid, used=used, src=src, cron=cron,
                          busy=bool(l and l['status'] != 'idle') or g.get('state', 'done') != 'done', connected=bool(t.get('connected')),
-                         out=out, start=l['start'] / 1000 if l else 0,
+                         out=out, since=s['since'] if s.get('since') and s.get('sid') == sid else opened(s, l, now) if l else 0,   # 그 대화를 연 때(record() 가 적음)
                          # 그 탭에서 마지막으로 일한 때. 다시 열린 세션은 열릴 때 대화 전체를 읽으므로 그 시각으로 본다. Orca 의 agent 목록에 없으면 모름(0)
                          at=max(up, l['start'] / 1000 if l else 0) if up else 0))
     return rows
@@ -219,8 +219,8 @@ def pick(rows, now, keep=frozenset(), lim=None):
     old, day = lim['tidy_old_d'] * 86400, lim['tidy_copy_h'] * 3600
 
     def can(r):
-        # 하루 안에 열었거나 쓴 탭은 어느 까닭으로도 닫지 않는다(읽으려고 다시 연 옛 대화가 다음 새벽에 닫히지 않게)
-        return bool(r['sid'] and r['repo'] and r['ws'] and (r['live'] or not r['connected']) and now - r['out'] >= QUIET_S and now - max(r['at'], r['start']) >= day
+        # 하루 안에 연 탭은 어느 까닭으로도 닫지 않는다(읽으려고 다시 연 옛 대화가 다음 새벽에 닫히지 않게)
+        return bool(r['sid'] and r['repo'] and r['ws'] and (r['live'] or not r['connected']) and now - r['out'] >= QUIET_S and now - r['since'] >= day
                     and not (r['twin'] or r['own'] or r['busy'] or r['looking'] or r['cron'] or (nfc(r['repo']), nfc(r['ws'])) in keep or (nfc(r['repo']), '*') in keep))
     out, gone = [], set()
 
@@ -235,7 +235,9 @@ def pick(rows, now, keep=frozenset(), lim=None):
         q = max(v, key=lambda r: (r['live'], r['at'], r['out']))   # 남길 탭: 켜져 있고 마지막에 쓴 것(다른 탭은 그 뒤 나눈 말을 모른다)
         for r in v if q['live'] else []:                           # 다 꺼져 있으면 어느 쪽이 쓰던 것인지 몰라 「쉼」에 맡긴다
             # 원격으로 이어진 탭은 남길 탭도 원격일 때만 닫는다(폰에서 보던 대화가 끊기지 않게)
-            if r is not q and can(r) and r['at'] and r['at'] <= q['at'] and (q['remote'] or not r['remote']):
+            # 이 탭의 마지막 말은 이 탭이 마지막으로 움직인 때(at)보다도, 두 탭이 같이 쓰는 대화의 마지막 말(used)보다도 늦을 수 없다.
+            # 모든 탭이 매일 새로 뜨고 그 대화를 매일 쓰는 곳에서는 이 탭에서 쓴 것인지 못 가려 남겨 둔다
+            if r is not q and can(r) and r['at'] and r['at'] <= q['at'] and now - min(r['at'], r['used'] or r['at']) >= day and (q['remote'] or not r['remote']):
                 add(r, '겹침', q)
     for r in rows:
         if r['pane'] not in gone and can(r) and r['used'] is not None and now - r['used'] >= old:
@@ -319,14 +321,31 @@ def ok_to_close(r):
     return (t['handle'], not t.get('recordedPaneKey') and sum(tab(x) == tab(t) for x in T) == 1) if ok else None
 
 
+def opened(s, l, now):
+    """이 탭의 대화를 연 때를 처음 적을 값. 탭은 그대로인데 대화 번호만 바뀌었으면(/clear · /resume) 프로세스가 뜬 때가 아니라 지금으로 본다"""
+    return now if s and s.get('sid') != l['sid'] else l['start'] / 1000
+
+
 def record():
-    """켜진 탭의 대화 번호를 적어 둔다(30일 안 보인 탭은 뺌)"""
+    """켜진 탭의 대화 번호 · 시작한 폴더 · 그 대화를 연 때(since)를 적어 둔다(30일 안 보인 탭은 뺌).
+    계정을 바꾸거나 PC 를 껐다 켜면 모든 탭이 새로 떠서 프로세스가 뜬 때로는 언제 열었는지 모른다. 바로 앞에 적을 때도 켜져 있던 대화면 연 때를 잇는다"""
     if not C.lim()['tidy']:
         return
-    s, now = _load(_sids(), {}), int(time.time())
-    for k, l in live().items():
-        s[k] = dict(sid=l['sid'], cwd=l['cwd'], seen=now)
-    _save(_sids(), {k: v for k, v in s.items() if now - v.get('seen', 0) < 30 * 86400})
+    old, L, now = _load(_sids(), {}), live(), int(time.time())
+    last = max((v.get('seen', 0) for v in old.values()), default=0)
+    new = dict(old)
+    for k, l in L.items():
+        # 같은 탭, 아니면 지금은 없는 탭에서 옮겨 온 것(그 탭이 아직 켜져 있으면 사용자가 하나 더 연 것이라 잇지 않는다)
+        was = next((v for p, v in [(k, old.get(k) or {}), *old.items()] if v.get('sid') == l['sid'] and v.get('seen') == last and (p == k or p not in L)), {})
+        new[k] = dict(sid=l['sid'], cwd=l['cwd'], seen=now, since=was.get('since') or opened(old.get(k), l, now))
+    _save(_sids(), {k: v for k, v in new.items() if now - v.get('seen', 0) < 30 * 86400})
+
+
+def forget(pane):
+    """닫은 탭의 줄을 지운다. 사용자가 바로 다시 열면 새로 연 것으로 보게"""
+    s = _load(_sids(), {})
+    if s.pop(pane, None):
+        _save(_sids(), s)
 
 
 def note(r, why):
@@ -371,6 +390,7 @@ def run():
         try:
             C.orca('terminal', 'close', '--terminal', h[0], *(['--tab'] if h[1] else []))
             done.append(why)
+            forget(r['pane'])
         except Exception as e:
             note(r, '닫기 실패, 열려 있을 수 있음')
             held.append(f'{name}({str(e)[:60]})')

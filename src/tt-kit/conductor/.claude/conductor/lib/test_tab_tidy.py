@@ -2,7 +2,7 @@
 고르기 · 사실 모으기 · 화면 판단 · 닫기 흐름 · 처음 알림을 본다.
   python3 -I -B test_tab_tidy.py
 끝 코드: 0 통과, 1 실패."""
-import calendar, json, os, shutil, sys, tempfile, time
+import calendar, json, os, shutil, sys, tempfile, time, types
 for _s in (sys.stdout, sys.stderr):
     try:
         _s.reconfigure(encoding='utf-8', errors='replace')
@@ -23,7 +23,7 @@ def check(name, c, extra=''):
 
 
 def row(h, **k):
-    d = dict(pane=h, twin=False, start=0, wid='r::/w', cwd='/w', title=h, repo='가', ws='나', own=False, looking=False, live=True, pid=1, remote=False,
+    d = dict(pane=h, twin=False, since=0, wid='r::/w', cwd='/w', title=h, repo='가', ws='나', own=False, looking=False, live=True, pid=1, remote=False,
              sid='s' + h, used=N - 2 * H, src=None, cron=False, busy=False, connected=True, out=N - 2 * H, at=N - 30 * H)
     return {**d, **k}
 
@@ -49,8 +49,9 @@ check('겹침: 다 꺼져 있으면 닫지 않음', got([row('a', sid='x', **OFF
 check('겹침: 셋이면 하나만 남김', len(got([row(h, sid='x') for h in 'abc'])) == 2)
 check('쉼: 7일 쉰 탭은 닫음, 6일은 그대로', got([row('a', used=N - 7 * D), row('b', used=N - 6 * D)]) == {'a': '쉼'})
 check('쉼: 날 수는 기준 파일로 바꿈', got([row('a', used=N - 7 * D)], tidy_old_d=14) == {})
-check('쉼: 읽으려고 다시 연 탭은 하루 동안 그대로', got([row('a', **OLD, start=N - 2 * H)]) == {} and got([row('a', **{**OLD, 'at': N - 2 * H})]) == {} and got([row('a', **OLD, start=N - 2 * D)]) == {'a': '쉼'})
-check('쉼: Orca 의 agent 목록에 없는 탭은 연 때로 봄', got([row('a', **{**OLD, 'at': 0}, start=N - 9 * D)]) == {'a': '쉼'} and got([row('a', **{**OLD, 'at': 0}, start=N - 5 * H)]) == {})
+check('쉼: 읽으려고 다시 연 탭은 하루 동안 그대로', got([row('a', **OLD, since=N - 2 * H)]) == {} and got([row('a', **OLD, since=N - 2 * D)]) == {'a': '쉼'})
+check('쉼: 계정을 바꿔 새로 뜬 탭(방금 움직인 것으로 보임)도 연 지 오래면 닫음', got([row('a', **{**OLD, 'at': N - 2 * H}, since=N - 9 * D)]) == {'a': '쉼'})
+check('쉼: Orca 의 agent 목록에 없는 탭은 연 때로 봄', got([row('a', **{**OLD, 'at': 0}, since=N - 9 * D)]) == {'a': '쉼'} and got([row('a', **{**OLD, 'at': 0}, since=N - 5 * H)]) == {})
 check('쉼: 재워진 탭도 7일이면 닫음', got([row('a', used=N - 7 * D, **OFF)]) == {'a': '쉼'})
 check('Claude 가 끝나고 셸이 살아 있는 터미널은 그대로', got([row('a', **OLD, live=False, pid=None)]) == {})
 for name, k in (('일하는 중', dict(busy=True)), ('지휘자 프로젝트', dict(own=True)), ('지금 보고 있는 워크트리', dict(looking=True)), ('세션 예약을 건 대화', dict(cron=True)),
@@ -59,7 +60,7 @@ for name, k in (('일하는 중', dict(busy=True)), ('지휘자 프로젝트', d
     check(f'7일 쉬어도 그대로: {name}', got([row('a', **{**OLD, **k})]) == {})
 check('빼는 목록: 워크트리 하나와 프로젝트 전체', got([row('a', **OLD), row('b', repo='다', **OLD), row('c', repo='라', **OLD)], {('가', '나'), ('다', '*')}) == {'c': '쉼'})
 check('복사본: 원래 대화가 같은 폴더에 켜져 있고 하루 쉬면 닫음', got([row('a', src='sb', used=N - 25 * H), row('b')]) == {'a': '복사본'})
-check('복사본: 오늘 다시 연 탭은 그대로', got([row('a', src='sb', used=N - 25 * H, at=N - 5 * H), row('b')]) == {})
+check('복사본: 오늘 다시 연 탭은 그대로', got([row('a', src='sb', used=N - 25 * H, since=N - 5 * H), row('b')]) == {})
 check('복사본: 원래 대화가 안 켜져 있으면 그대로', got([row('a', src='sz', used=N - 25 * H), row('b', sid='sz', **OFF)]) == {})
 check('복사본: 다른 워크트리면 그대로', got([row('a', src='sb', used=N - 25 * H), row('b', wid='r::/z')]) == {})
 for o in (1, -1):
@@ -183,7 +184,7 @@ F = facts()
 check('사실: 켜진 탭의 대화 · 상태 · 보고 있는 곳 · 마지막으로 일한 때', (F['h1']['sid'], F['h1']['busy'], F['h1']['looking'], F['h1']['at'], F['h1']['cwd']) == ('s1', True, True, T - 3 * H, '/a/안쪽'), F['h1'])
 check('사실: 재워진 탭은 적어 둔 대화 번호를 씀', (F['h2']['sid'], F['h2']['live'], F['h2']['src'], F['h2']['at'], F['h2']['cwd']) == ('s2', False, 's1', T - 9 * H, '/a/속'), F['h2'])
 check('사실: 번호를 적은 뒤에 또 쓴 재워진 탭은 대화 번호를 모르는 것으로 둠(그새 다른 대화일 수 있음)', F['h5']['sid'] is None and F['h6']['sid'] is None and F['h7']['sid'] is None, (F['h5'], F['h6'], F['h7']))
-check('사실: agent 목록에 없는 켜진 탭은 언제 썼는지 모름(0), 연 때는 따로', (F['h4']['sid'], F['h4']['at'], F['h4']['start'], F['h4']['cwd']) == ('s4', 0, T - 3 * H, '/a'), F['h4'])
+check('사실: agent 목록에 없는 켜진 탭은 언제 썼는지 모름(0), 연 때는 따로', (F['h4']['sid'], F['h4']['at'], F['h4']['since'], F['h4']['cwd']) == ('s4', 0, T - 3 * H, '/a'), F['h4'])
 check('사실: 같은 자리에 둘이 잡히면 표시해 둠(닫지 않음)', F['h7']['twin'] and F['h8']['twin'] and not F['h1']['twin'])
 _ag, LIST['agent', 'list'] = LIST['agent', 'list'], {'다른 이름': []}
 try:
@@ -362,7 +363,35 @@ LIM['tidy'] = 0
 check('끄면 아무것도 안 함', m.night('2027-01-01', '2027-01-03') == (None, {'off': True}))
 LIM['tidy'] = 1
 
-# 8) 다시 여는 명령
+# 8) 연 때(since): 한 시간마다 적는 record() 를 흉내 낸 시계로 돌려 봄
+_live, _time, now = m.live, m.time, [0]
+m.time = types.SimpleNamespace(**{k: getattr(_time, k) for k in ('strftime', 'localtime', 'monotonic', 'sleep')}, time=lambda: now[0])
+
+
+def ages(days, tabs, every=H):
+    """tabs(시각) → {탭: (대화, 뜬 시각)} 을 days 일 동안 한 시간마다 적고, 끝에 탭마다 연 지 며칠로 보는지"""
+    m._save(m._sids(), {})
+    for i in range(int(days * D / every) + 1):
+        now[0] = T + i * every
+        L = {k: dict(pid=1, start=st * 1000, sid=sid, cwd='/w', status='idle', remote=False) for k, (sid, st) in tabs(now[0]).items()}
+        m.live = lambda: L
+        m.record()
+    s = m._load(m._sids(), {})
+    return {k: round((now[0] - s[k]['since']) / D, 1) for k in L}
+
+
+boot = lambda t: T + (t - T) // D * D       # 날마다 같은 때에 모든 탭이 새로 뜸
+check('연 때: 날마다 새로 뜨는 탭도 처음 연 때를 이음(계정 바꾸기 · PC 껐다 켜기)', ages(9, lambda t: {'a': ('s1', boot(t))}) == {'a': 9.0})
+check('연 때: 새로 뜨며 자리가 바뀌어도 이음', ages(9, lambda t: {f'a{(t - T) // D}': ('s1', boot(t))}) == {'a9': 9.0})
+check('연 때: 켜 둔 대화를 다른 탭에 하나 더 열면 그 탭은 연 때부터', ages(9, lambda t: {'a': ('s1', T), **({'b': ('s1', T + 8 * D)} if t >= T + 8 * D else {})}) == {'a': 9.0, 'b': 1.0})
+check('연 때: 꺼져 있던 탭을 다시 열면 그때부터', ages(9, lambda t: {'z': ('s0', T), **({} if T + 2 * D < t < T + 8 * D else {'a': ('s1', T if t < T + 8 * D else T + 8 * D)})})['a'] == 1.0)
+check('연 때: 같은 탭에서 다른 대화를 열면(/clear · /resume) 프로세스가 오래됐어도 그때부터', ages(9, lambda t: {'a': ('s1' if t < T + 8 * D else 's2', T)}) == {'a': 1.0})
+m._save(m._sids(), {'a': dict(sid='s1', seen=T, since=T - 5 * D), 'b': dict(sid='s2', seen=T, since=T - 5 * D)})
+m.forget('a')
+check('닫은 탭의 줄은 지움(바로 다시 열면 새로 연 것)', list(m._load(m._sids(), {})) == ['b'])
+m.live, m.time = _live, _time
+
+# 9) 다시 여는 명령
 d = dict(cwd="/a b/it's", sid='u-1')
 check('다시 여는 명령: 맥은 셸 따옴표, 윈도우는 PowerShell 5.1 문법', m.reopen(d, False) == "cd '/a b/it'\"'\"'s' && claude --resume u-1"
       and m.reopen(d, True) == "Set-Location -LiteralPath '/a b/it''s'; claude --resume u-1", (m.reopen(d, False), m.reopen(d, True)))

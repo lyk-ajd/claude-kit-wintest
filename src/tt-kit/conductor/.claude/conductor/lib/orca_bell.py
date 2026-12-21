@@ -89,32 +89,40 @@ def read_before_bell(path=None):
 
 
 def _wts(wt, sh=_sh):
-    """Orca 목록에서 그 폴더의 워크트리 줄들. 못 읽으면 []"""
+    """Orca 목록에서 그 폴더의 워크트리 줄들. 없으면 [], 목록을 못 읽으면 None"""
     try:
         ws = json.loads(sh(ORCA, 'worktree', 'ps', '--limit', '1000', '--json'))['result']['worktrees']
         return [w for w in ws if winproc.cfgn(w.get('path')) == winproc.cfgn(wt)]
     except Exception:
-        return []
+        return None
 
 
-def shown(wt, sh=_sh, wait=time.sleep):
-    """벨 뒤에 그 워크트리가 읽지 않음으로 바뀌었는지(지금 보고 있는 워크트리면 표시 없이도 됨)"""
+def shown(wt, before, path, now, sh=_sh, wait=time.sleep):
+    """벨 뒤에 정말 떴는지. before 는 울리기 전 워크트리 줄들. 꺼져 있던 읽지 않음이 켜지면 뜬 것이고, 그 사실을 path + '.ok' 에 적어 둔다.
+    이미 읽지 않음이던 곳(막 다시 연 탭은 대개 그렇다)과 지금 보고 있는 곳은 표시로 못 가려, 30일 안에 이 컴퓨터에서 뜬 것을 본 적이 있을 때만 뜬 것으로 본다.
+    표시를 껐다 켜 보지는 않는다: 읽음으로 바꾸면 그 워크트리의 다른 탭에 와 있던 알림까지 지워진다"""
+    if not before:
+        return False
+    try:
+        with open(path + '.ok', encoding='utf-8') as f:
+            proved = 0 <= now - json.load(f)['at'] < 30 * 86400
+    except Exception:
+        proved = False
+    if any(w.get('unread') for w in before):
+        return proved
     for i in range(4):
-        if any(w.get('unread') or w.get('isActive') for w in _wts(wt, sh)):
+        ws = _wts(wt, sh) or []
+        if any(w.get('unread') for w in ws):
+            _save(path + '.ok', {'at': now})
             return True
         if i < 3:
             wait(1)
-    return False
-
-
-def mark(ws, how, sh=_sh):
-    for w in ws:
-        sh(ORCA, 'worktree', 'set', '--worktree', 'path:' + w['path'], how, '--json')
+    return proved and any(w.get('isActive') for w in ws)
 
 
 def note_read(wt, path, now, sh=_sh):
     d = _notes(path)
-    for w in _wts(wt, sh):
+    for w in _wts(wt, sh) or []:
         if not w.get('unread'):
             d.setdefault(w['path'], {}).update({msg_key(a): now for a in w.get('agents') or []})
     d = {k: {m: t for m, t in v.items() if isinstance(t, (int, float)) and now - t < 7 * 86400} for k, v in d.items()}
@@ -266,16 +274,11 @@ def notify(handle, pane=None, wt=None, now=None, path=None, sh=_sh, bell=ring, o
         return False
     if wt:
         note_read(wt, path, now, sh)
-    # 이미 읽지 않음이던 곳(막 다시 연 탭은 대개 그렇다)은 벨이 떴는지 가릴 수 없어, 잠깐 읽음으로 바꾸고 울린 뒤 다시 켜졌는지 본다
-    was = [w for w in _wts(wt, sh) if w.get('unread')] if wt else []
-    mark(was, '--read', sh)
-    clear = bool(wt) and not (was and any(w.get('unread') for w in _wts(wt, sh)))
+    before = _wts(wt, sh) if wt else None
     if not bell(where):
-        mark(was, '--unread', sh)
         _save(path, {k: v for k, v in _load(path).items() if k != key})
         return False
-    if not (clear and shown(wt, sh, wait)):   # 벨은 썼는데 Orca 에 떴는지 못 봤다: 떴다고 하면 사용자가 창을 놓치니 글로 알리게 한다
-        mark(was, '--unread', sh)
+    if not shown(wt, before, path, now, sh, wait):   # 벨은 썼는데 Orca 에 떴는지 못 봤다: 떴다고 하면 사용자가 창을 놓치니 글로도 알리게 한다
         return False
     _save(path, {**_load(path), key: [pid, now, 1]})
     return True
