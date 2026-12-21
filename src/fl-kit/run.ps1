@@ -148,7 +148,12 @@ function Invoke-NightOnce {
     Write-Log $Log ('끝 rc=' + $rc)
     $how = $(if ($rc -eq 142) { '실제 시계 상한을 넘어 꺼져' } else { '중간에 멈춰' })
     $risk = '저녁 일괄 실패(rc ' + $rc + '): ' + $What + ' 실행이 ' + $how + ' 그 날짜 보고 없음'
-    $fix = '다음 실행이 그 날짜를 먼저 다시 돌림(손으로 할 것 없음). 세 번 돌려도 안 되면 알림판에 따로 알림'
+    # 「다음 실행이 다시 돌림」은 꺼져 끝난 때(142)만 맞다: 그 밖의 실패는 nightly 가 날짜를 다시 돌림 목록에 적기 전에 죽었을 수 있다(run.sh 와 같음)
+    if ($rc -eq 142 -or $rc -eq 143) {
+        $fix = '다음 실행이 그 날짜를 먼저 다시 돌림(손으로 할 것 없음). 세 번 돌려도 안 되면 알림판에 따로 알림'
+    } else {
+        $fix = '지휘자가 state/run.log · state/nightly.log 보고 손으로 다시 돌리기(이 실패는 다시 돌림 목록에 안 남을 수 있음)'
+    }
     Send-NightLines -Rc $rc -Since $since -IsTest $isTest -Risk $risk -Fix $fix
     return $rc
 }

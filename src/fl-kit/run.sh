@@ -99,7 +99,7 @@ ask_send() {
 # 0 처럼 보내고 끝 코드는 3 으로 남긴다. 실패 갈래(rc != 0)를 먼저 보면 rc 3 밤이 「저녁 일괄 실패(rc 3)」로 덮여 까닭이 사라지므로
 # 새로 쓴 알림판 줄이 있는 rc 3 은 보내는 갈래로 먼저 받는다
 night() {
-  local until_at=$1 what=$2 s r
+  local until_at=$1 what=$2 s r fix
   shift 2
   s=$(date +%s)
   start=$s  # board_risk 가 「이번 밤 실행이 쓴 줄」을 가리는 기준
@@ -115,7 +115,14 @@ night() {
     ask_send --src "$ST/ask-line.txt"
   elif (( r != 0 )); then
     # 실패(로그인 만료 · 멈춤 · 시간 초과)면 아침에 지휘자가 보도록 알림판 줄을 위험으로 덮어쓴다
-    board_risk "저녁 일괄 실패(rc $r): $what 실행이 $( (( r == 142 )) && echo '실제 시계 상한을 넘어 꺼져' || echo '중간에 멈춰') 그 날짜 보고 없음" '다음 실행이 그 날짜를 먼저 다시 돌림(손으로 할 것 없음). 세 번 돌려도 안 되면 알림판에 따로 알림'
+    # 「다음 실행이 다시 돌림」은 꺼져 끝난 때(142 · 143)만 맞다: 그 밖의 실패는 nightly 가 날짜를 다시 돌림 목록에 적기 전에 죽었을 수 있어
+    # (대화 기록 읽기 오류 · 인자 오류) 매일 같은 실패가 「손으로 할 것 없음」으로만 나가지 않게 로그를 보라고 한다
+    if (( r == 142 || r == 143 )); then
+      fix='다음 실행이 그 날짜를 먼저 다시 돌림(손으로 할 것 없음). 세 번 돌려도 안 되면 알림판에 따로 알림'
+    else
+      fix='지휘자가 state/run.log · state/nightly.log 보고 손으로 다시 돌리기(이 실패는 다시 돌림 목록에 안 남을 수 있음)'
+    fi
+    board_risk "저녁 일괄 실패(rc $r): $what 실행이 $( (( r == 142 )) && echo '실제 시계 상한을 넘어 꺼져' || echo '중간에 멈춰') 그 날짜 보고 없음" "$fix"
   else
     python3 -I "$AGENT_HOME/tools/board-send.py" --pending-only >> "$LOG" 2>&1
     ask_send --pending-only
