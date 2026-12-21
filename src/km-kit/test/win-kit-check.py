@@ -203,6 +203,15 @@ for i in range(9):
         blocked = i
         break
 check('3 훅 동작', '하위 에이전트 시간당 8번 뒤 9번째 막음', blocked == 8, '막힌 차례 ' + str(blocked) + ' ' + tail(e, 80))
+# 요약 직후 안내(12-21 사용자 승인): 요약 전 기록이 있으면 그 파일 · 인계 파일을 통째로 읽지 말고 grep 으로 줄 범위만 읽으라는 글(가짜 홈 기록)
+cgn = os.path.join(F, '.claude', 'compact-notes')
+os.makedirs(cgn, exist_ok=True)
+with open(os.path.join(cgn, 'win-check-cg.md'), 'w', encoding='utf-8') as fh:
+    fh.write('# 기록\n')
+rc, o, e = hook('compact-guard.mjs', 'SessionStart', None, None, extra={'source': 'compact', 'session_id': 'win-check-cg'})
+check('3 훅 동작', '요약 직후 안내: 기록 · 인계 파일은 grep 으로 줄 범위만', 'win-check-cg.md' in o and '통째로 읽지 말고' in o and 'grep' in o, tail(o + e))
+rc, o, e = hook('compact-guard.mjs', 'SessionStart', None, None, extra={'session_id': 'win-check-cg'})
+check('3 훅 동작', '요약 직후 안내: 요약이 아닌 시작에는 아무 글 없음', rc == 0 and not o.strip(), tail(o + e))
 
 # 파비콘 지키기(수정 36): 등록 꼴(Bash|PowerShell, PreToolUse · PostToolUse)과, 등록 명령 그대로 Git Bash 로 new-app 알림
 freg = {ev: [h['command'] for m in (st.get('hooks') or {}).get(ev, []) for h in m.get('hooks', []) if 'favicon-guard' in h.get('command', '')] for ev in ('PreToolUse', 'PostToolUse')}
