@@ -7,6 +7,7 @@
   끄기                               taskkill /PID n /T (먼저 /F 없이, 남으면 /F)
   작업 폴더 · 대화 ID · 계정 폴더     claude 가 스스로 적는 sessions/<pid>.json (기본 ~/.claude 아래면 기본 계정, Orca 프로필 아래면 그 프로필)
   터미널 핸들 · 탭 키                 orca terminal list 의 (워크트리 경로, 제목)과 세션의 (작업 폴더, 이름)을 맞춤. 하나로 못 좁히면 None
+  탭 키 → claude 프로세스             orca diagnostics memory 가 주는 탭마다의 맨 위 프로세스와 부모 PID 로 이음(pane_claudes, 제목을 안 써 정확함)
 쓰는 법: 스크립트가 `python3 -I` 로 돌아도 되게 자기 폴더를 sys.path 에 넣고 부른다.
   sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib')); import winproc
 """
@@ -235,6 +236,41 @@ def terminals(orca_bin):
                 for x in d.get('result', d).get('terminals', []) if x.get('handle') and x.get('worktreePath')]
     except Exception:
         return []
+
+
+def pane_claudes(orca_bin, tab=None):
+    """{탭 키(tabId:leafId): 그 탭에서 도는 claude 의 프로세스 줄}. orca diagnostics memory 가 탭마다 맨 위 프로세스 번호를 준다.
+    claude 마다 부모를 따라 올라가 처음 닿는 탭을 고르고, 가는 길에 다른 claude 를 만나면(세션이 띄운 claude) 뺀다.
+    부모가 자식보다 늦게 태어났으면 번호를 물려받은 남이라 거기서 멈춘다. 한 탭에 claude 가 둘이면 모르는 탭으로 보고 뺀다. 못 읽으면 None."""
+    try:
+        r = subprocess.run([orca_bin, 'diagnostics', 'memory', '--json'], capture_output=True, text=True, encoding='utf-8', errors='replace',
+                           timeout=60, stdin=subprocess.DEVNULL, creationflags=0x08000000 if os.name == 'nt' else 0)
+        d = json.loads(r.stdout)
+        roots = {int(s['pid']): s['paneKey'] for w in d.get('result', d)['worktrees'] for s in w.get('sessions') or []
+                 if s.get('pid') and s.get('paneKey')}
+    except Exception:
+        return None
+    tab = tab if tab is not None else table()
+    if not tab:
+        return None
+    out, twice = {}, set()
+    for row in tab.values():
+        if not is_claude(row):
+            continue
+        cur, seen = row, set()
+        while cur and cur['pid'] not in roots:
+            seen.add(cur['pid'])
+            up = tab.get(cur['ppid'])
+            if not up or up['pid'] <= 1 or up['pid'] in seen or is_claude(up) or (up['start'] and cur['start'] and up['start'] > cur['start'] + START_TOL):
+                up = None
+            cur = up
+        if not cur:
+            continue
+        k = roots[cur['pid']]
+        if k in out:
+            twice.add(k)
+        out[k] = row
+    return {k: v for k, v in out.items() if k not in twice}
 
 
 def terms_at(cwd, terms):

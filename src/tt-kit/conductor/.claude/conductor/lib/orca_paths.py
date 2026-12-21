@@ -26,9 +26,13 @@ def _win_install_dirs():
     out = []
     local = os.environ.get('LOCALAPPDATA') or os.path.join(_home(), 'AppData', 'Local')
     out.append(os.path.join(local, 'Programs', 'orca'))
-    pf = os.environ.get('ProgramFiles')
-    if pf:
-        out.append(os.path.join(pf, 'Orca'))
+    # 32비트 파이썬은 ProgramFiles 를 "Program Files (x86)" 로 받으므로 64비트 자리(ProgramW6432)를 먼저 본다.
+    for key in ('ProgramW6432', 'ProgramFiles'):
+        pf = os.environ.get(key)
+        if pf:
+            d = os.path.join(pf, 'Orca')
+            if d not in out:
+                out.append(d)
     return out
 
 
