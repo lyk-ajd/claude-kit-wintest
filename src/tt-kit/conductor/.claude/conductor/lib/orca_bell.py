@@ -26,6 +26,7 @@ HERE = os.path.dirname(LIB)
 WIN = orca_paths.is_windows()
 NOWIN = {'creationflags': 0x08000000} if WIN else {}   # 윈도우: 부를 때마다 콘솔 창이 번쩍이지 않게(CREATE_NO_WINDOW)
 _ON = {'at': None, 'v': None}   # 벨 알림이 켜져 있는지 5분 동안 기억(감시가 45초마다 부름)
+_PANES = {'at': None, 'v': None}   # 윈도우: 탭마다의 claude 를 20초 동안 기억(창이 여러 탭에 한꺼번에 뜸, 한 번 읽는 데 몇 초)
 OFF_HINT = 'Orca 설정 › 알림 › 「터미널 벨」이 꺼져 있음'
 
 
@@ -40,19 +41,14 @@ def state_path():
     # 당번 워크트리와 main 이 같은 기록을 보게 main 체크아웃의 state 를 쓴다(git 저장소가 아니면 이 폴더 옆 state)
     g = _sh('git', '-C', HERE, 'rev-parse', '--path-format=absolute', '--git-common-dir').strip()
     main = os.path.join(os.path.dirname(g), '.claude', 'conductor') if g else ''
-    d = os.path.join(main if os.path.isdir(main) else HERE, 'state')
-    try:
-        os.makedirs(d, mode=0o700, exist_ok=True)
-    except OSError:
-        pass
-    return os.path.join(d, 'acct-bell.json')
+    return os.path.join(main if os.path.isdir(main) else HERE, 'state', 'acct-bell.json')
 
 
 def _load(path):
     try:
         with open(path, encoding='utf-8') as f:
             d = json.load(f)
-        return {k: v for k, v in d.items() if isinstance(v, list) and len(v) == 2 and all(isinstance(x, (int, float)) for x in v)}
+        return {k: v for k, v in d.items() if isinstance(v, list) and len(v) == 3 and all(isinstance(x, (int, float)) for x in v)}   # [pid, 울린 시각, Orca 에 떴는지]
     except Exception:
         return {}
 
@@ -60,6 +56,7 @@ def _load(path):
 def _save(path, d):
     tmp = f'{path}.{os.getpid()}'
     try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as f:
             json.dump(d, f)
         os.replace(tmp, path)
@@ -91,14 +88,29 @@ def read_before_bell(path=None):
     return {k: set(v) for k, v in _notes(path or state_path()).items()}
 
 
-def note_read(wt, path, now, sh=_sh):
+def _wts(wt, sh=_sh):
+    """Orca 목록에서 그 폴더의 워크트리 줄들. 못 읽으면 []"""
     try:
-        ws = json.loads(sh(ORCA, 'worktree', 'ps', '--json'))['result']['worktrees']
+        ws = json.loads(sh(ORCA, 'worktree', 'ps', '--limit', '1000', '--json'))['result']['worktrees']
+        return [w for w in ws if winproc.cfgn(w.get('path')) == winproc.cfgn(wt)]
     except Exception:
-        return
+        return []
+
+
+def shown(wt, sh=_sh, wait=time.sleep):
+    """벨 뒤에 그 워크트리가 읽지 않음으로 바뀌었는지(지금 보고 있는 워크트리면 표시 없이도 됨). 이미 읽지 않음이던 곳은 알림만 새로 뜨므로 그대로 본다"""
+    for i in range(4):
+        if any(w.get('unread') or w.get('isActive') for w in _wts(wt, sh)):
+            return True
+        if i < 3:
+            wait(1)
+    return False
+
+
+def note_read(wt, path, now, sh=_sh):
     d = _notes(path)
-    for w in ws:
-        if winproc.cfgn(w.get('path')) == winproc.cfgn(wt) and not w.get('unread'):
+    for w in _wts(wt, sh):
+        if not w.get('unread'):
             d.setdefault(w['path'], {}).update({msg_key(a): now for a in w.get('agents') or []})
     d = {k: {m: t for m, t in v.items() if isinstance(t, (int, float)) and now - t < 7 * 86400} for k, v in d.items()}
     _save(path + '.read', {k: v for k, v in d.items() if v})
@@ -160,7 +172,13 @@ def find(handle, pane=None, sh=_sh):
     return None
 
 
-def find_win(handle, pane=None, sh=_sh, claudes=None):
+def _pane_claudes():
+    if _PANES['at'] is None or time.monotonic() - _PANES['at'] >= 20:
+        _PANES.update(v=winproc.pane_claudes(ORCA) or {}, at=time.monotonic())
+    return _PANES['v']
+
+
+def find_win(handle, pane=None, sh=_sh):
     """윈도우: 남의 프로세스 환경변수를 못 읽어, Orca 가 주는 탭마다의 맨 위 프로세스에서 claude 를 찾는다"""
     if not pane:
         try:
@@ -169,7 +187,7 @@ def find_win(handle, pane=None, sh=_sh, claudes=None):
             return None
         t = next((t for t in ts if handle and t.get('handle') == handle), None)
         pane = t and (t.get('recordedPaneKey') or f"{t.get('tabId')}:{t.get('leafId')}")
-    row = ((claudes or winproc.pane_claudes)(ORCA) or {}).get(pane) if pane else None
+    row = _pane_claudes().get(pane) if pane else None
     return (row['pid'], row['pid'], pane) if row else None
 
 
@@ -222,8 +240,10 @@ def _attach_ring(pid):
         k.FreeConsole()
 
 
-def notify(handle, pane=None, wt=None, now=None, path=None, sh=_sh, bell=ring, on=bell_on):
-    """그 탭이 Orca 알림에 떴으면(이미 띄웠거나 지금 띄움) True, 못 띄우면 False"""
+def notify(handle, pane=None, wt=None, now=None, path=None, sh=_sh, bell=ring, on=bell_on, wait=time.sleep):
+    """그 탭이 Orca 알림에 떴으면(이미 띄웠거나 지금 띄움) True, 못 띄우면 False. 같은 창에는 뜨지 않았어도 다시 울리지 않는다"""
+    if on() is False:      # 꺼져 있으면 탭을 찾을 것도 없다
+        return False
     p = find(handle, pane, sh)
     if not p:
         return False
@@ -231,16 +251,19 @@ def notify(handle, pane=None, wt=None, now=None, path=None, sh=_sh, bell=ring, o
     now, path = now or time.time(), path or state_path()
     r = _load(path).get(key)
     if r and r[0] == pid and now - r[1] < AGAIN:
-        return True
+        return bool(r[2])
     if on() is not True:   # 알림이 안 뜨는데 떴다고 하면 사용자가 창을 놓친다
         return False
     if wt:
         note_read(wt, path, now, sh)
     d = {k: v for k, v in _load(path).items() if now - v[1] < 7 * 86400}
-    if not _save(path, {**d, key: [pid, now]}):   # 적지 못하면 바퀴마다 울리게 되니 울리지 않고 글로 알리게 한다
+    if not _save(path, {**d, key: [pid, now, 1]}):   # 적지 못하면 바퀴마다 울리게 되니 울리지 않고 글로 알리게 한다
         return False
     if not bell(where):
         _save(path, d)
+        return False
+    if wt and not shown(wt, sh, wait):   # 벨은 썼는데 Orca 에 안 떴다: 떴다고 하면 사용자가 창을 놓치니 글로 알리게 한다
+        _save(path, {**d, key: [pid, now, 0]})
         return False
     return True
 

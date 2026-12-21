@@ -20,9 +20,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(os.path.dirname(HERE), 'mem-care.py')
 TMP = tempfile.mkdtemp(prefix='memcare-test-')
 os.environ['MEMCARE_STATE'] = TMP
+os.environ['ORCA_BIN'] = os.path.join(TMP, 'no-orca')   # 진짜 Orca 에 닿지 않게: 탭 정리가 붙은 뒤로 poll() 을 그냥 부르면 진짜 탭이 닫힌다
 sp = importlib.util.spec_from_file_location('memcare', SCRIPT)
 mc = importlib.util.module_from_spec(sp)
 sp.loader.exec_module(mc)
+
+
+def no_orca(*a, **k):
+    raise RuntimeError('시험에서 진짜 Orca 를 부름: ' + ' '.join(map(str, a)))
+
+
+real_orca, mc._orca = mc._orca, no_orca
+real_sleep_one = mc.sleep_one
+mc.tab_tidy.live = lambda: {}
 
 fails = []
 passes = []
@@ -116,6 +126,118 @@ mc.poll(at(15))
 check('같은 날 두 번째는 안 함', n == [1], n)
 mc.poll(at(5, day=11))
 check('다음 날 다시 한 번', n == [1, 1], n)
+
+# 4-1) 새벽 탭 정리: 재우기 앞에 한 번, 알릴 줄은 그대로 돌려주고, 실패해도 재우기 · 측정은 간다
+reset()
+n, days = [], []
+
+
+def night(told, today):
+    n.append('tidy')
+    days.append((told, today))
+    return ('[탭 정리] 처음' if not told else None), told or today, {'closed': 0}
+
+
+mc.run_sleep = lambda dry=False: n.append('sleep')
+kept = mc.tab_tidy.night, mc.tab_tidy.record
+mc.tab_tidy.night, mc.tab_tidy.record = night, lambda: n.append('record')
+got = mc.poll(at(5))
+check('탭 정리는 재우기 앞에, 처음 알릴 줄을 돌려줌', n == ['tidy', 'sleep', 'record'] and got == '[탭 정리] 처음', (n, got))
+check('같은 날 다시 부르지 않고, 탭의 대화 번호는 한 시간마다 적음', mc.poll(at(5) + 600) is None and mc.poll(at(7)) is None and n[3:] == ['record'], n)
+check('다음 날은 알린 날을 넘겨 부름', mc.poll(at(5, day=11)) is None and days == [(None, '2026-12-10'), ('2026-12-10', '2026-12-11')], days)
+mc.tab_tidy.night = mc.tab_tidy.record = lambda *a: 1 / 0
+n.clear()
+check('탭 정리가 실패해도 재우기 · 측정은 그대로', mc.poll(at(5, day=12)) is None and n == ['sleep'] and mc._load(mc.ST, {}).get('measured') == at(5, day=12), n)
+check('실패는 기록에 남고 처음 알린 날은 그대로', 'division' in open(mc.LOG, encoding='utf8').read() and mc._load(mc.ST, {}).get('tidy_told') == '2026-12-10')
+mc.tab_tidy.night, mc.tab_tidy.record = kept
+saved_bin = os.environ.pop('ORCA_BIN')
+for name, f in (('닫기', lambda: real_orca('terminal', 'close', '--terminal', 'x')), ('읽기', lambda: real_orca('agent', 'list')), ('재우기', lambda: real_sleep_one('w'))):
+    try:
+        f()
+        check(f'시험 중에 어느 Orca 인지 안 줬으면 {name}도 바로 끝냄', False)
+    except SystemExit as e:
+        check(f'시험 중에 어느 Orca 인지 안 줬으면 {name}도 바로 끝냄', '시험 중' in str(e), e)
+os.environ['ORCA_BIN'] = saved_bin
+mc.run_sleep = lambda dry=False: None
+
+# 4-2) 빼는 목록 · 기준 파일: 못 읽으면 하나도 닫지 않고 한 번 알림
+Stop = mc.tab_tidy.Stop
+
+
+def put(path, s):
+    with open(path, 'wb') as f:
+        f.write(s if isinstance(s, bytes) else s.encode('utf-8'))
+
+
+def why(f):
+    try:
+        return ('됨', f())
+    except Stop as e:
+        return ('멈춤', str(e))
+
+
+reset()
+check('빼는 목록 파일이 없음: 아직 목록을 보여 준 적이 없으면 빈 목록', why(mc.keep_strict) == ('됨', set()))
+mc._save(mc.ST, {'tidy_told': '2026-12-10'})
+check('빼는 목록 파일이 없음: 그 뒤에는 멈춤', why(mc.keep_strict)[0] == '멈춤' and mc.keep_list() == set())
+for name, s in (('통째로 빔', ''), ('다른 인코딩', '앱|d'.encode('cp949')), ('막대가 없는 줄', '# 머리글\n앱\n'), ('프로젝트만 있는 줄', '앱|\n'), ('워크트리만 있는 줄', '|d\n')):
+    put(mc.KEEP, s)
+    check(f'빼는 목록: {name}이면 멈춤', why(mc.keep_strict)[0] == '멈춤', why(mc.keep_strict))
+put(mc.KEEP, '\ufeff앱|d # 까닭\r\n\r\n  # 메모\r\n운영 | *\r\n')
+check('빼는 목록: BOM · CRLF · 빈 줄 · 메모는 읽음', why(mc.keep_strict) == ('됨', {('앱', 'd'), ('운영', '*')}), why(mc.keep_strict))
+put(mc.KEEP, mc.KEEP_HEAD)
+check('빼는 목록: 처음 만들어 두는 머리글만 있으면 뺄 곳이 없는 것', why(mc.keep_strict) == ('됨', set()))
+tl = lambda: why(mc.tidy_limits)
+check('기준 파일이 없으면 기본값', tl() == ('됨', {k: v for k, v in mc.DEFAULTS.items() if k.startswith('tidy')}))
+for name, s in (('깨진 JSON', '{"tidy": 0'), ('묶음이 아님', '[1]'), ('글자 값', '{"tidy": "off"}'), ('0일', '{"tidy_old_d": 0}'), ('모르는 이름', '{"tidy_off": 1}'), ('NaN', '{"tidy_old_d": NaN}'), ('null', '{"tidy": null}')):
+    put(mc.LIM, s)
+    check(f'기준 파일: {name}이면 멈춤', tl()[0] == '멈춤', tl())
+put(mc.LIM, '{"tidy": false, "tidy_old_d": 14, "free_min": 15}')
+check('기준 파일: false 도 끔으로 읽고, 다른 기준은 그대로', tl()[0] == '됨' and not tl()[1]['tidy'] and tl()[1]['tidy_old_d'] == 14 and mc.limits()['free_min'] == 15, tl())
+
+calls = []
+W = dict(worktreeId='r1::/w/a', repo='앱', displayName='a', isActive=False)
+t_old = time.time() - 9 * 86400
+
+
+def fake_orca(*a, **k):
+    calls.append(a)
+    return {('terminal', 'list'): {'terminals': [dict(handle='h', tabId='t', leafId='l', worktreeId='r1::/w/a', worktreePath='/w/a', title='옛 탭', connected=False, lastOutputAt=t_old * 1000)]},
+            ('agent', 'list'): {'agents': []}, ('worktree', 'ps'): {'worktrees': [W]}, ('terminal', 'close'): {}}[a[:2]]
+
+
+closed = lambda: sum(a[1] == 'close' for a in calls)
+mc._orca = fake_orca
+kept_tail, mc.tab_tidy.tail_info = mc.tab_tidy.tail_info, lambda sid, now, size=0: (t_old, None, False)
+
+
+def start(**st):
+    reset()
+    calls.clear()
+    mc._save(mc.ST, st)
+    mc._save(os.path.join(TMP, 'tab-sids.json'), {'t:l': {'sid': 's-1', 'seen': int(time.time())}})
+
+
+start()
+msg = mc.poll(at(5))
+check('처음 켠 컴퓨터: 첫날은 닫지 않고 목록을 보여 주고, 빼는 목록 파일을 만들어 둠', closed() == 0 and '앱 › a 「옛 탭」' in (msg or '') and open(mc.KEEP, encoding='utf-8').read() == mc.KEEP_HEAD, (msg, calls))
+check('다음 날: 닫고, 기록이 남음', mc.poll(at(5, day=11)) is None and closed() == 1 and [d['sid'] for d, _ in mc.tab_tidy.closed()] == ['s-1'], calls)
+start(tidy_told='2026-12-09')
+msg = mc.poll(at(5))
+check('빼는 목록 파일이 없어진 날: 하나도 닫지 않고 알림', closed() == 0 and (msg or '').startswith('[탭 정리] 빼는 목록 파일이 없어졌어요') and '하나도 닫지 않' in msg, (msg, calls))
+check('같은 까닭은 다음 날 다시 알리지 않고, 여전히 안 닫음', mc.poll(at(5, day=11)) is None and closed() == 0)
+put(mc.KEEP, '운영|*\n')
+msg = mc.poll(at(5, day=12))
+check('빼는 목록의 프로젝트 이름이 Orca 에 없는 날: 하나도 닫지 않고 알림', closed() == 0 and '「운영」' in (msg or ''), (msg, calls))
+put(mc.KEEP, '앱|*\n')
+check('고치면 다시 돌고, 빼 둔 곳은 그대로', mc.poll(at(5, day=13)) is None and closed() == 0 and 'tidy_stop' not in mc._load(mc.ST, {}))
+put(mc.LIM, '{"tidy": 0')
+msg = mc.poll(at(5, day=14))
+check('기준 파일이 깨진 날: 하나도 닫지 않고 알림', closed() == 0 and '기준 파일' in (msg or ''), (msg, calls))
+os.remove(mc.LIM)
+put(mc.KEEP, mc.KEEP_HEAD)
+check('머리글만 있으면 뺄 곳이 없는 것으로 보고 닫음', mc.poll(at(5, day=15)) is None and closed() == 1, calls)
+mc._orca, mc.tab_tidy.tail_info = no_orca, kept_tail
 
 # 5) 알림 판단(맥 · 윈도우 기준 모두, 플랫폼과 상관없이)
 L = dict(mc.DEFAULTS)
@@ -214,7 +336,7 @@ if r:
     dst = os.path.join(w, '.claude', 'conductor')
     os.makedirs(os.path.join(dst, 'lib'))
     shutil.copy(SCRIPT, dst)
-    for f in ('orca_paths.py', 'winproc.py'):
+    for f in ('orca_paths.py', 'winproc.py', 'tab_tidy.py'):
         shutil.copy(os.path.join(HERE, f), os.path.join(dst, 'lib'))
     code = ('import importlib.util,sys;s=importlib.util.spec_from_file_location("m",sys.argv[1]);x=importlib.util.module_from_spec(s);'
             's.loader.exec_module(x);print(x.REPO);print(x.KEEP)')

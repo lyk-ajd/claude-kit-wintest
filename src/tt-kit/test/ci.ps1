@@ -75,6 +75,17 @@ Check '가짜 claude.exe 만들기' {
     $o = & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 "/out:$Stub" (Join-Path $Here 'stub.cs') 2>&1
     if (Test-Path $Stub) { Pass $Stub } else { Fail ($o -join ' ') }
 }
+foreach ($t in 'test_orca_bell', 'test_tab_tidy', 'test_mem_care', 'test_duty_watch', 'test_acct_gate') {
+    Check ('단위 시험 ' + $t) {
+        $r = Run-Py @('-I', '-B', (Join-Path $Src ('lib\' + $t + '.py'))) @{ ORCA_BIN = 'C:\nonexistent' }
+        $last = @($r.Out -split "`n" | Where-Object { $_.Trim() })[-1]
+        if ($r.Code -eq 0) { Pass $last } else { Fail (((@($r.Out -split "`n" | Where-Object { $_ -match '^(실패|틀림)' }) + @($r.Out -split "`n" | Select-Object -Last 4)) -join ' / ')) }
+    }
+}
+Check '깔린 mem-care.py --dry 가 멈추지 않고 돎' {
+    $r = Run-Py @('-I', (Join-Path $Dst 'mem-care.py'), '--dry')
+    if ($r.Code -eq 0) { Pass $r.Out } else { Fail $r.Out }
+}
 $Real = ''
 Check '진짜 Claude Code 깔기(npm 공식 꾸러미, 로그인 없이 첫 화면만)' {
     $o = npm install -g '@anthropic-ai/claude-code' 2>&1
@@ -103,6 +114,12 @@ if (-not (Test-Path $OrcaExe)) {
     }
 }
 if (Test-Path $OrcaExe) {
+    # 앞 셸 시험이 남긴 Orca 상태(설정 · 저장소 · 워크트리)와 가짜 세션 기록을 지우고 처음 켠 컴퓨터로 시작한다(일회용 러너)
+    Get-Process -Name Orca, claude -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 3
+    foreach ($d in (Join-Path $env:APPDATA 'orca'), (Join-Path $env:USERPROFILE 'orca'), (Join-Path $env:USERPROFILE '.claude\sessions'), (Join-Path $env:USERPROFILE '.claude\projects\tt')) {
+        if (Test-Path $d) { Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue }
+    }
     $app = Start-Process -FilePath $OrcaExe -PassThru
     Start-Sleep -Seconds 20
     $r = Run-Py @('-I', (Join-Path $Here 'bell_check.py'), $Cond, $Other, $Stub, $script:Real)
@@ -111,6 +128,12 @@ if (Test-Path $OrcaExe) {
     foreach ($l in ($r.Out -split "`n")) { if ($l -match '^(통과|실패|못 봄) \| ') { Add-Line $l; $got++ } }
     Write-Output '--- 원문'; Write-Output $r.Out; Write-Output '---'
     if ($got -eq 0) { Add-Line ('실패 | 진짜 Orca 벨 시험이 줄을 못 냄 | ' + ($r.Out -replace '\s+', ' ')) }
+    $r = Run-Py @('-I', (Join-Path $Here 'tidy_check.py'), $Cond, $Other, $Stub)
+    Set-Content -Path (Join-Path $OutDir ('tidy-' + $Id8 + '.txt')) -Value $r.Out -Encoding utf8
+    $got = 0
+    foreach ($l in ($r.Out -split "`n")) { if ($l -match '^(통과|실패|못 봄) \| ') { Add-Line $l; $got++ } }
+    Write-Output '--- 원문'; Write-Output $r.Out; Write-Output '---'
+    if ($r.Code -ne 0 -or $got -eq 0) { Add-Line ('실패 | 진짜 Orca 탭 정리 시험이 끝까지 못 감 | 끝 코드 ' + $r.Code + ' ' + (($r.Out -split "`n" | Select-Object -Last 6) -join ' ')) }
     Get-Process -Name Orca -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Get-Process -Name claude -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 } else {

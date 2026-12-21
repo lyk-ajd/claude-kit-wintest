@@ -1,6 +1,6 @@
 """윈도우 진짜 Orca 로 벨 알림 확인(Actions 전용). 줄마다 「통과 | 이름 | 까닭」.
   python bell_check.py <지휘자 프로젝트 폴더> <다른 프로젝트 폴더> <가짜 claude.exe> [진짜 claude 명령]"""
-import json, os, subprocess, sys, time
+import json, os, subprocess, sys, time, uuid
 for _s in (sys.stdout, sys.stderr):
     _s.reconfigure(encoding='utf-8', errors='replace')
 COND, OTHER, STUB = sys.argv[1:4]
@@ -11,6 +11,7 @@ import orca_bell as b, winproc
 O = b.orca_paths.orca_cli()
 b.ORCA = O
 fails = 0
+TAG = uuid.uuid4().hex[:6]   # 두 번째 셸 시험이 앞 시험의 워크트리와 섞이지 않게
 
 
 def line(kind, name, why=''):
@@ -73,8 +74,8 @@ key = lambda t: t.get('recordedPaneKey') or t['tabId'] + ':' + t['leafId']
 s0 = b.settings()
 ck('Orca 알림 설정을 읽음(기본값은 터미널 벨 꺼짐)', s0 is not None and s0[0], s0)
 b._ON.update(at=None)
-A = wt('bella')
-B = wt('bellb')
+A = wt('bella' + TAG)
+B = wt('bellb' + TAG)
 term(A, 'novt', f'& "{STUB}"')
 time.sleep(6)
 P = winproc.pane_claudes(O)
@@ -129,12 +130,12 @@ def try_ring(w, name):
 term(B, 'front', 'Write-Output front')
 time.sleep(4)
 try_ring(A, 'VT 끈 가짜 claude')
-C = wt('bellc')
+C = wt('bellc' + TAG)
 term(C, 'vt', f'& "{STUB}" --vt')
 time.sleep(6)
 try_ring(C, 'VT 켠 가짜 claude')
 if REAL:
-    D = wt('belld')
+    D = wt('belld' + TAG)
     term(D, 'real', REAL)
     time.sleep(15)
     try_ring(D, '진짜 Claude Code 첫 화면')
