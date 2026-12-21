@@ -343,6 +343,18 @@ p = os.path.join(K, 'conductor', '.claude', 'conductor', 'lib', 'test_duty_watch
 if os.path.isfile(p) and PY:
     rc, o, e = run([shutil.which(PY) or PY, '-B', '-I', p], timeout=300)
     selftest_out('test_duty_watch.py', rc, o, e)
+# 새벽 탭 정리 · Orca 알림 띄우기 · 메모리 돌보기(12-22 원본 667460b 옮김): 모두 가짜 Orca. ORCA_BIN 을 없는 자리로 줘 진짜 탭에 닿을 길을 막는다
+_orca_bin = ENV.get('ORCA_BIN')
+ENV['ORCA_BIN'] = os.path.join(F, 'no-orca')
+for t in ('test_tab_tidy.py', 'test_orca_bell.py', 'test_mem_care.py'):
+    p = os.path.join(K, 'conductor', '.claude', 'conductor', 'lib', t)
+    if os.path.isfile(p) and PY:
+        rc, o, e = run([shutil.which(PY) or PY, '-B', '-I', p], timeout=300)
+        selftest_out(t, rc, o, e)
+if _orca_bin is None:
+    ENV.pop('ORCA_BIN')
+else:
+    ENV['ORCA_BIN'] = _orca_bin
 # 지휘자 층 규칙 점검의 워크트리 판정(하위 에이전트 · 스크래치패드 워크트리 빼기)을 윈도우 git 이 적는 경로로
 p = os.path.join(K, 'conductor', '.claude', 'conductor', 'lib', 'test_rules_wt.py')
 if os.path.isfile(p) and PY:
