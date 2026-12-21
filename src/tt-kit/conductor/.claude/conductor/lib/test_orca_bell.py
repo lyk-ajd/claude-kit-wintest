@@ -1,7 +1,7 @@
 """orca_bell.py 시험(맥 · 윈도우 공통). 진짜 Orca · 진짜 탭 · 진짜 설정에 닿지 않는다: 프로세스 표 · Orca 목록 · 설정 · 벨 쓰기를 모두 가짜로 준다.
   python3 -I -B test_orca_bell.py
 끝 코드: 0 통과, 1 실패."""
-import json, os, shutil, sys, tempfile
+import json, os, shutil, sys, tempfile, types
 for _s in (sys.stdout, sys.stderr):
     try:
         _s.reconfigure(encoding='utf-8', errors='replace')
@@ -24,16 +24,23 @@ def never(*a, **k):
 
 
 CALLS, SET = [], {'enabled': True, 'terminalBell': True}
-real_ring_win = b.ring_win
+real_ring_win, real_call, real_run = b.ring_win, b._call, b.subprocess
 b._sh = b._call = b.ring_win = never
+b.subprocess = types.SimpleNamespace(run=never, DEVNULL=None)   # 가짜를 안 넘긴 호출(함수 기본값)도 진짜 쪽에 못 닿게
 tmp = tempfile.mkdtemp(prefix='orca-bell-test-')
 F = os.path.join(tmp, 'state', 'acct-bell.json')
 PIDS = {'term_a': 100, 'term_b': 101}
 WT = {'unread': False, 'isActive': False, 'agents': [dict(paneKey='Pterm_a:L', stateStartedAt=1, lastAssistantMessage='어제 답')]}
-RANG, WAITS = [], []
+RANG, WAITS, SETS = [], [], []
+STUCK = []   # 읽음으로 안 바뀌는 Orca
 
 
 def sh(*a, timeout=20):
+    if a[1:3] == ('worktree', 'set'):
+        SETS.append(a[4:6])
+        if a[4] == 'path:/wt/a' and not STUCK:
+            WT['unread'] = a[5] == '--unread'
+        return '{}'
     if a[1:3] == ('worktree', 'ps'):
         return json.dumps({'result': {'worktrees': [dict(WT, path='/wt/a'), dict(path='/wt/b', unread=True)]}})
     if a[1:3] == ('terminal', 'list'):
@@ -60,6 +67,8 @@ def fresh():
     shutil.rmtree(os.path.dirname(F), ignore_errors=True)
     RANG.clear()
     WAITS.clear()
+    SETS.clear()
+    STUCK.clear()
     WT.update(unread=False, isActive=False)
     PIDS.update(term_a=100, term_b=101)
 
@@ -77,6 +86,8 @@ check('윈도우: 자리 열쇠로 찾음', b.find('term_a', 'Pterm_a:L', sh) ==
 check('윈도우: 열쇠를 안 주면 번호로 열쇠를 찾음', b.find('term_a', None, sh) == (100, 100, 'Pterm_a:L') and b.find('term_b', None, sh) == (101, 101, 'Pterm_b:L'))
 check('윈도우: 없는 탭은 못 찾음', b.find('term_없음', None, sh) is None and b.find(None, None, sh) is None and b.find('x', 'x:y', sh) is None and b.find('term_a', None, lambda *a, **k: '') is None)
 check('윈도우: 프로세스 목록은 20초 동안 한 번만 읽음', len(seen) == 1, seen)
+b._PANES.update(v={'Pterm_b:L': {'pid': 101}}, at=b.time.monotonic() - 5)
+check('윈도우: 기억해 둔 목록 뒤에 열린 탭은 다시 읽어 찾음', b.find('term_a', 'Pterm_a:L', sh) == (100, 100, 'Pterm_a:L') and len(seen) == 2, seen)
 b._PANES.update(at=None)
 b.winproc.pane_claudes = lambda o, tab=None: None
 check('윈도우: 목록을 못 읽으면 못 찾음', b.find('term_a', 'Pterm_a:L', sh) is None)
@@ -100,7 +111,20 @@ fresh()
 WT['isActive'] = True
 check('지금 보고 있는 워크트리는 표시가 안 켜져도 띄운 것', notify('term_a', bell=rings(mark=False)) is True)
 fresh()
-check('폴더를 모르면 표시는 못 보고 울린 것으로 봄', notify('term_a', wt=None, bell=rings(mark=False)) is True and WAITS == [])
+check('폴더를 모르면 떴는지 못 보니 못 띄운 것으로 봄(글로도 알리게)', notify('term_a', wt=None, bell=rings(mark=False)) is False and WAITS == [] and len(RANG) == 1)
+fresh()
+WT['unread'] = True
+check('이미 읽지 않음이던 곳: 잠깐 읽음으로 바꾸고 울려 정말 떴는지 봄', notify('term_a') is True and SETS == [('path:/wt/a', '--read')] and WT['unread'] is True, SETS)
+fresh()
+WT['unread'] = True
+check('이미 읽지 않음이던 곳에 벨이 안 뜨면 못 띄운 것이고, 읽지 않음은 되돌림', notify('term_a', bell=rings(mark=False)) is False and SETS == [('path:/wt/a', '--read'), ('path:/wt/a', '--unread')] and WT['unread'] is True, SETS)
+fresh()
+WT['unread'] = True
+check('벨을 못 써도 읽지 않음은 되돌림', notify('term_a', bell=rings(False)) is False and WT['unread'] is True and b._load(F) == {}, SETS)
+fresh()
+WT['unread'] = True
+STUCK.append(1)
+check('읽음으로 못 바꾸면 떴는지 못 가리니 못 띄운 것', notify('term_a') is False and len(RANG) == 1 and WT['unread'] is True, SETS)
 fresh()
 check('벨을 못 쓰면 못 띄운 것이고 기록도 안 남김', notify('term_a', bell=rings(False)) is False and b._load(F) == {})
 check('다음에는 다시 울려 봄', notify('term_a') is True and len(RANG) == 2)
@@ -135,6 +159,17 @@ check('7일 지난 줄은 지움', b.read_before_bell(F) == {}, b.read_before_be
 check('기록이 없으면 빈 것으로 읽고, 읽기만 할 때는 폴더도 안 만듦', b.read_before_bell(os.path.join(tmp, '없음', 'x')) == {} and not os.path.exists(os.path.join(tmp, '없음')))
 
 # 4) 설정 읽기 · 켜기(가짜 Orca)
+_env = os.environ.get('ORCA_BIN')
+os.environ['ORCA_BIN'] = os.path.join(tmp, '없는-orca')
+check('시험에서 막아 둔 자리면 앱 설정을 부르지 않음', real_call('settings.get') is None)
+os.environ.pop('ORCA_BIN')
+try:
+    real_call('settings.get')
+    check('막지 않은 채 진짜 앱을 부르면 시험이 바로 멈춤', False)
+except SystemExit:
+    check('막지 않은 채 진짜 앱을 부르면 시험이 바로 멈춤', True)
+if _env is not None:
+    os.environ['ORCA_BIN'] = _env
 UPD = {'works': True}
 
 
@@ -181,7 +216,7 @@ if not _win:
     check('맥: 벨 한 글자만 씀, 없는 장치는 실패', b.ring('ttys042', dev) and open(dev + 'ttys042', 'rb').read() == b'\x07' and not b.ring('ttys999', dev))
 b.WIN = _win
 if _win:
-    b.ring_win = real_ring_win
+    b.ring_win, b.subprocess = real_ring_win, real_run
     check('윈도우: 없는 프로세스에 붙으려 하면 실패만 돌려줌', b.ring_win(4_000_000) is False)
 shutil.rmtree(tmp, ignore_errors=True)
 print(f'합계 통과 {ok} · 실패 {bad}')

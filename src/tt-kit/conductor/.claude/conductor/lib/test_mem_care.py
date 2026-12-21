@@ -135,7 +135,7 @@ n, days = [], []
 def night(told, today):
     n.append('tidy')
     days.append((told, today))
-    return ('[탭 정리] 처음' if not told else None), told or today, {'closed': 0}
+    return ('[탭 정리] 처음' if not told else None), {'closed': 0}
 
 
 mc.run_sleep = lambda dry=False: n.append('sleep')
@@ -143,6 +143,8 @@ kept = mc.tab_tidy.night, mc.tab_tidy.record
 mc.tab_tidy.night, mc.tab_tidy.record = night, lambda: n.append('record')
 got = mc.poll(at(5))
 check('탭 정리는 재우기 앞에, 처음 알릴 줄을 돌려줌', n == ['tidy', 'sleep', 'record'] and got == '[탭 정리] 처음', (n, got))
+check('화면에 나왔다고 적기 전에는 다음 확인 때 다시 돌려줌(그새 꺼져도 목록을 놓치지 않게)', mc.poll(at(5) + 300) == '[탭 정리] 처음' and not mc._load(mc.ST, {}).get('tidy_told') and n[3:] == [], n)
+mc.said('2026-12-10')
 check('같은 날 다시 부르지 않고, 탭의 대화 번호는 한 시간마다 적음', mc.poll(at(5) + 600) is None and mc.poll(at(7)) is None and n[3:] == ['record'], n)
 check('다음 날은 알린 날을 넘겨 부름', mc.poll(at(5, day=11)) is None and days == [(None, '2026-12-10'), ('2026-12-10', '2026-12-11')], days)
 mc.tab_tidy.night = mc.tab_tidy.record = lambda *a: 1 / 0
@@ -207,6 +209,15 @@ def fake_orca(*a, **k):
 
 
 closed = lambda: sum(a[1] == 'close' for a in calls)
+
+
+def dawn(day):
+    """새벽 확인 한 번과, 글이 화면에 나온 뒤 적기까지(당번이 부르는 순서 그대로)"""
+    msg = mc.poll(at(5, day=day))
+    mc.said(f'2026-12-{day:02d}')
+    return msg
+
+
 mc._orca = fake_orca
 kept_tail, mc.tab_tidy.tail_info = mc.tab_tidy.tail_info, lambda sid, now, size=0: (t_old, None, False)
 
@@ -220,23 +231,28 @@ def start(**st):
 
 start()
 msg = mc.poll(at(5))
+check('목록이 화면에 나오기 전에 꺼졌으면 다음 새벽에도 닫지 않고 다시 보여 줌', mc.poll(at(5, day=11)) == msg and closed() == 0, calls)
+start()
+msg = dawn(10)
 check('처음 켠 컴퓨터: 첫날은 닫지 않고 목록을 보여 주고, 빼는 목록 파일을 만들어 둠', closed() == 0 and '앱 › a 「옛 탭」' in (msg or '') and open(mc.KEEP, encoding='utf-8').read() == mc.KEEP_HEAD, (msg, calls))
-check('다음 날: 닫고, 기록이 남음', mc.poll(at(5, day=11)) is None and closed() == 1 and [d['sid'] for d, _ in mc.tab_tidy.closed()] == ['s-1'], calls)
+check('다음 날: 닫고, 기록이 남음', dawn(11) is None and closed() == 1 and [d['sid'] for d, _ in mc.tab_tidy.closed()] == ['s-1'], calls)
 start(tidy_told='2026-12-09')
-msg = mc.poll(at(5))
+check('못 읽었다는 알림도 화면에 나온 뒤에만 알린 것으로 침', mc.poll(at(5)) == mc.poll(at(5) + 600) != None and 'tidy_stop' not in mc._load(mc.ST, {}))
+start(tidy_told='2026-12-09')
+msg = dawn(10)
 check('빼는 목록 파일이 없어진 날: 하나도 닫지 않고 알림', closed() == 0 and (msg or '').startswith('[탭 정리] 빼는 목록 파일이 없어졌어요') and '하나도 닫지 않' in msg, (msg, calls))
-check('같은 까닭은 다음 날 다시 알리지 않고, 여전히 안 닫음', mc.poll(at(5, day=11)) is None and closed() == 0)
+check('같은 까닭은 다음 날 다시 알리지 않고, 여전히 안 닫음', dawn(11) is None and closed() == 0)
 put(mc.KEEP, '운영|*\n')
-msg = mc.poll(at(5, day=12))
+msg = dawn(12)
 check('빼는 목록의 프로젝트 이름이 Orca 에 없는 날: 하나도 닫지 않고 알림', closed() == 0 and '「운영」' in (msg or ''), (msg, calls))
 put(mc.KEEP, '앱|*\n')
-check('고치면 다시 돌고, 빼 둔 곳은 그대로', mc.poll(at(5, day=13)) is None and closed() == 0 and 'tidy_stop' not in mc._load(mc.ST, {}))
+check('고치면 다시 돌고, 빼 둔 곳은 그대로', dawn(13) is None and closed() == 0 and 'tidy_stop' not in mc._load(mc.ST, {}))
 put(mc.LIM, '{"tidy": 0')
-msg = mc.poll(at(5, day=14))
+msg = dawn(14)
 check('기준 파일이 깨진 날: 하나도 닫지 않고 알림', closed() == 0 and '기준 파일' in (msg or ''), (msg, calls))
 os.remove(mc.LIM)
 put(mc.KEEP, mc.KEEP_HEAD)
-check('머리글만 있으면 뺄 곳이 없는 것으로 보고 닫음', mc.poll(at(5, day=15)) is None and closed() == 1, calls)
+check('머리글만 있으면 뺄 곳이 없는 것으로 보고 닫음', dawn(15) is None and closed() == 1, calls)
 mc._orca, mc.tab_tidy.tail_info = no_orca, kept_tail
 
 # 5) 알림 판단(맥 · 윈도우 기준 모두, 플랫폼과 상관없이)

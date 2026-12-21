@@ -91,12 +91,21 @@ if not hit:
 st = os.path.join(os.environ['RUNNER_TEMP'], f'bell-{os.getpid()}.json')
 off = b.notify(hit[0]['handle'], key(hit[0]), A['path'], path=st)
 ck('설정이 꺼져 있으면 울리지 않고 False(글로 알리게)', off is False and not os.path.exists(st) and b.why_not(), [off, b.why_not()])
+def host():
+    r = b._call('settings.get')
+    n = dict(r.get('settings', r)['hostNotifications'])
+    n.pop('terminalBell', None)
+    return n
+
+
+h0 = host()
 ok, msg = b.switch(True)
 ck('--on: 터미널 벨을 켜고 다시 읽어 확인', ok and b.settings() == (True, True), msg)
+ck('--on: 다른 알림 설정은 그대로', len(h0) > 2 and host() == h0, (sorted(h0), sorted(host())))
 b._ON.update(at=None)
 
 
-def try_ring(w, name):
+def try_ring(w, name, again=False):
     P = winproc.pane_claudes(O) or {}
     hit = [t for t in tabs(w) if key(t) in P]
     if not ck(name + ': 탭을 찾음', bool(hit), [(key(t), t.get('title')) for t in tabs(w)]):
@@ -125,6 +134,17 @@ def try_ring(w, name):
     ck(name + ': 화면 글은 그대로(키 입력 없음)', x.get('tail') == y.get('tail') and x.get('draft') == y.get('draft'), [x.get('tail'), y.get('tail')] if x.get('tail') != y.get('tail') else len(y.get('tail') or []))
     n0 = os.path.getmtime(st) if os.path.exists(st) else 0
     ck(name + ': 같은 창에는 다시 울리지 않음', b.notify(t['handle'], key(t), w['path'], path=st) is True and os.path.getmtime(st) == n0)
+    if not again:
+        return
+    set_ = lambda how: orca('worktree', 'set', '--worktree', 'id:' + w['id'], how)
+    for name2, bell, want in (('이미 읽지 않음이던 곳: 벨이 뜬 것을 가려냄', b.ring, True), ('이미 읽지 않음이던 곳: 벨이 안 뜨면 못 띄운 것이고 읽지 않음은 되돌림', lambda p: True, False)):
+        set_('--unread')
+        time.sleep(2)
+        u0 = unread(w['path'])
+        os.remove(st)
+        r = b.notify(t['handle'], key(t), w['path'], path=st, bell=bell)
+        time.sleep(1)
+        ck(name + ': ' + name2, u0 is True and r is want and unread(w['path']) is True, (u0, r, unread(w['path'])))
 
 
 term(B, 'front', 'Write-Output front')
@@ -138,7 +158,7 @@ if REAL:
     D = wt('belld' + TAG)
     term(D, 'real', REAL)
     time.sleep(15)
-    try_ring(D, '진짜 Claude Code 첫 화면')
+    try_ring(D, '진짜 Claude Code 첫 화면', again=True)
     for t in tabs(D):
         print('화면:', json.dumps(orca('terminal', 'read', '--terminal', t['handle'], '--screen')[1], ensure_ascii=False)[:900])
 rc, d, raw = orca('terminal', 'list', '--limit', '1000')

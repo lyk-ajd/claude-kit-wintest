@@ -98,13 +98,18 @@ def _wts(wt, sh=_sh):
 
 
 def shown(wt, sh=_sh, wait=time.sleep):
-    """벨 뒤에 그 워크트리가 읽지 않음으로 바뀌었는지(지금 보고 있는 워크트리면 표시 없이도 됨). 이미 읽지 않음이던 곳은 알림만 새로 뜨므로 그대로 본다"""
+    """벨 뒤에 그 워크트리가 읽지 않음으로 바뀌었는지(지금 보고 있는 워크트리면 표시 없이도 됨)"""
     for i in range(4):
         if any(w.get('unread') or w.get('isActive') for w in _wts(wt, sh)):
             return True
         if i < 3:
             wait(1)
     return False
+
+
+def mark(ws, how, sh=_sh):
+    for w in ws:
+        sh(ORCA, 'worktree', 'set', '--worktree', 'path:' + w['path'], how, '--json')
 
 
 def note_read(wt, path, now, sh=_sh):
@@ -118,6 +123,8 @@ def note_read(wt, path, now, sh=_sh):
 
 def _call(method, arg=None):
     """Orca 앱 안 Node 로 내부 호출 한 번(orca 명령에 알림 설정 보기 · 바꾸기가 없다). 설정에는 비밀 값이 있을 수 있어 돌려받은 것을 찍지 않는다"""
+    if os.environ.get('ORCA_BIN') and not os.path.isfile(os.environ['ORCA_BIN']):   # 시험에서 막아 둔 자리: 진짜 앱 설정에 닿지 않게
+        return None
     try:
         p = subprocess.run([orca_paths.orca_app_exe(), os.path.join(HERE, 'orca-call.cjs'), method] + ([json.dumps(arg)] if arg is not None else []),
                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=40, stdin=subprocess.DEVNULL,
@@ -172,8 +179,8 @@ def find(handle, pane=None, sh=_sh):
     return None
 
 
-def _pane_claudes():
-    if _PANES['at'] is None or time.monotonic() - _PANES['at'] >= 20:
+def _pane_claudes(old=20):
+    if _PANES['at'] is None or time.monotonic() - _PANES['at'] >= old:
         _PANES.update(v=winproc.pane_claudes(ORCA) or {}, at=time.monotonic())
     return _PANES['v']
 
@@ -187,7 +194,7 @@ def find_win(handle, pane=None, sh=_sh):
             return None
         t = next((t for t in ts if handle and t.get('handle') == handle), None)
         pane = t and (t.get('recordedPaneKey') or f"{t.get('tabId')}:{t.get('leafId')}")
-    row = _pane_claudes().get(pane) if pane else None
+    row = pane and (_pane_claudes().get(pane) or _pane_claudes(3).get(pane))   # 기억해 둔 목록 뒤에 열린 탭이면 다시 읽는다
     return (row['pid'], row['pid'], pane) if row else None
 
 
@@ -241,7 +248,7 @@ def _attach_ring(pid):
 
 
 def notify(handle, pane=None, wt=None, now=None, path=None, sh=_sh, bell=ring, on=bell_on, wait=time.sleep):
-    """그 탭이 Orca 알림에 떴으면(이미 띄웠거나 지금 띄움) True, 못 띄우면 False. 같은 창에는 뜨지 않았어도 다시 울리지 않는다"""
+    """그 탭이 Orca 알림에 떴으면(이미 띄웠거나 지금 띄움) True, 못 띄웠거나 떴는지 모르면 False. 같은 창에는 뜨지 않았어도 다시 울리지 않는다"""
     if on() is False:      # 꺼져 있으면 탭을 찾을 것도 없다
         return False
     p = find(handle, pane, sh)
@@ -254,17 +261,23 @@ def notify(handle, pane=None, wt=None, now=None, path=None, sh=_sh, bell=ring, o
         return bool(r[2])
     if on() is not True:   # 알림이 안 뜨는데 떴다고 하면 사용자가 창을 놓친다
         return False
+    d = {k: v for k, v in _load(path).items() if now - v[1] < 7 * 86400}
+    if not _save(path, {**d, key: [pid, now, 0]}):   # 적지 못하면 바퀴마다 울리게 되니 울리지 않고 글로 알리게 한다
+        return False
     if wt:
         note_read(wt, path, now, sh)
-    d = {k: v for k, v in _load(path).items() if now - v[1] < 7 * 86400}
-    if not _save(path, {**d, key: [pid, now, 1]}):   # 적지 못하면 바퀴마다 울리게 되니 울리지 않고 글로 알리게 한다
-        return False
+    # 이미 읽지 않음이던 곳(막 다시 연 탭은 대개 그렇다)은 벨이 떴는지 가릴 수 없어, 잠깐 읽음으로 바꾸고 울린 뒤 다시 켜졌는지 본다
+    was = [w for w in _wts(wt, sh) if w.get('unread')] if wt else []
+    mark(was, '--read', sh)
+    clear = bool(wt) and not (was and any(w.get('unread') for w in _wts(wt, sh)))
     if not bell(where):
-        _save(path, d)
+        mark(was, '--unread', sh)
+        _save(path, {k: v for k, v in _load(path).items() if k != key})
         return False
-    if wt and not shown(wt, sh, wait):   # 벨은 썼는데 Orca 에 안 떴다: 떴다고 하면 사용자가 창을 놓치니 글로 알리게 한다
-        _save(path, {**d, key: [pid, now, 0]})
+    if not (clear and shown(wt, sh, wait)):   # 벨은 썼는데 Orca 에 떴는지 못 봤다: 떴다고 하면 사용자가 창을 놓치니 글로 알리게 한다
+        mark(was, '--unread', sh)
         return False
+    _save(path, {**_load(path), key: [pid, now, 1]})
     return True
 
 
@@ -278,7 +291,7 @@ def switch(want):
         return False, 'Orca 알림이 통째로 꺼져 있어 건드리지 않음. Orca 설정 › 알림 에서 먼저 켜야 해요'
     if s[1] == want:
         return True, f'이미 {"켜져" if want else "꺼져"} 있음(바꿀 것 없음)'
-    _call('settings.update', {'hostNotifications': {'terminalBell': want}})
+    _call('settings.update', {'hostNotifications': {'terminalBell': want}})   # 보낸 칸만 바뀌고 다른 알림 설정은 그대로 남는다(Orca 가 합침)
     s = settings()
     if s and s[1] == want:
         return True, f'{"켬" if want else "끔"}, 다시 읽어 확인함' + ('. 되돌리기: orca_bell.py --off' if want else '')

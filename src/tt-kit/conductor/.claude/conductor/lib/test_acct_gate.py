@@ -413,6 +413,35 @@ check('reopen: 원격만 없는 이번 실행 탭 + 창 탭이면 그 탭을 남
 gl = next((ln for ln in body.splitlines() if ln.strip().startswith('good = ')), '')
 check('reopen 은 창에 걸린 탭을 「맞게 열린 탭」으로 남기지 않음', 'not gate_state(' in gl and 'only_remote_missing(' in gl, gl.strip()[:160])
 
+# (6-1) 끝날 때 창이 남은 탭: Orca 알림에 띄우고, 못 띄운 탭만 글로 알릴 목록에. 읽음으로 되돌릴 목록에서도 뺌
+def top(test):
+    return [n for n in TREE.body if test(ast.get_source_segment(TEXT, n) or '')]
+
+
+_end = top(lambda x: x.startswith('if TO_READ:') or x.startswith('_gated = ') or x.startswith("res['consent_wait'] = ") or x.startswith("res['bell_failed'] = ") or x.startswith("if res['bell_failed']"))
+check('끝 처리 줄 다섯을 찾음', len(_end) == 5, [ast.get_source_segment(TEXT, n)[:60] for n in _end])
+
+
+def run_end(notify, why=''):
+    terms = {'h1': W1N(), 'h2': W1N(), 'h3': Term(mode='chat', chat_tail=['> 일하는 중', '  ? for shortcuts'])}
+    ps = [dict(pid=i, sid=f's{i}', handle=f'h{i}', cwd=f'/w/{i}', name=f'세션{i}') for i in (1, 2, 3)]
+    seen = []
+    bell_tool = type('B', (), dict(notify=staticmethod(lambda h, pane=None, wt=None: seen.append((h, wt)) or notify(h)), why_not=staticmethod(lambda: why)))
+    ns = env(terms, names=BASE + ('bell',), extra={'procs': lambda: ps, 'TO_READ': {'/w/1', '/w/3'}, 'wt_path': lambda c: c, 'orca_bell': bell_tool, 'CONSENT': {'s1': '앱 › 하나'},
+                                                   'orca_name': lambda c: None, 'res': {}})
+    exec(compile(ast.Module(body=_end, type_ignores=[]), SRC, 'exec'), ns)
+    return ns['res'], ns['TO_READ'], seen, [t.sent for t in terms.values()]
+
+
+r, tr, seen, sent = run_end(lambda h: h == 'h1', 'Orca 설정이 꺼져 있음')
+check('창이 뜬 탭마다 Orca 알림에 띄우고 못 띄운 탭만 bell_failed 와 까닭으로 남김',
+      r == {'consent_wait': ['세션2', '앱 › 하나'], 'bell_failed': ['세션2'], 'bell_hint': 'Orca 설정이 꺼져 있음'} and seen == [('h1', '/w/1'), ('h2', '/w/2')], (r, seen))
+check('창이 뜬 탭은 읽음으로 되돌리지 않고, 창에는 아무것도 안 보냄', tr == {'/w/3'} and sent == [[], [], []], (tr, sent))
+r, tr, seen, sent = run_end(lambda h: True, '꺼져 있음')
+check('모두 띄웠으면 글로 알릴 것이 없음', r == {'consent_wait': ['세션2', '앱 › 하나'], 'bell_failed': []}, r)
+r, tr, seen, sent = run_end(lambda h: 1 / 0)
+check('벨 도구가 오류를 내도 멈추지 않고 못 띄운 것으로 봄', r.get('bell_failed') == ['세션2', '앱 › 하나'] and 'bell_hint' not in r, r)
+
 # (7) 끝 알림: 지휘자 탭이 창이면 글 · Enter 를 안 넣음, 창이 아니면 넣음
 tail = next(n for n in reversed(TREE.body) if isinstance(n, ast.If) and 'NOSELF' in ast.get_source_segment(TEXT, n.test))
 

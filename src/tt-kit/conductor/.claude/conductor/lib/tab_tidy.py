@@ -5,10 +5,11 @@
   겹침    같은 대화가 탭 둘 이상에 열림 → 마지막에 쓴 탭 하나만 남김(닫는 쪽은 하루 넘게 쉰 것만)
   복사본  계정을 바꾸거나 대화를 갈라 복사된 뒤 새 말이 없고, 원래 대화가 같은 폴더의 다른 탭에 열려 있음(하루 넘게 쉼)
   쉼      7일 넘게 말이 없음(재워진 탭 포함)
-닫지 않는 것: 지휘자 프로젝트, state/sleep-keep.txt(재우기와 같은 목록), 일하는 중, 지금 보고 있는 워크트리, 한 시간 안에 화면이 바뀐 탭,
-  선택 창이 떠 있음, 입력하다 만 글이 있음, 뒤에서 도는 명령이 있음, 세션 예약(CronCreate)을 7일 안에 건 대화, 대화 번호를 모르는 탭,
-  Claude 가 안 떠 있는 터미널, 남길 짝이 안 읽히는 겹친 탭. 확신이 없으면 닫지 않는다. 하룻밤에 tidy_max 개 · MAX_S 초까지.
-처음으로 닫을 것이 생긴 날은 닫지 않고 목록만 보여 준다. 그다음 날부터 말없이 닫고 기록만 남긴다. 기록을 먼저 적고 나서 닫는다.
+닫지 않는 것: 지휘자 프로젝트, state/sleep-keep.txt(재우기와 같은 목록), 일하는 중, 지금 보고 있는 워크트리, 하루 안에 열었거나 쓴 탭,
+  한 시간 안에 화면이 바뀐 탭, 선택 창이 떠 있음, 입력하다 만 글이 있음, 뒤에서 도는 명령이 있음, 세션 예약(CronCreate)을 7일 안에 건 대화,
+  대화 번호를 모르는 탭(번호를 적은 뒤에 또 쓰다 재워진 탭도), Claude 가 안 떠 있는 터미널, 남길 짝이 안 읽히거나 창에 걸린 겹친 탭.
+  확신이 없으면 닫지 않는다. 고른 것을 닫기 직전에 하나씩 다시 확인한다. 하룻밤에 tidy_max 개 · MAX_S 초까지.
+처음으로 닫을 것이 생긴 날은 닫지 않고 목록만 보여 준다. 목록이 실제로 화면에 나온 다음 날부터 말없이 닫고 기록만 남긴다. 기록을 먼저 적고 나서 닫는다.
 빼는 목록 · 기준 파일을 못 읽으면(Stop) 그날은 하나도 닫지 않는다. 목록에 적은 프로젝트 이름이 Orca 에 없을 때도 같다(이름을 바꿨으면 빼 둔 곳이 풀린다).
 """
 import calendar, collections, glob, json, os, re, shlex, subprocess, sys, time, unicodedata
@@ -122,8 +123,9 @@ def _win_claudes():
 
 
 def live():
-    """켜진 Claude: 탭 열쇠(tabId:leafId) → pid · 시작 시각(ms) · 대화 번호 · 상태 · 원격 연결"""
-    return {k: dict(pid=v['pid'], start=v['start'], sid=v['reg']['sessionId'], status=v['reg'].get('status'), remote=bool(v['reg'].get('bridgeSessionId')))
+    """켜진 Claude: 탭 열쇠(tabId:leafId) → pid · 시작 시각(ms) · 대화 번호 · 시작한 폴더 · 상태 · 원격 연결"""
+    return {k: dict(pid=v['pid'], start=v['start'], sid=v['reg']['sessionId'], cwd=v['reg'].get('cwd'), status=v['reg'].get('status'),
+                    remote=bool(v['reg'].get('bridgeSessionId')))
             for k, v in (_win_claudes() if WIN else _mac_claudes()).items()}
 
 
@@ -182,27 +184,31 @@ def facts(now=None):
     now = now or time.time()
     T = _tabs()
     a = C.orca('agent', 'list')
-    A = {x.get('paneKey'): x for x in (a if isinstance(a, list) else a.get('agents') or [])}
+    A = {x.get('paneKey'): x for x in (a if isinstance(a, list) else a['agents'])}
     W = {w['worktreeId']: w for w in _wts()}
     own = C.own()
     if not own:
         raise RuntimeError('지휘자 프로젝트를 Orca 저장소 목록에서 못 찾음')
     L, S = live(), _load(_sids(), {})
-    n = collections.Counter(t.get('tabId') for t in T)
+    n = collections.Counter(map(pane_of, T))
     rows = []
     for t in T:
         k, wid = pane_of(t), t.get('worktreeId') or ''
-        g, l, w = A.get(k) or {}, L.get(k), W.get(wid) or {}
-        sid = l['sid'] if l else (S.get(k) or {}).get('sid')
+        g, l, w, s = A.get(k) or {}, L.get(k), W.get(wid) or {}, S.get(k) or {}
+        up, out = (g.get('updatedAt') or 0) / 1000, (t.get('lastOutputAt') or 0) / 1000
+        # 재워진 탭은 적어 둔 대화 번호로 본다. 적은 뒤에도 그 탭에서 일했으면 다른 대화일 수 있어(/clear · 다른 프로그램) 모르는 것으로 둔다
+        if not l and not 0 < (up or out) <= s.get('seen', 0):
+            s = {}
+        sid = (l or s).get('sid')
         used, src, cron = tail_info(sid, now) if sid else (None, None, False)
-        rows.append(dict(handle=t['handle'], pane=k, solo=n[t.get('tabId')] == 1 and not t.get('recordedPaneKey'), wid=wid, cwd=t.get('worktreePath') or '',
+        rows.append(dict(pane=k, twin=n[k] > 1, wid=wid, cwd=(l or s).get('cwd') or t.get('worktreePath') or '',   # 다시 열려면 그 대화를 시작한 폴더여야 한다
                          title=t.get('title') or '', repo=w.get('repo'), ws=w.get('displayName'),   # 목록에 없는 워크트리는 이름을 모르는 것으로 두어 닫지 않는다
                          own=wid.partition('::')[0] in own, looking=bool(w.get('isActive')),
                          live=bool(l), pid=l and l['pid'], remote=bool(l and l['remote']), sid=sid, used=used, src=src, cron=cron,
                          busy=bool(l and l['status'] != 'idle') or g.get('state', 'done') != 'done', connected=bool(t.get('connected')),
-                         out=(t.get('lastOutputAt') or 0) / 1000,
-                         # 그 탭에서 마지막으로 일한 때. 다시 열린 세션은 열릴 때 대화 전체를 읽으므로 그 시각으로 본다
-                         at=max((g.get('updatedAt') or 0) / 1000, l['start'] / 1000 if l else 0)))
+                         out=out, start=l['start'] / 1000 if l else 0,
+                         # 그 탭에서 마지막으로 일한 때. 다시 열린 세션은 열릴 때 대화 전체를 읽으므로 그 시각으로 본다. Orca 의 agent 목록에 없으면 모름(0)
+                         at=max(up, l['start'] / 1000 if l else 0) if up else 0))
     return rows
 
 
@@ -213,8 +219,9 @@ def pick(rows, now, keep=frozenset(), lim=None):
     old, day = lim['tidy_old_d'] * 86400, lim['tidy_copy_h'] * 3600
 
     def can(r):
-        return bool(r['sid'] and r['repo'] and r['ws'] and (r['live'] or not r['connected']) and now - r['out'] >= QUIET_S
-                    and not (r['own'] or r['busy'] or r['looking'] or r['cron'] or (nfc(r['repo']), nfc(r['ws'])) in keep or (nfc(r['repo']), '*') in keep))
+        # 하루 안에 열었거나 쓴 탭은 어느 까닭으로도 닫지 않는다(읽으려고 다시 연 옛 대화가 다음 새벽에 닫히지 않게)
+        return bool(r['sid'] and r['repo'] and r['ws'] and (r['live'] or not r['connected']) and now - r['out'] >= QUIET_S and now - max(r['at'], r['start']) >= day
+                    and not (r['twin'] or r['own'] or r['busy'] or r['looking'] or r['cron'] or (nfc(r['repo']), nfc(r['ws'])) in keep or (nfc(r['repo']), '*') in keep))
     out, gone = [], set()
 
     def add(r, why, stay=None):
@@ -228,13 +235,13 @@ def pick(rows, now, keep=frozenset(), lim=None):
         q = max(v, key=lambda r: (r['live'], r['at'], r['out']))   # 남길 탭: 켜져 있고 마지막에 쓴 것(다른 탭은 그 뒤 나눈 말을 모른다)
         for r in v if q['live'] else []:                           # 다 꺼져 있으면 어느 쪽이 쓰던 것인지 몰라 「쉼」에 맡긴다
             # 원격으로 이어진 탭은 남길 탭도 원격일 때만 닫는다(폰에서 보던 대화가 끊기지 않게)
-            if r is not q and can(r) and r['at'] and r['at'] <= q['at'] and now - r['at'] >= day and (q['remote'] or not r['remote']):
+            if r is not q and can(r) and r['at'] and r['at'] <= q['at'] and (q['remote'] or not r['remote']):
                 add(r, '겹침', q)
     for r in rows:
         if r['pane'] not in gone and can(r) and r['used'] is not None and now - r['used'] >= old:
             add(r, '쉼')
     for r in rows:
-        if r['pane'] not in gone and can(r) and r['src'] and r['used'] is not None and now - r['used'] >= day and now - r['at'] >= day:
+        if r['pane'] not in gone and can(r) and r['src'] and r['used'] is not None and now - r['used'] >= day:
             q = next((q for q in rows if q['sid'] == r['src'] and q['wid'] == r['wid'] and q['live'] and q['pane'] not in gone), None)
             if q and (q['remote'] or not r['remote']):
                 add(r, '복사본', q)
@@ -250,11 +257,14 @@ def screen(h):
     return [l for l in x.get('tail') or [] if l.strip()], x.get('draft') or ''
 
 
+def dialog(lines):
+    """사용자가 골라야 하는 창이 떠 있는지"""
+    return any(re.search(r'enter to confirm|esc to cancel|copy to .* and continue|belongs to another account', l, re.I) for l in lines[-14:])
+
+
 def screen_ok(lines, draft=''):
     """화면으로 봐도 닫아도 되는지: 쓰다 만 글(Orca 가 draft 로 따로 줌)과 선택 창이 없고 빈 입력 칸이 보여야 한다"""
-    if not lines or draft.strip():
-        return False
-    if any(re.search(r'enter to confirm|esc to cancel|copy to .* and continue|belongs to another account', l, re.I) for l in lines[-14:]):
+    if not lines or draft.strip() or dialog(lines):
         return False
     for l in reversed(lines):
         m = re.match(r'^[\s│┃|]*[❯>](.*)$', l)
@@ -283,20 +293,30 @@ def shells(pid):
 
 
 def ok_to_close(r):
-    """닫아도 되면 그 탭의 지금 번호, 아니면 None. 목록을 부를 때마다 번호가 새로 나오는 칸이 있어 자리 열쇠로 다시 찾는다"""
-    now_tabs = {pane_of(t): t for t in _tabs()}
-    L, t = live(), now_tabs.get(r['pane'])
-    if not t:
+    """닫아도 되면 (그 탭의 지금 번호, 탭에 칸이 하나인지), 아니면 None. 목록을 부를 때마다 번호가 새로 나오는 칸이 있어 자리 열쇠로 다시 찾는다"""
+    T, L, tabs = _tabs(), live(), collections.defaultdict(list)
+    for t in T:
+        tabs[pane_of(t)].append(t)
+    if len(tabs[r['pane']]) != 1:  # 없어졌거나, 같은 자리에 둘이라 어느 쪽인지 모른다
         return None
-    if r.get('stay'):              # 남길 탭이 안 읽히거나 그새 대화가 끝났으면 이 탭이 하나뿐인 쓸 수 있는 탭일 수 있다
-        q = now_tabs.get(r['stay'][0])
-        if not q or (L.get(r['stay'][0]) or {}).get('sid') != r['stay'][1] or not screen(q['handle'])[0]:
+    t = tabs[r['pane']][0]
+    w = next((w for w in _wts() if w['worktreeId'] == r['wid']), None)
+    if not w or w.get('isActive') or (t.get('lastOutputAt') or 0) / 1000 > r['out']:   # 고른 뒤에 사용자가 그곳을 열었거나 화면이 바뀜
+        return None
+    if r.get('stay'):              # 남길 탭이 안 읽히거나 창에 걸렸거나 그새 대화가 끝났으면 이 탭이 하나뿐인 쓸 수 있는 탭일 수 있다
+        q = tabs[r['stay'][0]]
+        if len(q) != 1 or (L.get(r['stay'][0]) or {}).get('sid') != r['stay'][1]:
+            return None
+        seen = screen(q[0]['handle'])[0]
+        if not seen or dialog(seen):
             return None
     if not r['live']:              # 재워진 탭: 그새 깨어나지 않았는지 다시 본다
-        return None if t.get('connected') or r['pane'] in L else t['handle']
-    l = L.get(r['pane']) or {}
-    ok = l.get('pid') == r['pid'] and l.get('sid') == r['sid'] and l.get('status') == 'idle' and not shells(r['pid']) and screen_ok(*screen(t['handle']))
-    return t['handle'] if ok else None
+        ok = not t.get('connected') and r['pane'] not in L
+    else:
+        l = L.get(r['pane']) or {}
+        ok = l.get('pid') == r['pid'] and l.get('sid') == r['sid'] and l.get('status') == 'idle' and not shells(r['pid']) and screen_ok(*screen(t['handle']))
+    tab = lambda x: pane_of(x).split(':')[0]   # 화면에서 떨어진 칸도 원래 탭의 칸으로 센다
+    return (t['handle'], not t.get('recordedPaneKey') and sum(tab(x) == tab(t) for x in T) == 1) if ok else None
 
 
 def record():
@@ -305,7 +325,7 @@ def record():
         return
     s, now = _load(_sids(), {}), int(time.time())
     for k, l in live().items():
-        s[k] = dict(sid=l['sid'], seen=now)
+        s[k] = dict(sid=l['sid'], cwd=l['cwd'], seen=now)
     _save(_sids(), {k: v for k, v in s.items() if now - v.get('seen', 0) < 30 * 86400})
 
 
@@ -349,7 +369,7 @@ def run():
             continue
         note(r, why)               # 먼저 적는다: 닫기가 시간 초과로 끝나도 번호가 남게
         try:
-            C.orca('terminal', 'close', '--terminal', h, *(['--tab'] if r['solo'] else []))
+            C.orca('terminal', 'close', '--terminal', h[0], *(['--tab'] if h[1] else []))
             done.append(why)
         except Exception as e:
             note(r, '닫기 실패, 열려 있을 수 있음')
@@ -361,18 +381,18 @@ NAMES = {'겹침': '같은 대화가 두 번 열린 탭', '복사본': '복사�
 
 
 def night(told, today):
-    """새벽 한 번. (알릴 글 또는 None, 처음 알린 날, 기록할 결과). 처음 닫을 것이 생긴 날은 닫지 않고 목록만 보여 준다"""
+    """새벽 한 번. (알릴 글 또는 None, 기록할 결과). told 는 목록을 처음 보여 준 날(아직이면 None): 보여 준 다음 날부터 닫고, 그 전에는 목록만 만든다"""
     lim = C.lim()
     if not lim['tidy']:
-        return None, told, {'off': True}
+        return None, {'off': True}
     if told and told != today:
-        return None, told, run()
+        return None, run()
     record()
     p = plan()
     if not p or told:
-        return None, told, {'closed': 0}
+        return None, {'closed': 0}
     return ('\n- '.join([f'[탭 정리] 안 쓰는 Orca 탭 {len(p)}개를 내일 새벽부터 알아서 닫을게요. 오늘은 닫지 않았어요. 닫아도 대화 기록은 남아서 다시 열 수 있어요. '
-                          '남겨 둘 곳이 있거나 정리를 끄려면 지휘자에게 말해 주세요'] + lines(p, 20)), today, {'closed': 0, 'told': len(p)})
+                          '남겨 둘 곳이 있거나 정리를 끄려면 지휘자에게 말해 주세요'] + lines(p, 20)), {'closed': 0, 'told': len(p)})
 
 
 def reopen(d, win=None):

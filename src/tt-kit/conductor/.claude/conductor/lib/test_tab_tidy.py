@@ -23,7 +23,7 @@ def check(name, c, extra=''):
 
 
 def row(h, **k):
-    d = dict(handle=h, pane=h, solo=True, wid='r::/w', cwd='/w', title=h, repo='가', ws='나', own=False, looking=False, live=True, pid=1, remote=False,
+    d = dict(pane=h, twin=False, start=0, wid='r::/w', cwd='/w', title=h, repo='가', ws='나', own=False, looking=False, live=True, pid=1, remote=False,
              sid='s' + h, used=N - 2 * H, src=None, cron=False, busy=False, connected=True, out=N - 2 * H, at=N - 30 * H)
     return {**d, **k}
 
@@ -41,7 +41,7 @@ for o in (1, -1):
     check('겹침: 둘 다 켜졌으면 마지막에 쓴 쪽을 남김(순서와 상관없이)', got([row('a', sid='x', at=N - 40 * H), row('b', sid='x', at=N - 30 * H)][::o]) == {'a': '겹침'})
 check('겹침: 오늘 쓴 탭이 둘이면 둘 다 그대로(나눈 말이 서로 다를 수 있음)', got([row('a', sid='x', at=N - 5 * H), row('b', sid='x', at=N - 3 * H)]) == {})
 check('겹침: 재워진 쪽이 더 나중에 쓰던 것이면 그대로', got([row('a', sid='x', at=N - 26 * H, **OFF), row('b', sid='x', at=N - 40 * H)]) == {})
-check('겹침: 언제 썼는지 모르는 탭은 그대로', got([row('a', sid='x', at=0), row('b', sid='x')]) == {})
+check('겹침: 언제 썼는지 모르는 탭은 그대로', got([row('a', sid='x', at=0), row('b', sid='x')]) == {} and got([row('a', sid='x', at=0), row('b', sid='x', at=0)]) == {})
 check('겹침: 원격으로 이어진 탭은 남길 탭도 원격일 때만 닫음', got([row('a', sid='x', at=N - 40 * H, remote=True), row('b', sid='x')]) == {}
       and got([row('a', sid='x', at=N - 40 * H, remote=True), row('b', sid='x', remote=True)]) == {'a': '겹침'})
 check('겹침: 일하는 쪽은 둘 다 그대로', got([row('a', sid='x', busy=True), row('b', sid='x', busy=True)]) == {})
@@ -49,11 +49,13 @@ check('겹침: 다 꺼져 있으면 닫지 않음', got([row('a', sid='x', **OFF
 check('겹침: 셋이면 하나만 남김', len(got([row(h, sid='x') for h in 'abc'])) == 2)
 check('쉼: 7일 쉰 탭은 닫음, 6일은 그대로', got([row('a', used=N - 7 * D), row('b', used=N - 6 * D)]) == {'a': '쉼'})
 check('쉼: 날 수는 기준 파일로 바꿈', got([row('a', used=N - 7 * D)], tidy_old_d=14) == {})
+check('쉼: 읽으려고 다시 연 탭은 하루 동안 그대로', got([row('a', **OLD, start=N - 2 * H)]) == {} and got([row('a', **{**OLD, 'at': N - 2 * H})]) == {} and got([row('a', **OLD, start=N - 2 * D)]) == {'a': '쉼'})
+check('쉼: Orca 의 agent 목록에 없는 탭은 연 때로 봄', got([row('a', **{**OLD, 'at': 0}, start=N - 9 * D)]) == {'a': '쉼'} and got([row('a', **{**OLD, 'at': 0}, start=N - 5 * H)]) == {})
 check('쉼: 재워진 탭도 7일이면 닫음', got([row('a', used=N - 7 * D, **OFF)]) == {'a': '쉼'})
 check('Claude 가 끝나고 셸이 살아 있는 터미널은 그대로', got([row('a', **OLD, live=False, pid=None)]) == {})
 for name, k in (('일하는 중', dict(busy=True)), ('지휘자 프로젝트', dict(own=True)), ('지금 보고 있는 워크트리', dict(looking=True)), ('세션 예약을 건 대화', dict(cron=True)),
                 ('프로젝트 이름을 모르는 탭', dict(repo=None)), ('대화 번호를 모르는 탭', dict(sid=None)), ('마지막 말 시각을 모르는 탭', dict(used=None)),
-                ('한 시간 안에 화면이 바뀐 탭', dict(out=N - 1800))):
+                ('한 시간 안에 화면이 바뀐 탭', dict(out=N - 1800)), ('같은 자리에 둘이 잡힌 탭', dict(twin=True))):
     check(f'7일 쉬어도 그대로: {name}', got([row('a', **{**OLD, **k})]) == {})
 check('빼는 목록: 워크트리 하나와 프로젝트 전체', got([row('a', **OLD), row('b', repo='다', **OLD), row('c', repo='라', **OLD)], {('가', '나'), ('다', '*')}) == {'c': '쉼'})
 check('복사본: 원래 대화가 같은 폴더에 켜져 있고 하루 쉬면 닫음', got([row('a', src='sb', used=N - 25 * H), row('b')]) == {'a': '복사본'})
@@ -165,17 +167,34 @@ os.makedirs(m.C.state)
 LIST = {('terminal', 'list'): {'terminals': [
             dict(handle='h1', tabId='t1', leafId='l1', worktreeId='r::/a', worktreePath='/a', title='하나', connected=True, lastOutputAt=(T - 2 * H) * 1000),
             dict(handle='h2', tabId='t1', leafId='l2', worktreeId='r::/a', worktreePath='/a', connected=False),
-            dict(handle='h3', tabId='x', leafId='l3', recordedPaneKey='t3:l3', worktreeId='own::/c', worktreePath='/c', connected=True)]},
-        ('agent', 'list'): {'agents': [dict(paneKey='t1:l1', state='working', updatedAt=(T - 5 * H) * 1000), dict(paneKey='t1:l2', state='done', updatedAt=(T - 9 * H) * 1000)]},
+            dict(handle='h3', tabId='x', leafId='l3', recordedPaneKey='t3:l3', worktreeId='own::/c', worktreePath='/c', connected=True),
+            dict(handle='h4', tabId='t4', leafId='l4', worktreeId='r::/a', worktreePath='/a', connected=True, title='넷'),
+            dict(handle='h5', tabId='t5', leafId='l5', worktreeId='r::/a', worktreePath='/a', connected=False),
+            dict(handle='h6', tabId='t6', leafId='l6', worktreeId='r::/a', worktreePath='/a', connected=False, lastOutputAt=(T - H) * 1000),
+            dict(handle='h7', tabId='t7', leafId='l7', worktreeId='r::/a', worktreePath='/a', connected=False),
+            dict(handle='h8', tabId='y', leafId='l8', recordedPaneKey='t7:l7', worktreeId='r::/a', worktreePath='/a', connected=True)]},
+        ('agent', 'list'): {'agents': [dict(paneKey='t1:l1', state='working', updatedAt=(T - 5 * H) * 1000), dict(paneKey='t1:l2', state='done', updatedAt=(T - 9 * H) * 1000),
+                                          dict(paneKey='t5:l5', state='done', updatedAt=(T - 9 * H) * 1000)]},
         ('worktree', 'ps'): {'worktrees': [dict(worktreeId='r::/a', repo='가', displayName='나', isActive=True), dict(worktreeId='own::/c', repo='지휘자', displayName='main', isActive=False)]}}
-m.live = lambda: {'t1:l1': dict(pid=1, start=(T - 3 * H) * 1000, sid='s1', status='idle', remote=False)}
-m._save(m._sids(), {'t1:l2': dict(sid='s2', seen=T)})
-F = {r['handle']: r for r in m.facts(T)}
-check('사실: 켜진 탭의 대화 · 상태 · 보고 있는 곳 · 마지막으로 일한 때', (F['h1']['sid'], F['h1']['busy'], F['h1']['looking'], F['h1']['at'], F['h1']['solo']) == ('s1', True, True, T - 3 * H, False), F['h1'])
-check('사실: 재워진 탭은 적어 둔 대화 번호를 씀', (F['h2']['sid'], F['h2']['live'], F['h2']['src'], F['h2']['at']) == ('s2', False, 's1', T - 9 * H), F['h2'])
+m.live = lambda: {'t1:l1': dict(pid=1, start=(T - 3 * H) * 1000, sid='s1', cwd='/a/안쪽', status='idle', remote=False), 't4:l4': dict(pid=4, start=(T - 3 * H) * 1000, sid='s4', cwd=None, status='idle', remote=False)}
+m._save(m._sids(), {'t1:l2': dict(sid='s2', cwd='/a/속', seen=T), 't5:l5': dict(sid='s5', seen=T - 10 * H), 't6:l6': dict(sid='s6', seen=T - 2 * H), 't7:l7': dict(sid='s7', seen=T)})
+facts = lambda: dict(zip([t['handle'] for t in LIST['terminal', 'list']['terminals']], m.facts(T)))
+F = facts()
+check('사실: 켜진 탭의 대화 · 상태 · 보고 있는 곳 · 마지막으로 일한 때', (F['h1']['sid'], F['h1']['busy'], F['h1']['looking'], F['h1']['at'], F['h1']['cwd']) == ('s1', True, True, T - 3 * H, '/a/안쪽'), F['h1'])
+check('사실: 재워진 탭은 적어 둔 대화 번호를 씀', (F['h2']['sid'], F['h2']['live'], F['h2']['src'], F['h2']['at'], F['h2']['cwd']) == ('s2', False, 's1', T - 9 * H, '/a/속'), F['h2'])
+check('사실: 번호를 적은 뒤에 또 쓴 재워진 탭은 대화 번호를 모르는 것으로 둠(그새 다른 대화일 수 있음)', F['h5']['sid'] is None and F['h6']['sid'] is None and F['h7']['sid'] is None, (F['h5'], F['h6'], F['h7']))
+check('사실: agent 목록에 없는 켜진 탭은 언제 썼는지 모름(0), 연 때는 따로', (F['h4']['sid'], F['h4']['at'], F['h4']['start'], F['h4']['cwd']) == ('s4', 0, T - 3 * H, '/a'), F['h4'])
+check('사실: 같은 자리에 둘이 잡히면 표시해 둠(닫지 않음)', F['h7']['twin'] and F['h8']['twin'] and not F['h1']['twin'])
+_ag, LIST['agent', 'list'] = LIST['agent', 'list'], {'다른 이름': []}
+try:
+    m.facts(T)
+    check('사실: agent 목록이 다른 모양이면 예외(그날은 정리 안 함)', False)
+except KeyError:
+    check('사실: agent 목록이 다른 모양이면 예외(그날은 정리 안 함)', True)
+LIST['agent', 'list'] = _ag
 LIST['worktree', 'ps']['worktrees'].pop(0)
-check('사실: 워크트리 목록에 없는 탭은 이름을 모르는 것으로 둠(닫지 않음)', [r['repo'] for r in m.facts(T) if r['handle'] in ('h1', 'h2')] == [None, None])
-check('사실: 지휘자 프로젝트는 저장소 id 로 가림, 떨어진 칸은 원래 열쇠', F['h3']['own'] and F['h3']['pane'] == 't3:l3' and not F['h3']['solo'], F['h3'])
+check('사실: 워크트리 목록에 없는 탭은 이름을 모르는 것으로 둠(닫지 않음)', [facts()[h]['repo'] for h in ('h1', 'h2')] == [None, None])
+check('사실: 지휘자 프로젝트는 저장소 id 로 가림, 떨어진 칸은 원래 열쇠', F['h3']['own'] and F['h3']['pane'] == 't3:l3', F['h3'])
 m.use(m.C.state, m.C.orca, lambda: set(), m.C.keep, m.C.lim)
 try:
     m.facts(T)
@@ -191,9 +210,9 @@ def fake(*a):
     calls.append(a)
     if a[:2] == ('terminal', 'list'):
         GEN[0] += 1
-        return {'terminals': [dict(handle=f'{h}#{GEN[0]}', recordedPaneKey=h, connected=c) for h, c in CONN.items()]}
+        return {'terminals': [dict(handle=f'{h}#{GEN[0]}', tabId=h.split('.')[0], leafId=h, connected=c, lastOutputAt=OUT.get(h, 0) * 1000, **REC.get(h, {})) for h, c in CONN.items()]}
     if a[:2] == ('worktree', 'ps'):
-        return {'worktrees': [dict(repo=x, displayName=y) for x, y in WTS]}
+        return {'worktrees': [dict(worktreeId=f'r::{"/w" if i == 0 else i}', repo=x, displayName=y, isActive=i == 0 and bool(LOOK)) for i, (x, y) in enumerate(WTS)]}
     h, _, g = a[3].partition('#')
     if g != str(GEN[0]):
         raise RuntimeError('terminal_handle_stale')
@@ -208,33 +227,57 @@ def fake(*a):
 
 
 WTS = [('가', '나'), ('지휘자', 'main')]
+OUT, REC, LOOK = {}, {}, []        # 화면이 바뀐 때 · 화면에서 떨어진 칸의 원래 열쇠 · 지금 보고 있음
+R = lambda h, **k: row(h, **{'pane': f"{h.split('.')[0]}:{h}", **k})
 closes = lambda: [c for c in calls if c[1] == 'close']
 m.use(m.C.state, fake, lambda: {'own'}, lambda: KEEP, lambda: LIM)
 m.shells = lambda pid: pid == 6
-alive = lambda sid, pid, status='idle': dict(pid=pid, start=1, sid=sid, status=status, remote=False)
+alive = lambda sid, pid, status='idle': dict(pid=pid, start=1, sid=sid, cwd='/w', status=status, remote=False)
 SCR = {'b': dict(source='screen', tail=['❯ '], draft='쓰던 글'), 'y': dict(source='screen-unavailable', tail=['❯ '])}
-CONN = {**{h: True for h in 'abcefghw'}, 'd': False}
+CONN = {**{h: True for h in 'abcefghw'}, 'd.1': False, 'd.2': True}
 LIVE = {'a': alive('sa', 1), 'b': alive('sb', 2), 'c': alive('sc', 3, 'busy'), 'e': alive('se', 5), 'g': alive('다른 대화', 7), 'h': alive('sh', 6)}
-m.live = lambda: LIVE
+m.live = lambda: {f"{h.split('.')[0]}:{h}": v for h, v in LIVE.items()}
 o = dict(used=T - 9 * D, out=T - 9 * D, at=T - 9 * D)
-FACTS = [row('a', pid=1, **o), row('b', pid=2, **o), row('c', pid=3, **o), row('d', solo=False, **OFF, **o), row('e', pid=5, **o), row('f', used=T, out=T),
-         row('w', **OFF, **o), row('h', pid=6, **o), row('g', pid=7, **o)]
+FACTS = [R('a', pid=1, **o), R('b', pid=2, **o), R('c', pid=3, **o), R('d.1', **OFF, **o), R('e', pid=5, **o), R('f', used=T, out=T),
+         R('w', **OFF, **o), R('h', pid=6, **o), R('g', pid=7, **o)]
 m.facts = lambda now=None: FACTS
 check('목록만 볼 때는 아무것도 닫지 않음', len(m.plan()) == 8 and not closes(), calls)
 r = m.run()
-check('쓰다 만 글 · 그새 일 시작 · 그새 깨어남 · 뒤에서 도는 명령 · 대화가 바뀜 · 닫기 실패는 남김', r['closed'] == 2 and len(r['held']) == 6 and r['left'] == 0 and {c[3] for c in closes()} == {'a', 'd', 'e'}, (r, closes()))
+check('쓰다 만 글 · 그새 일 시작 · 그새 깨어남 · 뒤에서 도는 명령 · 대화가 바뀜 · 닫기 실패는 남김', r['closed'] == 2 and len(r['held']) == 6 and r['left'] == 0 and {c[3] for c in closes()} == {'a', 'd.1', 'e'}, (r, closes()))
 check('닫는 순간에는 이미 기록이 있음(기록 먼저)', [n for _, n in NOTED][:3] == [1, 2, 3], NOTED)
-check('칸이 하나면 탭째, 나눠 쓰는 탭은 그 칸만 닫음', ('terminal', 'close', '--terminal', 'a', '--tab') in calls and ('terminal', 'close', '--terminal', 'd') in calls, closes())
+check('칸이 하나면 탭째, 나눠 쓰는 탭은 그 칸만 닫음', ('terminal', 'close', '--terminal', 'a', '--tab') in calls and ('terminal', 'close', '--terminal', 'd.1') in calls, closes())
 log = [d for d, _ in m.closed()]
-check('닫기 전에 번호를 적고, 실패하면 실패 줄을 더함', sorted(x['sid'] for x in log) == ['sa', 'sd', 'se', 'se'] and '닫기 실패' in [x['why'] for x in log if x['sid'] == 'se'][-1], log)
+check('닫기 전에 번호를 적고, 실패하면 실패 줄을 더함', sorted(x['sid'] for x in log) == ['sa', 'sd.1', 'se', 'se'] and '닫기 실패' in [x['why'] for x in log if x['sid'] == 'se'][-1], log)
 if not m.WIN:
     check('기록 파일은 나만 읽음', os.stat(m._p('closed-tabs.jsonl')).st_mode & 0o077 == 0 and os.stat(m._sids()).st_mode & 0o077 == 0)
+def left_open(name, undo):
+    calls.clear()
+    FACTS[:] = [R('a', pid=1, **o)]
+    r = m.run()
+    check(name, r['closed'] == 0 and len(r['held']) == 1 and not closes(), (r, closes()))
+    undo()
+
+
+LOOK.append(1)
+left_open('고른 뒤에 그 워크트리를 열어 보면 닫지 않음', LOOK.clear)
+OUT['a'] = T - 5
+left_open('고른 뒤에 화면이 바뀌었으면 닫지 않음', OUT.clear)
+CONN['t'], REC['t'] = True, dict(recordedPaneKey='a:a')
+left_open('같은 자리에 둘이 잡히면 닫지 않음', REC.clear)
+REC['t'] = dict(recordedPaneKey='a:t')
 calls.clear()
-FACTS = [row('a', pid=1, sid='x', at=T - 3 * D, out=T - 3 * D), row('y', pid=9, sid='x', at=T - 2 * D, out=T - 2 * D)]
+check('화면에서 떨어진 칸이 있는 탭은 탭째 닫지 않음', m.run()['closed'] == 1 and closes() == [('terminal', 'close', '--terminal', 'a')], closes())
+REC.clear()
+CONN.pop('t')
+calls.clear()
+FACTS = [R('a', pid=1, sid='x', at=T - 3 * D, out=T - 3 * D), R('y', pid=9, sid='x', at=T - 2 * D, out=T - 2 * D)]
 CONN['y'] = True
 LIVE = {'a': alive('x', 1), 'y': alive('x', 9)}
 r = m.run()
 check('겹침: 남길 탭이 안 읽히면 닫지 않음', r['closed'] == 0 and len(r['held']) == 1 and not closes(), r)
+SCR['y'] = dict(source='screen', tail=[' This session belongs to another account', ' ❯ 1. Exit Claude Code'])
+r = m.run()
+check('겹침: 남길 탭이 창에 걸려 있으면 닫지 않음', r['closed'] == 0 and len(r['held']) == 1 and not closes(), r)
 SCR.pop('y')
 LIVE = {'a': alive('x', 1)}
 r = m.run()
@@ -244,7 +287,7 @@ r = m.run()
 check('겹침: 남길 탭이 살아 있으면 나머지를 닫음', r['closed'] == 1 and [c[3] for c in closes()] == ['a'], (r, calls))
 LIVE = {}
 CONN = {f'z{i}': False for i in range(40)}
-FACTS = [row(f'z{i}', **OFF, **o) for i in range(40)]
+FACTS = [R(f'z{i}', **OFF, **o) for i in range(40)]
 r = m.run()
 check('하룻밤 30개까지, 나머지는 다음 날', r['closed'] == 30 and r['left'] == 10, r)
 _mx, m.MAX_S = m.MAX_S, -1
@@ -306,16 +349,17 @@ m.note = _note
 
 # 7) 처음 알림: 첫날은 알리기만, 다음 날부터 말없이 닫음
 calls.clear()
-msg, told, res = m.night(None, '2027-01-01')
+msg, res = m.night(None, '2027-01-01')
 check('첫날: 닫지 않고 목록을 보여 줌(20개까지, 나머지는 수만)', msg and msg.startswith('[탭 정리] ') and '40개' in msg and '\n- 가 › 나 「z0」: 7일 넘게 안 쓴 탭, 마지막 말 ' in msg
-      and len(msg.splitlines()) == 22 and '그 밖에 20개' in msg and told == '2027-01-01' and not closes(), (msg, told, res))
-check('같은 날 다시 불러도 닫지 않음', m.night(told, '2027-01-01')[::2] == (None, {'closed': 0}) and not closes())
-msg, told2, res = m.night(told, '2027-01-02')
-check('다음 날부터 말없이 닫음', msg is None and told2 == told and res['closed'] == 30 and len(closes()) == 30, res)
+      and len(msg.splitlines()) == 22 and '그 밖에 20개' in msg and not closes(), (msg, res))
+check('목록을 보여 준 적이 없으면 며칠이 지나도 닫지 않고 다시 목록만', m.night(None, '2027-01-05')[0] == msg and not closes())
+check('보여 준 날 다시 불러도 닫지 않음', m.night('2027-01-01', '2027-01-01') == (None, {'closed': 0}) and not closes())
+msg, res = m.night('2027-01-01', '2027-01-02')
+check('다음 날부터 말없이 닫음', msg is None and res['closed'] == 30 and len(closes()) == 30, res)
 FACTS = []
-check('닫을 것이 없는 날은 알리지도, 알린 날로 치지도 않음', m.night(None, '2027-01-01') == (None, None, {'closed': 0}))
+check('닫을 것이 없는 날은 알리지 않음', m.night(None, '2027-01-01') == (None, {'closed': 0}))
 LIM['tidy'] = 0
-check('끄면 아무것도 안 함', m.night('2027-01-01', '2027-01-03')[::2] == (None, {'off': True}))
+check('끄면 아무것도 안 함', m.night('2027-01-01', '2027-01-03') == (None, {'off': True}))
 LIM['tidy'] = 1
 
 # 8) 다시 여는 명령

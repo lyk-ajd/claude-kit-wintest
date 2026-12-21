@@ -209,22 +209,35 @@ tab_tidy.use(STATE, lambda *a: _orca(*a), lambda: own_repo_ids(), keep_strict, t
 
 
 def tidy(st, today):
-    """새벽 탭 정리 한 번. 알릴 글 또는 None. 실패해도 재우기 · 측정은 그대로 간다"""
+    """새벽 탭 정리 한 번. 알릴 글은 st['say'] 에 두고, 화면에 나온 뒤 said() 가 알린 것으로 적는다(그 전에 꺼지면 다음에 다시 알리게).
+    실패해도 재우기 · 측정은 그대로 간다"""
     try:
-        msg, told, res = tab_tidy.night(st.get('tidy_told'), today)
-        if told and not st.get('tidy_told'):
-            keep_ready()
-        st['tidy_told'] = told
+        msg, res = tab_tidy.night(st.get('tidy_told'), today)
         st.pop('tidy_stop', None)
+        st.pop('say', None)
+        if msg:
+            keep_ready()
+            st['say'] = {'text': msg, 'told': True}
         _log({'kind': 'tabs', **res})
-        return msg
     except tab_tidy.Stop as e:   # 사람이 고쳐야 풀리는 것: 같은 까닭은 한 번만 알린다
         _log({'kind': 'tabs', 'error': str(e)[:200]})
-        said, st['tidy_stop'] = st.get('tidy_stop'), str(e)
-        return None if said == str(e) else f'[탭 정리] {e}. 고칠 때까지 탭을 하나도 닫지 않을게요'
+        st.pop('say', None)
+        if st.get('tidy_stop') != str(e):
+            st['say'] = {'text': f'[탭 정리] {e}. 고칠 때까지 탭을 하나도 닫지 않을게요', 'stop': str(e)}
     except Exception as e:
         _log({'kind': 'tabs', 'error': str(e)[:200]})
-        return None
+
+
+def said(today=None):
+    """poll() 이 준 탭 정리 글이 화면에 나온 뒤에 부른다"""
+    st = _load(ST, {})
+    s = st.pop('say', None)
+    if s:
+        if s.get('told'):
+            st['tidy_told'] = today or time.strftime('%Y-%m-%d')
+        if s.get('stop'):
+            st['tidy_stop'] = s['stop']
+        _save(ST, st)
 
 
 def candidates(now_ms=None, slept=None, lim=None):
@@ -419,14 +432,14 @@ def poll(now=None):
     now = now or time.time()
     lt = time.localtime(now)
     today = time.strftime('%Y-%m-%d', lt)
-    note = None
     if lt.tm_hour >= lim['sleep_hour'] and st.get('slept_on') != today:   # 04시에 PC 가 꺼져 있었으면 그날 첫 확인 때
         st['slept_on'] = today
         _save(ST, st)
-        note = tidy(st, today)   # 재우기 앞에: 닫을 탭까지 재우고 나면 화면을 다시 확인할 수 없다
+        tidy(st, today)   # 재우기 앞에: 닫을 탭까지 재우고 나면 화면을 다시 확인할 수 없다
         _save(ST, st)
         run_sleep()
         st = _load(ST, {})
+    note = (st.get('say') or {}).get('text')
     if now - st.get('measured', 0) < lim['measure_s']:
         return note
     try:
@@ -473,21 +486,25 @@ if __name__ == '__main__':
             p = tab_tidy.plan()
         except tab_tidy.Stop as e:
             sys.exit(f'탭을 하나도 닫지 않음: {e}')
-        if '--tabs-now' in sys.argv and p:   # 처음 쓰는 컴퓨터: 목록을 먼저 보여 준다
+        first = '--tabs-now' in sys.argv and p   # 처음 쓰는 컴퓨터: 목록을 먼저 보여 준다
+        if first:
             keep_ready()
-            st['tidy_told'] = time.strftime('%Y-%m-%d')
-            _save(ST, st)
             print('처음이라 닫지 않고 목록만 보여 줌. 남길 곳을 state/sleep-keep.txt 에 적은 뒤 다시 부르면 닫음')
         print(f"닫을 탭 {len(p)}개(하룻밤에 {lim['tidy_max']}개까지, 닫기 직전에 화면을 한 번 더 확인함)" + ('' if lim['tidy'] else ' · 지금은 정리가 꺼져 있음'))
         for l in tab_tidy.lines(p):
             print('  ' + l)
+        if first:
+            sys.stdout.flush()
+            _save(ST, {**_load(ST, {}), 'say': {'told': True}})
+            said()
     elif '--tabs-closed' in sys.argv:
         for d, cmd in tab_tidy.closed():
             print(f"{d['at']}  {d['name']}  {d['why']}  {d['title'][:40]}\n    {cmd}")
     else:
         out = poll()
         if out:
-            print(out)
+            print(out, flush=True)
+            said()
             sys.exit(2)
         if '--quiet' not in sys.argv:
             print('알릴 것 없음')
