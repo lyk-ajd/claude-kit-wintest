@@ -338,6 +338,10 @@ export const MAX_NOTICE = 1500;
 // 알림판 원문(--detail-file): 세션이 Orca 에서 보낸 내용 그대로를 상세 댓글에 싣는 칸. 한 댓글의 markdown 블록(슬랙 상한 12000자) 안에 들게
 //   (사용자 결정: 슬랙에서 원문을 보고 바로 처리하게)
 export const MAX_DETAIL = 8000;
+// 지휘자 탭 알림판 글이 슬랙 markdown 블록에 들어가는 길이(첫 줄은 굵은 머리 칸이라 빼고, 링크를 [이름](주소) 로 바꾼 뒤). worker noticeBlocks 와 같은 계산(DESIGN 33)
+// 첫 줄은 굵은 머리 칸(section 블록, 슬랙 상한 3,000자)에 들어감: mrkdwn 으로 바꾼 길이(작업 끝 검토)
+export const condNoticeHeadLen = (text) => toMrkdwn(cleanDashes(String(text || '')).split('\n')[0].trim()).length;
+export const condNoticeBodyLen = (text) => forMarkdownBlock(cleanDashes(String(text || '')).split('\n').slice(1).join('\n').trim()).length;
 
 // 손님 개인정보 값 꼴(알림판 글 · 결과 이미지 속 글자). 찾으면 종류 이름만 돌려준다(값은 어디에도 찍지 않음).
 //   이메일은 시험용 도메인(example.com · .test 등, RFC 2606)만 통과. 휴대폰은 가린 꼴(010-****-1234)이면 통과.

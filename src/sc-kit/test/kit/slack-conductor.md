@@ -103,7 +103,9 @@ push · 배포를 슬랙 승인으로 통과시키는 줄은 1번 묶음의 확�
    OLD = {'c5b7639a5a034967c6cdddd10ec50d0fe158e93c4c4abb6abc86610862adfc2a', '931f9cbb2b7678131ff1be3d264f644cf1e415834592fc56266f9c2291a7a997',
           '17facdad384621d61e3c0c448cfea31ea9bce05605a310f35ffaac678a29d4ba', '0799d000cb79ff4eeb2e9cded1c1dca9e3ab249918e9809c34a4e95d37762149',
           '44155ae673c0929b4e22a2e514115233ee6db61eec38278d7a8aa8068d588242',
-          '2396ea86c570e2830210dc12f9252785b1ca7d422d3e7a1aa2673f0eb6daa62e'}  # 10판 수정 5 줄 · 절, 수정 6 · 7 · 8 · 9~20 절
+          '2396ea86c570e2830210dc12f9252785b1ca7d422d3e7a1aa2673f0eb6daa62e',
+          '6194a6f76a5ee548ffef1b363e3a7c3c6ead47aa71435cc59b1084e0bc9547df', 'b25462f931a4f05bc4df48fbd7b5b290015be8452f242794b020b2e2ff8be400',
+          '17d47aa1df8b1dbc18f5ae1b561a8bfd376621c93f7106b856ed484917d64533'}  # 10판 수정 5 줄 · 절, 수정 6 · 7 · 8 · 9~20 · 21~24 · 25~37 · 38 절
    def find_line(s):  # 지휘자 CLAUDE.md 의 봇 줄 한 줄
        i = s.find('[슬랙 지휘 봇]')
        if i < 0: return None

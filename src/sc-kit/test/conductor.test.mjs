@@ -100,7 +100,7 @@ test('1 · 말하는 탭: 다른 탭의 진행 · 메모 · 맡음은 슬랙에 
   assert.match(r.err, /알림판 글은 지휘자 탭 · 알림 탭에서만/);
 });
 
-test('2 · 받아 둠: 다른 탭의 질문 · 결과는 지휘자 탭에 한 줄, 슬랙엔 아무것도 없음, 지휘자가 직접 쓴 질문이 올라가면 받아 둔 질문은 닫힘', async () => {
+test('2 · 받아 둠: 다른 탭의 질문 · 결과는 지휘자 탭에 한 줄, 슬랙엔 아무것도 없음, 지휘자가 직접 쓴 질문이 올라가도 받아 둔 질문은 남음', async () => {
   const root = await goal();
   await W.deliverOnce();
   const q = say(root.ts, 'question', '사진을 밝게 고칠까요?', WORKER.handle);
@@ -118,11 +118,12 @@ test('2 · 받아 둠: 다른 탭의 질문 · 결과는 지휘자 탭에 한 �
   assert.ok(lines.every((l) => l.handle === CONDUCTOR.handle));
   assert.match(lines[0].text, new RegExp(`「일하는 세션」 탭이 사용자에게 보낼 질문 글을 냈어요\\(스레드 ${root.ts.replace('.', '\\.')}, 글 ${q}\\)`));
   assert.match(lines[1].text, new RegExp(`보낼 결과 글을 냈어요\\(스레드 ${root.ts.replace('.', '\\.')}, 글 ${res}\\)`));
-  // 지휘자가 자기 말로 다시 쓴 질문이 올라가면 받아 둔 질문은 닫힘
+  // 지휘자가 직접 쓴 질문이 올라가도 받아 둔 질문은 닫지 않음(쌓아 두고 글마다 지휘자가 봄, 필요 없으면 sc close --item).
+  //   지휘자 말로 다시 써 올리면(sc pass --as) 그 글만 닫힘(thread.test.mjs · held.test.mjs)
   say(root.ts, 'question', '사진을 조금 더 밝게 바꿔도 될까요?', CONDUCTOR.handle, { userShare: true });
   await W.processOutbox();
-  assert.match(failed(q).error, /다른 질문 글이 올라가/);
-  assert.equal(W.state().threads[root.ts].heldQuestion, null);
+  assert.equal(failed(q), null, '받아 둔 질문은 그대로');
+  assert.equal(W.state().threads[root.ts].heldQuestion.id, q);
   assert.ok(W.state().threads[root.ts].heldResult, '결과는 그대로 기다림');
 });
 

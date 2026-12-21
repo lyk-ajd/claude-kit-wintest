@@ -27,6 +27,7 @@ export function tokens() {
 }
 
 let mockTs = 1732500000; // 슬랙 글 번호 꼴(10자리.6자리)
+let mockMicro = 100;
 function mockApi(method, args, raw = false) {
   const call = { method, args, ...(raw ? { raw: true } : {}) }; // raw: 지휘자 탭 글이라 쓴 그대로 보냄(꼴 점검에서 뺌)
   (globalThis.__slackCalls ||= []).push(call);
@@ -52,7 +53,9 @@ function mockApi(method, args, raw = false) {
     return { ok: true, upload_url: `https://files.slack.com/upload/v1/mock-${id}`, file_id: id };
   }
   if (method === 'files.completeUploadExternal') return { ok: true, files: JSON.parse(args.files || '[]') };
-  const out = { ok: true, ts: `${++mockTs}.000100`, channel: args.channel };
+  // __slackTsFromClock: 글 번호의 초를 시험 시계(__scNow)에 맞춤(날짜로 가르는 시험, carry.test). 뒷자리는 늘 커지는 수라 겹치지 않음
+  const clockTs = globalThis.__slackTsFromClock && typeof globalThis.__scNow === 'function' ? `${Math.floor(globalThis.__scNow() / 1000)}.${String(++mockMicro % 500000).padStart(6, '0')}` : '';
+  const out = { ok: true, ts: clockTs || `${++mockTs}.000100`, channel: args.channel };
   call.ts = out.ts; // 시험이 채널 뿌리 글(스레드 이름)을 고친 것인지 가를 수 있게
   return out;
 }

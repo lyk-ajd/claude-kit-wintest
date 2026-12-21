@@ -28,7 +28,8 @@ import { readFileSync, existsSync, lstatSync, realpathSync, statSync, unlinkSync
 import { basename, join, resolve } from 'node:path';
 import { P, KEY_FILE, STATE, ensureDirs, writeJson, writeBytes, readJson, jsonFiles, newId, stateRel, ID_RE, TS_RE } from '../bot/lib/store.mjs';
 import { checkRequest, cmdHash, decisionOk, readKey, saidOf, showHidden, signed, startsWithAbsCd, textOk } from '../bot/lib/approve.mjs';
-import { addSecret, findSecret, findPii, MAX_NOTICE, MAX_DETAIL } from '../bot/lib/text.mjs';
+import { addSecret, findSecret, findPii, MAX_NOTICE, MAX_DETAIL, condNoticeBodyLen, condNoticeHeadLen } from '../bot/lib/text.mjs';
+import { MAX_OPENING, OPENING_BLOCK, OPENING_HEAD, openingOf } from '../bot/lib/carry.mjs';
 import { todoGaps, sendAwayOf, TODO_SHAPE, userOnlyGap, pastBtn } from '../bot/lib/todo.mjs';
 import { stepsGap, stepsOkProblem } from '../bot/lib/steps.mjs';
 import { tabListed, ORCA_BIN } from '../bot/lib/orca.mjs';
@@ -36,6 +37,7 @@ import { checkImage, imageType, sha256, MAX_IMAGE, MAX_IMAGES } from '../bot/lib
 import { allowOf, checkChoices, checkVoice, guideFor, jargonOf, missingTargets, needsAnswer, slackSendOf, SLACK_SEND_ERR, splitDetail, targetsOf, userShareOf } from '../bot/lib/voice.mjs';
 import { LONG_SENTENCE, longSentences } from '../bot/lib/tidy.mjs';
 import { etaOf, ETA_ERR } from '../bot/lib/eta.mjs';
+import { wordsVerdict } from '../bot/lib/words.mjs';
 
 export const MAX_BODY = 30000;
 const USAGE = `쓰는 법:
@@ -44,8 +46,10 @@ const USAGE = `쓰는 법:
   sc ask up <승인 번호>            (지휘자 탭에서만: 지휘자에게 되돌아온 승인 요청을 사용자 카드로)
   sc notify <끝|결정|할 일|위험|답> --text "<글>" | --file <글.md> [--item <번호>] [--from "<세션>"] [--to "<답 전할 곳>"] [--todo "<사용자 할 일, 없으면 없음>"(끝만)] [--detail-file <원문.md>] [--thread <스레드>] [--new] [--no-buttons] [--user-share]
   sc notify 끝남 --item <번호>
-  sc goal new --topic "<목표 이름>" [--text "<첫 글>" | --file <글.md>]   (지휘자 탭에서만: 목표 하나 = 슬랙 스레드 하나)
-  sc goal done <스레드>
+  (notify 답 --thread <봇이 이어 연 오늘 대화>) 지휘자 탭이 그 대화에 처음 다는 답 글 하나는 8000자까지(아침 「현재 상황」, 다른 알림판 글은 1500자, DESIGN 33)
+  sc goal new --topic "<목표 이름>" [--text "<첫 글>" | --file <글.md>] [--from <지난 스레드>] [--no-buttons]   (지휘자 탭에서만: 목표 하나 = 슬랙 스레드 하나. --from 은 이름을 바꿔 연 오늘 목표를 지난 대화에 이음, 스무 개까지)
+  sc goal done <스레드>             (목표가 아닌 대화 · 알림판 글도 닫음: 봇 기록만, 슬랙에는 안 씀)
+  sc goal link <스레드> --from <지난 스레드> [--from …]   (지휘자 탭에서만: 이미 연 대화에 지난 대화를 번호로 이음, 스무 개까지)
   sc take <스레드>                 (봇 기록용: 이 탭이 맡았다고 적음, 슬랙에는 안 올라감. 목표 스레드면 이 탭의 허용 창 · 승인 · 알림판 글이 그 스레드로)
   sc pass <스레드> <글 번호> --as <글.md> [--choice "<안>" …] [--user-share]   (지휘자 탭에서만: sc show 로 본 질문 · 결과를 지휘자 말로 다시 써서 올림)
   sc close <스레드> [--check] [--item <번호> …]   (Orca 에서 받은 답으로 슬랙 쪽 질문 · 카드 · 항목을 닫음, 승인으로 치지 않음. 지휘자 · 알림 탭은 그 스레드에 열린 것 모두라
@@ -58,7 +62,8 @@ const USAGE = `쓰는 법:
   sc · 봇이 올리지 않고 돌려줘요. 시각을 정하지 말고 병행 · 우선순위로 되는 대로 베타에 올리고 결과를 바로 올려요.
   이미 한 일의 시각(「22:19 베타 반영」)은 괜찮고, 사용자가 정한 시각을 되받을 때는 그 사용자 말을 > 줄로 같이 옮겨요
 사용자가 직접 할 일을 번호 단계로 쓰면: 단계가 둘 이상이면 단계보다 앞에 전체 그림 줄(「전체 그림: A → B → C」), 첫 단계에 위치(https 주소 · 코드 칸 ·
-  「단추 · 메뉴 이름」 · 「위치: …」) · 왜(「왜: 안 하면 어떻게 되는지」), 글 어딘가에 끝나면 남길 말(「끝나면 여기에 「했어」라고만 남겨 주세요」).
+  「단추 · 메뉴 이름」 · 「위치: …」) · 왜(「왜: 안 하면 어떻게 되는지」), 글 어딘가에 끝나면 할 것(「다 하시면 아래 「했어요」를 눌러 주세요」).
+  「했어요」 단추는 봇이 그 글 끝에 하나 붙여요(답 · 결과 · pass · 메모 · 목표 첫 글, 할 일 단계가 여럿이어도 하나, --no-buttons 면 안 붙음). 옛 끝말 「여기에 「했어」라고만 남겨 주세요」도 그대로 통과하고 단추도 붙어요.
   빠지면 sc · 봇이 올리지 않고 빠진 것을 돌려줘요. 둘째 단계 뒤는 이름만 써도, 자세히 써도 돼요
 슬랙은 사용자와 지휘자의 1:1 대화: 사용자에게 새 글을 낼 수 있는 탭은 지휘자 탭 · 지휘자 - 알림 탭뿐이에요.
   일 하나 = 스레드 하나: 같은 목표의 글은 처음 연 스레드에 이어 달려요(--thread · --topic · --from 이 같으면). 새 글은 --new 로 새 목표일 때만.
@@ -68,12 +73,12 @@ const USAGE = `쓰는 법:
   지휘모드에서는 그 밖의 결정 · 허용 · 승인을 지휘자가 정해요. QA 범위 확인(vibe-qa)도 지휘자가 검토해 답해요.
   「결정」 · 「할 일」 알림 · 지휘자 탭 질문이 그 꼴이 아니면 봇이 올리지 않고 지휘자에게 되돌려요(사용자 몫이 맞으면 --user-share).
   다른 탭의 승인 요청도 지휘자 몫으로 알려진 일(우리가 연 PR 의 설명 · 제목 고치기)이면 카드 대신 지휘자 탭에 가요(모르는 명령은 카드, 지휘자가 정해 그 탭에 전하거나 sc ask up <번호>, 30분 안에 못 전하면 카드로).
-  답이 필요한 것은 단추로: 「~할까요?」 한 문장은 예 · 아니오, 고를 것은 --choice 를 안마다(맨 앞이 추천안), 알림판 할 일은 「했어요」.
+  답이 필요한 것은 단추로: 「~할까요?」 한 문장은 예 · 아니오, 고를 것은 --choice 를 안마다(맨 앞이 추천안), 알림판 할 일과 사용자 할 일 단계가 든 글은 「했어요」(봇이 붙임).
   답 없이 열린 같은 질문 · 같은 승인 카드는 다시 올리지 않아요(조르지 않음, 남은 것은 sc show 로).
   지휘자 탭의 글은 지휘자가 Orca 에서 쓰는 말 그대로 올라가요(말투 · 칸 검사 없음, 비밀값 · 개인정보만 거름).
   다른 탭의 --progress · --note 는 봇 기록에만(지휘자가 sc show 로 봄), --question · --result 는 봇이 받아 두고 지휘자 탭에 한 줄,
   sc notify 는 거부. 사용자 답글 · 단추는 물어본 탭(열린 질문을 낸 탭, 지휘자가 다시 쓴 질문이면 원래 세션 탭, 아니면 열린 승인 카드를 낸 탭,
-  「했어요」는 그 할 일을 올린 탭)에 「[슬랙 지휘 봇] [슬랙 사용자 답]」 줄로 가고, 지휘자 · 당번 탭이 물었거나 그 탭이 닫혔으면 지휘자 탭으로. 승인 · 거절 결과는 요청한 탭으로.
+  「했어요」는 그 글을 낸 탭, 지휘자가 다시 쓴 결과면 원래 세션 탭)에 「[슬랙 지휘 봇] [슬랙 사용자 답]」 줄로 가고, 지휘자 · 당번 탭이 물었거나 그 탭이 닫혔으면 지휘자 탭으로. 승인 · 거절 결과는 요청한 탭으로.
   「[슬랙 지휘 봇] [슬랙 사용자 답]」 줄은 sc verify <파일> 이 「맞음」일 때만 사용자 답으로 쳐요. 실행 승인은 아니에요(운영 반영 · 강제 push · 브랜치 지우기 · 태그 · 남이 연 PR · 남에게 나감(슬랙 메시지 빼고)은 승인 단추와 verify 로만).
 다른 탭(알림 탭 · 승인 설명)의 사용자가 읽는 글은 비개발자용으로: 첫 줄 굵은 한 문장(해요체), 그 아래 해요체 불릿(칸 이름 머리말 없이, 지휘자 탭 답과 같은 꼴).
   백틱 · 코드 칸 · 7자 넘는 16진수 · 파일 경로 · 확장자 · 명령줄 · 「프로젝트 - 워크트리」 탭 이름 · 알림판 번호 · 「39/39」 꼴 · 동그라미 번호 ·
@@ -121,6 +126,8 @@ function topicOf(args) {
   if (j.length) fail(`--topic 에 ${j[0].what} 「${j[0].hit}」이 있어요. 목표 이름은 사용자에게 보이니 쉬운 말로(예: 「매칭 대시보드 자동화 정리」)`);
   const pii = findPii(v);
   if (pii) fail(`--topic 에 개인정보 꼴(${pii})이 있음`);
+  // 목표 이름은 스레드 첫 글 제목 · 폰 알림 첫머리로 보임(작업 끝 검토). 지난 목표 이름 146개 중 걸린 것 0
+  wordsGate(v, '--topic(목표 이름)');
   return { topic: v };
 }
 
@@ -144,6 +151,20 @@ function knownThread(ts) {
   const t = bot?.threads?.[ts];
   if (!t) fail(`봇이 모르는 스레드(${ts}). 슬랙에서 받은 파일의 스레드 번호를 쓰세요.`);
   return t;
+}
+// 지난 날짜 대화가 오늘 대화로 이어졌으면(DESIGN 30) 그 번호로 바꿔 냄: 세션이 옛 번호를 써도 글 · 승인 · 맡기가 사용자가 보는 오늘 대화로 감.
+//   닫기(close) · 목표 끝내기 · verify 는 바꾸지 않음(그 대화 그대로). pass · show 는 봇 줄이 알려 준 번호(받아 둔 글이 있는 대화) 그대로
+function carried(ts) {
+  knownThread(ts);
+  const threads = readJson(P.bot(), {})?.threads || {};
+  let end = ts;
+  const seen = new Set();
+  while (TS_RE.test(threads[end]?.carry?.ts || '') && Object.hasOwn(threads, threads[end].carry.ts) && !seen.has(end)) {
+    seen.add(end);
+    end = threads[end].carry.ts;
+  }
+  if (end !== ts) console.error(`알림: 스레드 ${ts} 는 오늘 대화(스레드 ${end})로 이어졌어요. 이 명령은 ${end} 로 내요(이 뒤로는 ${end} 를 쓰세요).`);
+  return end;
 }
 
 addSecret(readKey(KEY_FILE()) || '');
@@ -184,10 +205,25 @@ function form(text, what) {
   if (hits.length) fail(`${what}에 한 문장이 ${LONG_SENTENCE}자를 넘어 슬랙에서 읽기 어려워 올리지 않았어요. 내용은 그대로 두고 문장을 나눠 다시 내 주세요.\n${hits.map((h) => `- ${h}`).join('\n')}`);
 }
 
+// 지은 말 · AI 말투 이름 검사(words.mjs · DESIGN 31).
+//   adm 낱말표의 「오류」 낱말이 슬랙에 보일 곳에 있으면 올리지 않고 낱말과 바꿀 말을 돌려줌, 「알림」 낱말 · 잘못 걸림이 있던 낱말은 알리기만.
+//   지휘자 탭 글도 봄(지난 슬랙 글 대부분이 지휘자 글). 낱말표 파일이 없으면 건너뜀. SC_WORDS_CHECK=0 은 시험 전용
+function wordsGate(text, what) {
+  if (process.env.SC_WORDS_CHECK === '0' || !text) return;
+  const { block, warn } = wordsVerdict(text);
+  const line = (h) => `「${h.hit}」 → ${h.to || '업계에서 쓰는 말'} (글: ${h.ctx})`;
+  const once = (list) => list.filter((h, i) => list.findIndex((x) => x.name === h.name) === i);
+  if (warn.length) console.error(`알림: ${what}에 업계에서 잘 안 쓰는 말일 수 있는 낱말이 있어요. 뜻에 맞으면 그대로 두고, 아니면 다음부터 바꿔 주세요.\n${once(warn).map((h) => `- ${line(h)}`).join('\n')}`);
+  if (block.length) fail(`${what}에 지어 쓴 말 · AI 말투 이름이 있어 올리지 않았어요. 업계에서 쓰는 말로 바꿔 주세요.\n${once(block).map((h) => `- ${line(h)}`).join('\n')}\n\n낱말 자체를 말하는 글이면 그 낱말을 「」로 감싸면 돼요. 아무것도 올리지 않았어요`);
+}
+// 슬랙에 보이는 부분: 지휘자 탭 글은 「## 자세한 내용」까지 다 보이고, 다른 탭 글은 그 위쪽만(봇과 같게)
+const shown = (text) => (COND ? String(text || '') : splitDetail(String(text || '')).main);
+
 // 받는 그대로 따라 할 수 있는 꼴(todo.mjs).
 //   할 일은 어디서 · 무엇을 · 「제가 대신 못 하는 까닭」 · 명령 칸까지, 다른 글은 「지휘자 탭에서 찾아」 꼴만 막음. 지휘자 탭 글도 봄. 봇도 알림판 글을 다시 봄
 //   SC_FOLLOW_CHECK=0 은 시험 전용(옛 꼴 할 일로 다른 기능을 보는 시험)
 function followGate(text, kind, what, { buttons = true, choices = [], stepsOk = '' } = {}) {
+  const noButton = buttons === false; // --no-buttons: 봇이 「했어요」를 안 붙이니 누르라는 말로는 안 됨(DESIGN 34)
   if (process.env.SC_FOLLOW_CHECK === '0') return;
   // 지휘자가 사용자에게 무엇을 해 달라는 질문(다시 쓴 질문 포함)은 「사용자만: <까닭>」 줄이 있어야. 다른 탭 질문은 지휘자가 다시 쓸 때 봄
   if (kind === 'question' && COND) {
@@ -201,8 +237,10 @@ function followGate(text, kind, what, { buttons = true, choices = [], stepsOk = 
   }
   const away = sendAwayOf(text, { cond: COND });
   if (away) fail(`${what}에 「${away}」: 다른 곳에서 찾게 하는 말이에요. 사용자는 슬랙만 보고 해요. 할 일과 붙여 넣을 명령은 글 안에 다 넣어 주세요(명령이 필요한 사용자 일은 「할 일」 알림으로, 코드 칸에 명령)`);
-  if (!stepsOk) stepsGate(text, what, { kind, cond: COND, doneButton: (choices || []).some(pastBtn), buttons: choices || [] });
+  if (!stepsOk) stepsGate(text, what, { kind, cond: COND, doneButton: (choices || []).some(pastBtn), noButton, buttons: choices || [] });
 }
+// 봇이 글 끝에 「했어요」 단추를 붙였으면 알려 줌(DESIGN 34)
+const didBtn = (r, to = '이 탭') => (r?.btn ? `\n글 끝에 「했어요」 단추를 붙였어요. 사용자가 누르면 ${to}에 한 줄이 가요.` : '');
 const stepsOkSaid = (what, stepsOk, where = '봇 기록') => {
   if (stepsOk && process.env.SC_FOLLOW_CHECK !== '0') console.error(`알림: ${what}의 할 일 안내 꼴 검사(전체 그림 → 한 단계씩)를 넘겼어요(--steps-ok 「${stepsOk}」). ${where}에 남아요`);
 };
@@ -348,12 +386,15 @@ async function say(ts, args) {
   etaGate(body);
   checkBody(body, sort === 'result' ? '결과 글' : '글');
   form(body, sort === 'result' ? '결과 글' : sort === 'question' ? '질문' : '글');
+  // 진행 글은 슬랙에 안 올라가 안 봄. 메모는 탭을 가리지 않음: 알림 탭 메모도 슬랙에 올라가는데 sc 는 알림 탭을 모름(작업 끝 검토).
+  //   일하는 탭의 결과 · 질문도 봄: 지휘자가 다시 쓸 때 그 글을 옮기는 일이 잦아 먼저 고침(말투 · 남에게 보내기 검사와 같음). 고를 단추 글도 슬랙에 보임
+  if (sort !== 'progress') wordsGate([shown(body), ...(choicesOf(args, sort === 'question') || [])].join('\n'), sort === 'result' ? '결과 글' : sort === 'question' ? '질문' : '글');
   const topic = topicOf(args);
   if (sort === 'result' && !COND) for (const w of resultGaps(body)) console.error(`알림: 결과 글에 ${w}`);
   const stepsOk = stepsOkOf(args);
-  if (sort === 'result' || sort === 'question') followGate(body, sort, sort === 'result' ? '결과 글' : '질문', { choices: choicesOf(args, sort === 'question') || [], stepsOk });
+  if (sort === 'result' || sort === 'question') followGate(body, sort, sort === 'result' ? '결과 글' : '질문', { buttons: !args.includes('--no-buttons'), choices: choicesOf(args, sort === 'question') || [], stepsOk });
   // 지휘자 탭 메모는 슬랙에 올라감: 할 일 안내 꼴도 봄
-  if (sort === 'note' && COND && !stepsOk) stepsGate(body, '글', { kind: 'note', cond: COND });
+  if (sort === 'note' && COND && !stepsOk) stepsGate(body, '글', { kind: 'note', cond: COND, noButton: args.includes('--no-buttons') });
   if (sort === 'result') voice(body, '끝', '결과 글');
   else if (sort === 'question') voice(body, '질문', '질문');
   else voice(body, '진행', sort === 'progress' ? '진행 글' : '글', { warnOnly: true });
@@ -364,14 +405,26 @@ async function say(ts, args) {
   const live = sort === 'question' ? { ...paneOf(), ...(await liveTab('질문')) } : {};
   if (sort !== 'progress' && sort !== 'note' || COND) stepsOkSaid(sort === 'result' ? '결과 글' : sort === 'question' ? '질문' : '글', stepsOk);
   writeJson(file, { id, kind: 'say', sort, thread: ts, body, ...live, ...(images ? { images } : {}), ...(args.includes('--no-buttons') ? { buttons: false } : {}), ...(choices ? { choices } : {}), ...(sort === 'question' && args.includes('--user-share') ? { userShare: true } : {}), ...(stepsOk ? { stepsOk } : {}), ...topic, ...sidOf(), tab: process.env.ORCA_TERMINAL_HANDLE || '', cwd: process.cwd(), created: Date.now() });
-  const r = await waitItem(id, () => readJson(join(P.outboxDone(), `${id}.json`)) || readJson(join(P.outboxFailed(), `${id}.json`)) || (readJson(file)?.held ? { held: true } : null));
+  // 받아 둔 글은 봇이 같은 대화에 쌓아 둠: 같은 글을 고쳐 낸 것이면 닫은 앞 글(replaced), 함께 기다리는 글(others)을 글 파일에 적어 줌
+  const heldOf = () => { const o = readJson(file); return o?.held ? { held: true, replaced: idsOf(o.replaced), others: idsOf(o.others) } : null; };
+  const r = await waitItem(id, () => readJson(join(P.outboxDone(), `${id}.json`)) || readJson(join(P.outboxFailed(), `${id}.json`)) || heldOf());
   const word = sort === 'result' ? '결과' : '질문';
   if (!r && (sort === 'result' || sort === 'question')) return console.log(`대기열에 둠(${waitWhy}): ${id}. 지휘자 탭이 아닌 곳의 ${word} 글은 봇이 받아 두고 지휘자 탭에 알려요(지휘자는 sc show ${ts} 로 보고 지휘자 말로 다시 써서 sc pass ${ts} ${id} --as <글> 로 올림)`);
   if (!r) return console.log(`대기열에 둠(${waitWhy}, 봇이 다시 돌면 반영): ${id}`);
-  if (r.held) return console.log(`받아 둠: ${word} 글은 지휘자를 거쳐 사용자에게 가요. 봇이 지휘자 탭에 알렸어요(지휘자는 sc show ${ts} 로 보고 지휘자 말로 다시 써서 sc pass ${ts} ${id} --as <글> 로 올림. 고쳐서 다시 내면 마지막 것만 남음): ${id}`);
+  if (r.held) {
+    // 글 번호는 항상 맨 끝(받는 쪽이 「: 」 뒤를 번호로 읽음)
+    const rep = r.replaced?.length ? ` 앞서 낸 ${word} 글 ${r.replaced.join(' · ')} 는 같은 글을 고쳐 낸 것으로 보고 닫았어요(결론 줄이 같거나 본문이 거의 같음). 다른 ${word === '결과' ? '결과였으면' : '질문이었으면'} 결론 줄을 바꿔 그 글을 다시 내세요.` : '';
+    const oth = r.others?.length ? ` 이 대화에 지휘자를 기다리는 ${word} 글 ${r.others.join(' · ')} 도 그대로 남아 있고, 지휘자가 글마다 따로 봐요. 그중 이 탭이 낸 글을 이 글로 고쳐 낸 것이면 옛 글은 sc close ${ts} --item <옛 글 번호> 로 닫으세요.` : '';
+    return console.log(`받아 둠: ${word} 글은 지휘자를 거쳐 사용자에게 가요. 봇이 지휘자 탭에 알렸어요(지휘자는 sc show ${ts} 로 보고 지휘자 말로 다시 써서 sc pass ${ts} ${id} --as <글> 로 올림. 같은 대화에 다른 ${word === '결과' ? '결과를' : '질문을'} 또 내도 앞 글은 남고, 같은 글을 고쳐 다시 내면 앞 글은 닫혀요).${rep}${oth}: ${id}`);
+  }
   if (r.error) fail(`봇이 올리지 못함: ${r.error}`, 1);
   if (r.quiet) return console.log(`봇 기록에만 남김(슬랙에는 안 올림, 지휘자가 sc show ${ts} 로 봄): ${id}`);
-  console.log(`슬랙에 올림(${sort}${images ? `, 이미지 ${images.length}장` : ''}): ${r.link || id}`);
+  const after = sort === 'result' ? knownThread(ts) : null; // 결과로는 사용자 대화를 닫지 않음
+  const plainLine = after && !after.goal && !after.notice && !after.closedAt ? `\n이 대화는 결과로 닫지 않아요(열린 채면 다음 날 09:00 에 오늘 대화로 이어 열려요). 사용자가 정할 것 · 할 일이 없고 끝난 일이면 sc goal done ${ts}` : '';
+  // 지휘자 탭이 직접 올려도 받아 둔 다른 글은 닫히지 않음: 남은 것을 알려 줌
+  const left = sort === 'result' || sort === 'question' ? pendingResults(ts).filter((o) => o.held && o.sort === sort && o.id !== id).map((o) => o.id).filter((x) => ID_RE.test(String(x))) : [];
+  const leftLine = left.length ? `\n이 대화에 지휘자를 기다리는 ${word} 글 ${left.join(' · ')} 가 남아 있어요(직접 올린 글로는 닫히지 않음). 이 글로 대신했으면 sc close ${ts} --item <글 번호> 로 닫으세요.` : '';
+  console.log(`슬랙에 올림(${sort}${images ? `, 이미지 ${images.length}장` : ''}): ${r.link || id}${didBtn(r)}${plainLine}${leftLine}`);
 }
 
 // 결과 이미지: 그림 파일인지 · 크기 · 그림 속 손님 개인정보(맥 내장 글자 읽기)를 보고, 통과한 것만 봇 상태 폴더 files/ 에 복사한다.
@@ -423,7 +476,19 @@ async function notify(kindArg, args) {
     }
     text = String(text ?? '').trim();
     if (!text) fail(`--text 나 --file 로 글을 넣으세요.\n${guideFor(kind)}`);
-    if (text.length > MAX_NOTICE) fail(`알림판 글은 ${MAX_NOTICE}자 안(${text.length}자). 짧게, 자세한 것은 그 탭에`);
+    // 봇이 이어 연 오늘 대화에 지휘자 탭이 처음 다는 답 글은 sc goal new 첫 글처럼 길게(DESIGN 33). 봇이 올릴 때 다시 봄
+    const tArg = opt(args, '--thread');
+    const t0 = TS_RE.test(tArg || '') ? readJson(P.bot(), {})?.threads?.[tArg] : null;
+    if (openingOf(t0, { kind, cond: COND, force: args.includes('--new') })) {
+      if (text.length > MAX_OPENING) fail(`이어 연 대화의 첫 답 글은 ${MAX_OPENING}자 안(${text.length}자). 줄이고 긴 내용은 아티팩트 링크로`);
+      const hl = condNoticeHeadLen(text);
+      if (hl > OPENING_HEAD) fail(`첫 줄이 너무 길어요(${hl}자, ${OPENING_HEAD}자 안). 첫 줄은 굵은 한 줄 결론, 목록 · 링크는 다음 줄부터`);
+      const bl = condNoticeBodyLen(text);
+      if (bl > OPENING_BLOCK) fail(`슬랙 한 글에 다 들어가지 않아요(링크를 [이름](주소) 로 바꾼 뒤 ${bl}자, ${OPENING_BLOCK}자 안). 링크나 글을 줄이세요`);
+    } else if (text.length > MAX_NOTICE) {
+      const why = kind !== '답' || !COND || !tArg ? '' : args.includes('--new') ? ' --new 로 낸 글은 새 글이라 1500자예요.' : t0?.botCarry ? ' 이 대화에는 이미 지휘자 답 글이 있거나 오늘 대화로 다시 이어졌거나 닫혀서 1500자예요.' : ' 이 대화는 봇이 이어 연 대화가 아니라 1500자예요.';
+      fail(`알림판 글은 ${MAX_NOTICE}자 안(${text.length}자). 짧게, 자세한 것은 그 탭에.${kind === '답' && COND ? ` 봇이 이어 연 오늘 대화에 지휘자 탭이 처음 다는 답 글(--thread <그 대화>)만 ${MAX_OPENING}자까지 받아요.${why}` : ''}`);
+    }
     const sec = findSecret(text);
     if (sec) fail(`글에 비밀값 꼴 「${sec}」이 있어 올리지 않음`);
     const pii = findPii(text);
@@ -482,6 +547,7 @@ async function notify(kindArg, args) {
     //   할 일 「보낼 것: 누구에게 · 무엇 · 링크」 줄은 판정이 자리로 안 셈
     slackGate({ text, ask: true }, true);
     etaGate(text); // 「할 것」 줄(--todo)에 시각을 정한 말도
+    wordsGate(shown(text), '알림판 글');
     o.text = text;
     const df = opt(args, '--detail-file');
     if (df !== undefined) {
@@ -505,8 +571,8 @@ async function notify(kindArg, args) {
   if (r.skipped) return console.log(`안 올림(두 번 올리지 않음): ${r.skipped}`);
   if (r.bundled) return console.log(`모아서 올림: 10분 안에 알림이 셋을 넘어 이 글은 곧 한 글(「새 알림 N개」)로 묶여 올라가요: ${o.id}`);
   if (kind === '끝남') return console.log(`알림판 ${item}번 슬랙 글에 「처리됨」을 붙임: ${r.link || r.thread}`);
-  if (r.joined) return console.log(`같은 일 스레드에 이어 달았어요(${kind}${item ? `, 알림판 ${item}번` : ''}): ${r.link || ''} 스레드 ${r.thread}. 새 목표면 --new 로 새 글`);
-  console.log(`슬랙에 올림(${kind}${item ? `, 알림판 ${item}번` : ''}): ${r.link || ''} 스레드 ${r.thread}\n이 글 답글은 지휘자에게 가요. 이 항목이 push · 머지 · 배포 승인이면 그 탭이 이 스레드에 승인 버튼을 띄울 수 있어요: sc ask ${r.thread} --what "<한 줄>" --cmd "<명령>"`);
+  if (r.joined) return console.log(`같은 일 스레드에 이어 달았어요(${kind}${item ? `, 알림판 ${item}번` : ''}): ${r.link || ''} 스레드 ${r.thread}. 새 목표면 --new 로 새 글${kind === '할 일' ? '' : didBtn(r)}`);
+  console.log(`슬랙에 올림(${kind}${item ? `, 알림판 ${item}번` : ''}): ${r.link || ''} 스레드 ${r.thread}${kind === '할 일' ? '' : didBtn(r)}\n이 글 답글은 지휘자에게 가요. 이 항목이 push · 머지 · 배포 승인이면 그 탭이 이 스레드에 승인 버튼을 띄울 수 있어요: sc ask ${r.thread} --what "<한 줄>" --cmd "<명령>"`);
 }
 
 // 지휘자에게 되돌아온 승인 요청을 사용자 카드로(지휘자 탭에서만, 봇이 지휘자 탭인지 다시 봄)
@@ -588,6 +654,8 @@ async function ask(ts, args) {
   const miss = cmd !== undefined ? missingTargets(cmd, `${what || ''}\n${splitDetail(detail).main}`, { cwd: process.cwd() }) : [];
   form(what, '--what');
   form(detail, '설명');
+  // 승인 카드에 보이는 곳: --what 과 설명의 「## 자세한 내용」 위쪽(명령 칸은 안 봄)
+  wordsGate(`${what || ''}\n${splitDetail(detail).main}`, '승인 설명');
   // 카드 설명 속 사용자 할 일 단계도 전체 그림 → 한 단계씩. 끝나면 남길 말은 카드 단추가 대신
   const stepsOk = stepsOkOf(args);
   if (!stepsOk) stepsGate(`${what || ''}\n${detail}`, '승인 설명', { kind: 'ask', doneButton: true });
@@ -759,7 +827,50 @@ async function take(ts, args = []) {
 const pendingResults = (ts) =>
   jsonFiles(P.outbox()).map((f) => readJson(f)).filter((o) => o?.kind === 'say' && (o.sort === 'result' || o.sort === 'question') && o.thread === ts).sort((a, b) => (a.created || 0) - (b.created || 0));
 const SORT_WORD = { result: '결과', question: '질문' };
+const idsOf = (xs) => (Array.isArray(xs) ? xs.filter((x) => ID_RE.test(String(x))).slice(0, 20) : []);
 const firstLine = (b) => String(b || '').split('\n').map((l) => l.trim()).find(Boolean)?.slice(0, 80) || '';
+
+// 끝난 글(올라감 · 닫힘)의 기록
+const endedOf = (id) => (ID_RE.test(String(id || '')) ? readJson(join(P.outboxFailed(), `${id}.json`)) || readJson(join(P.outboxDone(), `${id}.json`)) : null);
+// 기다리는 글에 없는 번호로 pass 하면: 그 글이 어떻게 끝났는지와 지금 올릴 번호를 짚어 줌
+//   고쳐 낸 글은 봇이 닫을 때 쓴 말(worker closeRevised)에서 새 번호를 읽고, 그 글도 고쳐 냈으면 끝까지 따라감
+const REVISED_RE = /^같은 글을 고쳐 다시 낸 (?:결과|질문) ([0-9a-f]{10}) 로 바뀜/;
+const ORIGIN_DONE = '지휘자가 자기 말로 다시 써서 올려 이 글은 안 올림';
+//   기다리는 글 목록은 봇이 받아 둔 세션 글만(지휘자 자신이 낸 pass --as · 직접 글은 뺌), 지휘자 글이 올리는 중인 글은 그렇다고 적음(작업 끝 검토)
+function goneNote(ts, rid, list) {
+  const going = (id) => list.find((x) => x.as === id);
+  const held = list.filter((o) => o.held && o.as === undefined);
+  const wait = held.length
+    ? ` 지금 이 대화에서 기다리는 글: ${held.map((o) => `${SORT_WORD[o.sort]} ${o.id} 「${firstLine(o.body).replace(/\*/g, '')}」${going(o.id) ? `(지휘자 글 ${going(o.id).id}로 올리는 중)` : ''}`).join(', ')}.`
+    : ' 지금 이 대화에 지휘자를 기다리는 글은 없어요.';
+  let o = endedOf(rid);
+  if (!o || o.thread !== ts) return `글 ${rid} 가 없음(이 대화에서 받아 둔 적이 없는 번호예요, 글 번호 · 대화 번호를 확인하세요).${wait}`;
+  const path = [];
+  for (let i = 0; i < 20; i++) {
+    const m = REVISED_RE.exec(String(o.error || ''));
+    if (!m || path.includes(m[1])) break;
+    path.push(m[1]);
+    const live = list.find((x) => x.id === m[1] && x.as === undefined);
+    if (live) {
+      const head = `글 ${rid} 는 같은 탭이 같은 글을 고쳐 낸 ${SORT_WORD[live.sort]} ${path.join(' → ')} 로 바뀌었`;
+      if (going(live.id)) return `${head}고, 그 글은 이미 지휘자 글 ${going(live.id).id}로 올리는 중이에요(다시 pass 하지 마세요).${wait}`;
+      // 고쳐 낸 글은 본문이 꽤 다를 수 있어(결론 줄이 같고 닮음 0.5 이상) 옛 글을 보고 쓴 --as 글을 그대로 올리지 않게
+      return `${head}어요(옛 글은 안 올림). 고쳐 낸 글이라 내용이 달라졌을 수 있어요: sc show ${ts} 로 새 글을 보고 --as 글을 맞춘 뒤 sc pass ${ts} ${live.id} --as <글.md>.${wait}`;
+    }
+    const next = endedOf(m[1]);
+    if (!next) break;
+    o = next;
+  }
+  const head = path.length ? `글 ${rid} 는 같은 탭이 같은 글을 고쳐 낸 ${path.join(' → ')} 로 바뀌었고, 그 글은 ` : `글 ${rid} 는 `;
+  let how;
+  if (o.posted && o.ts) how = '이미 슬랙에 올라갔어요';
+  else if (o.error === ORIGIN_DONE) {
+    const up = jsonFiles(P.outboxDone()).map((f) => readJson(f)).find((x) => x?.origin?.id === o.id);
+    how = `이미 지휘자 글${up?.id ? ` ${up.id}` : ''}로 올라갔어요`;
+  } else if (o.error) how = `닫혔어요(${o.error})`;
+  else how = '이미 끝났어요';
+  return `${head}${how}.${wait}`;
+}
 
 // 통과는 결과 한 개(번호 · 본문 해시)에 묶는다: 검토하지 않은 다음 결과나 바뀐 본문은 올라가지 않음(2단계 첫 검토).
 //   번호는 꼭 받는다(번호 없이 하나뿐인 것을 고르면 sc show 로 본 뒤 세션이 낸 새 결과가 골라질 수 있음, 둘째 검토)
@@ -768,10 +879,11 @@ async function pass(ts, rid, args = []) {
   const tab = process.env.ORCA_TERMINAL_HANDLE || '';
   if (!tab) fail('Orca 탭 안의 지휘자 세션에서만 올릴 수 있음(ORCA_TERMINAL_HANDLE 없음)');
   const list = pendingResults(ts);
-  if (!list.length) fail(`스레드 ${ts} 에 받아 둔 질문 · 결과 글이 없음(맡은 세션이 sc say ${ts} --question · --result 를 낸 뒤에 하세요).`, 1);
+  // 끝난 글의 번호로 부르면 기다리는 글이 없어도 그 글이 어떻게 끝났는지부터 알려 줌
+  if (!list.length && !(rid && endedOf(rid)?.thread === ts)) fail(`스레드 ${ts} 에 받아 둔 질문 · 결과 글이 없음(맡은 세션이 sc say ${ts} --question · --result 를 낸 뒤에 하세요).`, 1);
   if (!rid || rid.startsWith('--')) fail(`글 번호를 함께 넣으세요: sc show ${ts} 로 보고 sc pass ${ts} <글 번호> --as <글.md>`, 1);
   const r0 = list.find((o) => o.id === rid);
-  if (!r0) fail(`글 ${rid} 가 없음(이미 올라갔거나 새 글로 바뀜). sc show ${ts} 로 다시 보세요.`, 1);
+  if (!r0) fail(goneNote(ts, rid, list), 1);
   const w = SORT_WORD[r0.sort];
   // 올라가는 글은 지휘자가 쓴 말: 세션 글을 그대로 올리지 않고 지휘자가 다시 쓴 글을 올림. 세션 글은 닫힘
   const asFile = opt(args, '--as');
@@ -780,9 +892,11 @@ async function pass(ts, rid, args = []) {
   const body = readFileSync(asFile, 'utf8');
   checkBody(body, '지휘자 글');
   form(body, '지휘자 글');
+  // 봇은 지휘자 탭 글로만 받아 글 전체를 올림(sc 의 지휘자 탭 목록이 1분 늦을 수 있어 COND 로 가르지 않음, 작업 끝 검토)
+  wordsGate([body, ...(choicesOf(args, r0.sort === 'question') || [])].join('\n'), '지휘자 글');
   voice(body, r0.sort === 'question' ? '질문' : '끝', r0.sort === 'question' ? '질문' : '결과 글');
   const stepsOk = stepsOkOf(args);
-  followGate(body, r0.sort, '지휘자 글', { choices: choicesOf(args, r0.sort === 'question') || [], stepsOk });
+  followGate(body, r0.sort, '지휘자 글', { buttons: !args.includes('--no-buttons'), choices: choicesOf(args, r0.sort === 'question') || [], stepsOk });
   const choices = choicesOf(args, r0.sort === 'question');
   slackGate({ text: body, ask: true, choices: choices || [] });
   if (r0.sort === 'question') shareGate(body, args);
@@ -795,7 +909,13 @@ async function pass(ts, rid, args = []) {
   const d = await waitItem(id, () => readJson(join(P.outboxDone(), `${id}.json`)) || readJson(join(P.outboxFailed(), `${id}.json`)));
   if (!d) return console.log(`대기열에 둠(${waitWhy}, 봇이 다시 돌면 올림): 지휘자 글(${w} ${r0.id} 대신)`);
   if (d.error) fail(`봇이 올리지 못함: ${d.error}`, 1);
-  console.log(`지휘자 글로 슬랙에 올림(${w} ${r0.id} 「${firstLine(r0.body)}」 대신, 세션 글은 닫음): ${d.link || id}`);
+  // 결과로는 사용자 대화를 닫지 않음: 끝난 일이면 직접 닫게 한 줄
+  const after = r0.sort === 'result' ? knownThread(ts) : null;
+  const plain = after && !after.goal && !after.notice && !after.closedAt;
+  // 같은 대화에 쌓인 다른 받아 둔 글은 그대로: 남은 것을 알려 줌
+  const left = pendingResults(ts).filter((o) => o.held && o.id !== r0.id).map((o) => `${SORT_WORD[o.sort] || '글'} ${o.id}`).filter((x) => /[0-9a-f]{10}$/.test(x));
+  const leftLine = left.length ? `\n이 대화에 지휘자를 기다리는 글이 더 있어요(${left.join(' · ')}). 글마다 sc pass ${ts} <글 번호> --as <글.md> 로 올리고, 올릴 것이 없으면 sc close ${ts} --item <글 번호>` : '';
+  console.log(`지휘자 글로 슬랙에 올림(${w} ${r0.id} 「${firstLine(r0.body)}」 대신, 세션 글은 닫음): ${d.link || id}${didBtn(d, '이 글을 처음 낸 세션 탭(닫혔으면 이 탭)')}${plain ? `\n이 대화는 결과로 닫지 않아요(열린 채면 다음 날 09:00 에 오늘 대화로 이어 열려요). 사용자가 정할 것 · 할 일이 없고 끝난 일이면 sc goal done ${ts}` : ''}${leftLine}`);
 }
 
 // 목표 스레드: 지휘자 탭에서만
@@ -817,26 +937,42 @@ async function goal(op, args) {
     if (text) {
       checkBody(text, '목표 첫 글');
       form(text, '목표 첫 글');
+      wordsGate(text, '목표 첫 글'); // 봇이 「## 자세한 내용」까지 다 올림(작업 끝 검토)
       const pii = findPii(text);
       if (pii) fail(`글에 개인정보 꼴(${pii})이 있어 올리지 않음`);
       etaGate(text);
     }
     // 첫 글도 사용자에게 보이니 할 일 안내 꼴을 봄(작업 끝 검토)
     const stepsOk = stepsOkOf(args);
-    if (text && !stepsOk) stepsGate(text, '목표 첫 글', { kind: 'goal', cond: true });
-    o = { id, kind: 'goal', op: 'new', topic, ...(text ? { text } : {}), ...(text && stepsOk ? { stepsOk } : {}) };
+    if (text && !stepsOk) stepsGate(text, '목표 첫 글', { kind: 'goal', cond: true, noButton: args.includes('--no-buttons') });
+    // --from <지난 스레드>: 이름을 바꿔 연 오늘 목표도 그 지난 대화의 이어짐으로 적음(DESIGN 30). 여러 번 쓸 수 있음
+    const from = opts(args, '--from');
+    if (from.length > 20) fail('--from 은 스무 개까지');
+    for (const x of from) knownThread(x);
+    o = { id, kind: 'goal', op: 'new', topic, ...(text ? { text } : {}), ...(text && stepsOk ? { stepsOk } : {}), ...(args.includes('--no-buttons') ? { buttons: false } : {}), ...(from.length ? { from } : {}) };
   } else if (op === 'done') {
     const ts = args[0];
     knownThread(ts);
     o = { id, kind: 'goal', op: 'done', thread: ts };
-  } else fail('sc goal new --topic "<목표 이름>" [--text "<첫 글>"] | sc goal done <스레드>');
+  } else if (op === 'link') {
+    // 이미 연 대화에 지난 대화를 번호로 이음(DESIGN 30): 이름으로 찾지 않으니 새 대화가 생기지 않음
+    const ts = args[0];
+    knownThread(ts);
+    const from = opts(args, '--from');
+    if (!from.length) fail('이을 지난 대화를 --from <스레드> 로(여러 번 쓸 수 있음)');
+    if (from.length > 20) fail('--from 은 스무 개까지');
+    for (const x of from) knownThread(x);
+    o = { id, kind: 'goal', op: 'link', thread: ts, from };
+  } else fail('sc goal new --topic "<목표 이름>" [--text "<첫 글>"] [--from <지난 스레드>] | sc goal done <스레드>(목표 아닌 대화도 닫음) | sc goal link <스레드> --from <지난 스레드> …');
   ensureDirs();
   if (o.stepsOk) stepsOkSaid('목표 첫 글', o.stepsOk);
   writeJson(join(P.outbox(), `${Date.now()}-${id}.json`), { ...o, ...sidOf(), tab, cwd: process.cwd(), created: Date.now() });
   const r = await waitItem(id, () => readJson(join(P.outboxDone(), `${id}.json`)) || readJson(join(P.outboxFailed(), `${id}.json`)));
   if (!r) return console.log(`대기열에 둠(${waitWhy}, 봇이 다시 돌면 반영): ${id}`);
   if (r.error) fail(`봇이 못 함: ${r.error}`, 1);
-  if (op === 'done') return console.log(`목표 스레드 ${r.thread} 를 닫았어요(뿌리 글에 「끝남」, 붙은 탭은 풀림): ${r.link || ''}`.trim());
+  if (op === 'link') return console.log(`대화 ${r.thread} 에 지난 대화 ${r.linked}개를 새로 이었어요(지난 대화마다 「오늘 대화로 이어 가요」 한 줄, 이 대화에 한 줄): ${r.link || ''}`.trim());
+  if (op === 'done' && r.reopened) return console.log(`목표 스레드 ${r.thread} 는 닫는 사이 사용자가 글을 써서 다시 열렸어요(닫지 않음). 그 글은 탭 줄로 가요: ${r.link || ''}`.trim());
+  if (op === 'done') return console.log((r.plain ? `대화 ${r.thread} 를 닫았어요(봇 기록만, 슬랙에는 아무것도 안 씀): ${r.link || ''}` : `목표 스레드 ${r.thread} 를 닫았어요(뿌리 글에 「끝남」, 붙은 탭은 풀림): ${r.link || ''}`).trim());
   console.log(`${r.existed ? '같은 이름의 열린 목표 스레드가 있어 그 스레드를 써요' : '목표 스레드를 열었어요'}: ${r.link || ''} 스레드 ${r.thread}\n맡길 세션에 이 번호를 주고, 그 세션이 먼저 sc take ${r.thread} 를 돌리게 하세요. 알림판 글은 --thread ${r.thread} 나 같은 --topic 으로.`);
 }
 
@@ -858,8 +994,15 @@ async function close(ts, args = []) {
   if (r.error) fail(r.error, 1);
   if ((items.length || check) && !Array.isArray(r.list) && !r.skipped) fail('설치된 봇이 닫은 목록을 주지 않았어요(옛 판). 슬랙 스레드에서 무엇이 닫혔는지 보세요', 1);
   const lines = [...(r.list || []), ...(r.gone || [])].map((x) => `\n  - ${x}`).join('');
-  if (r.check) return console.log(r.list?.length ? `sc close ${ts} 가 닫을 것 ${r.list.length}개(아직 안 닫음, 하나만 닫으려면 --item <번호>):${lines}` : `닫을 열린 질문 · 승인 카드 · 알림판 항목이 없어요${lines}`);
+  // 받아 둔 글(--item 으로 고를 때만 닫힘)은 번호 없이 닫을 것 개수에서 뺌(작업 끝 검토)
+  const pickOnly = (x) => /\(--item 으로 고를 때만 닫혀요\)$/.test(String(x));
+  const nNow = (r.list || []).filter((x) => !pickOnly(x)).length;
+  const nHeld = (r.list || []).length - nNow;
+  const heldNote = nHeld ? `, 지휘자를 기다리는 받아 둔 글 ${nHeld}개는 --item <글 번호> 로 고를 때만 닫힘` : '';
+  if (r.check) return console.log(nNow ? `sc close ${ts} 가 닫을 것 ${nNow}개(아직 안 닫음, 하나만 닫으려면 --item <번호>${heldNote}):${lines}` : r.list?.length && !items.length ? `번호 없이 닫을 열린 질문 · 승인 카드 · 알림판 항목이 없어요${heldNote}:${lines}` : r.list?.length ? `sc close ${ts} 가 닫을 것 ${r.list.length}개(아직 안 닫음):${lines}` : `닫을 열린 질문 · 승인 카드 · 알림판 항목이 없어요${lines}`);
   if (r.skipped) return console.log(`닫을 것 없음: ${r.skipped}`);
+  // 받아 둔 질문 · 결과만 닫았으면 슬랙에는 아무것도 안 씀
+  if ((r.list || []).length && r.list.every((x) => /^받아 둔 (결과|질문) /.test(String(x)))) return console.log(`지휘자를 기다리던 글 ${r.closed}개를 올리지 않고 닫았어요(슬랙에는 아무것도 안 씀): ${r.link || r.thread}${lines}`);
   console.log(`슬랙 쪽 ${r.closed}개를 「처리됨(Orca 에서 답하심)」으로 닫았어요(승인으로 치지 않음): ${r.link || r.thread}${lines}`);
 }
 
@@ -873,10 +1016,15 @@ function show(ts) {
   const notes = (t.notes || []).slice(-5).map((p) => `  ${at(p.at)} ${p.text}`).join('\n');
   const held = pendingResults(ts);
   const gate = held.length
-    ? `\n  지휘자를 기다리는 글 ${held.length}개(세션이 쓴 그대로. 지휘자 말로 다시 써서 sc pass ${ts} <글 번호> --as <글.md>, 사용자가 Orca 에서 이미 답했으면 sc close ${ts}):` +
+    ? `\n  지휘자를 기다리는 글 ${held.length}개(세션이 쓴 그대로. 글마다 지휘자 말로 다시 써서 sc pass ${ts} <글 번호> --as <글.md>, 하나를 올려도 다른 글은 남음. 올릴 것이 없는 글(사용자가 Orca 에서 이미 답한 질문 포함)은 sc close ${ts} --item <글 번호>. 번호 없는 sc close ${ts} 는 이 글들을 닫지 않음):` +
       held.map((o) => `\n  ----- ${SORT_WORD[o.sort]} ${o.id} (${at(o.created)}, ${o.held ? '받아 둠' : '봇이 아직 안 봄'}, ${String(o.body || '').length}자) -----\n${o.body}${imageLines(o)}\n  ----- ${SORT_WORD[o.sort]} ${o.id} 끝 -----`).join('')
     : '';
-  console.log(`스레드 ${ts}\n  상태: ${t.status}\n  맡은 탭: ${t.ownerTitle || t.owner || '지휘자'}\n  받은 글: ${t.n || 0}개\n${last ? `  최근 진행:\n${last}` : '  진행 글 없음'}${notes ? `\n  메모(슬랙에 안 올림):\n${notes}` : ''}${gate}`);
+  // 오늘 대화로 이어진 지난 대화는 상태 대신 「이어짐 → 새 번호」(열린 수에서 뺌)
+  //   결과만 올라간 사용자 대화는 닫힌 것이 아님: 다음 날 09:00 에 이어 열리니 끝난 일이면 닫으라고
+  const resultOnly = !t.goal && !t.notice && t.status === 'done' && !t.closedAt;
+  const st = t.carry?.ts ? `이어짐 → ${t.carry.ts}(${t.carry.day || ''} 대화)` : resultOnly ? `done(결과만 올라감, 안 닫힘: 다음 날 09:00 에 이어 열려요. 끝난 일이면 sc goal done ${ts})` : t.status;
+  const from = `${t.carriedFrom ? `\n  이어 온 대화: ${t.carriedFrom}` : ''}${t.reopened ? `\n  다시 엶: ${at(t.reopened)} 끝난 대화에 사용자가 글을 써서` : ''}`;
+  console.log(`스레드 ${ts}\n  상태: ${st}${from}\n  맡은 탭: ${t.ownerTitle || t.owner || '지휘자'}\n  받은 글: ${t.n || 0}개\n${last ? `  최근 진행:\n${last}` : '  진행 글 없음'}${notes ? `\n  메모(슬랙에 안 올림):\n${notes}` : ''}${gate}`);
 }
 
 // 명령마다 받는 옵션: v 는 값을 받는 것, f 는 값 없는 것. 모르는 옵션 · 남는 값은 조용히 넘기지 않고 실패로(옛 sc 가
@@ -889,8 +1037,9 @@ const FLAGS = {
   'notify:끝남': { v: ['--item'], f: [] }, // 끝남은 알림판 번호만 씀(글 · 스레드를 붙여도 버려지니 받지 않음, 작업 끝 검토)
   take: { v: ['--topic'], f: [] },
   pass: { v: ['--as', '--topic', '--choice', '--steps-ok'], f: ['--no-buttons', '--user-share'] },
-  'goal:new': { v: ['--topic', '--text', '--file', '--steps-ok'], f: [] },
+  'goal:new': { v: ['--topic', '--text', '--file', '--steps-ok', '--from'], f: ['--no-buttons'] },
   'goal:done': { v: [], f: [] },
+  'goal:link': { v: ['--from'], f: [] },
   close: { v: ['--item'], f: ['--check'] },
   show: { v: [], f: [] },
   verify: { v: [], f: [] },
@@ -921,15 +1070,15 @@ const FIRST = { say: '스레드 번호', ask: '스레드 번호 · new · up', n
 if (Object.hasOwn(FIRST, cmd) && (!ts || /^-/.test(ts))) fail(`sc ${cmd} 다음에는 ${FIRST[cmd]}부터 써 주세요\n${USAGE}`);
 // pass 에 글 번호가 없으면 옵션 검사를 건너뛰고 pass 가 받아 둔 글이 있는지와 함께 알려 줌(예전 안내 그대로)
 if (cmd === 'pass') { if (rest[0] && !/^-/.test(rest[0])) checkArgs(cmd, rest.slice(1)); }
-else if (cmd === 'goal') checkArgs(ts === 'done' ? 'goal:done' : 'goal:new', rest, ts === 'done' ? 1 : 0);
+else if (cmd === 'goal') checkArgs(ts === 'done' ? 'goal:done' : ts === 'link' ? 'goal:link' : 'goal:new', rest, ts === 'done' || ts === 'link' ? 1 : 0);
 else if (cmd === 'notify') checkArgs(NOTICE[String(ts).trim()] === '끝남' ? 'notify:끝남' : 'notify', rest);
 else if (cmd === 'ask' && ts === 'up') checkArgs('ask:up', rest, 1);
 else checkArgs(cmd, rest);
-if (cmd === 'say') await say(ts, rest);
+if (cmd === 'say') await say(carried(ts), rest);
 else if (cmd === 'ask' && ts === 'up') await askUp(rest[0]);
-else if (cmd === 'ask') await ask(ts, rest);
+else if (cmd === 'ask') await ask(ts === 'new' ? ts : carried(ts), rest);
 else if (cmd === 'notify') await notify(ts, rest);
-else if (cmd === 'take') await take(ts, rest);
+else if (cmd === 'take') await take(carried(ts), rest);
 else if (cmd === 'pass') await pass(ts, rest[0], rest.slice(1));
 else if (cmd === 'goal') await goal(ts, rest);
 else if (cmd === 'close') await close(ts, rest);

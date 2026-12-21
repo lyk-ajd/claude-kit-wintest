@@ -164,7 +164,7 @@ const DONE_TALK = /했어요|끝나면|다\s*하시면|마치시면|하신\s*뒤
 export const TODO_SHAPE = [
   '**<무엇을 해 주셔야 하는지 한 문장>**',
   '',
-  '- 제가 대신 못 하는 까닭: <비밀번호 · 2FA 입력, 폰 승인, 금고 단추, 공유 범위, 돈, 실물 기기, 맥 앞 기기 조작 중 무엇인지 쉬운 말로>',
+  '- 제가 대신 못 하는 이유: <비밀번호 · 2FA 입력, 폰 승인, 금고 단추, 공유 범위, 돈, 실물 기기, 맥 앞 기기 조작 중 무엇인지 쉬운 말로>',
   '',
   '전체 그림: <첫 단계 이름> → <둘째 단계 이름> → 「했어요」. 다 하면 <무엇이 되는지>',
   '',
@@ -202,14 +202,14 @@ export function todoGaps(text, { cond = false, buttons = true, userOnlyOk = fals
   if (!cmds.length && !NAMED.test(prose.replace(/「했어요」/gu, ''))) out.push('무엇을 누르거나 넣는지가 없어요(단추 · 메뉴 이름은 「」로, 붙여 넣을 것은 코드 칸으로)');
   if (buttons === false && !DONE_TALK.test(prose)) out.push('단추를 끈 할 일이에요. 다 하신 뒤 무엇을 하시면 되는지(이 스레드에 「했어요」) 써 주세요');
   const cant = cantOf(text, { cond });
-  if (!cant.line) out.push(`「제가 대신 못 하는 까닭: …」 한 줄이 없어요. 사용자만 할 수 있는 까닭(${UO_LIST})을 쓰고, 그런 까닭이 없으면 지휘자가 직접 해요`);
+  if (!cant.line) out.push(`「제가 대신 못 하는 이유: …」 한 줄이 없어요. 사용자만 할 수 있는 이유(${UO_LIST})를 쓰고, 그런 이유가 없으면 지휘자가 직접 해요`);
   else if (cant.browser) out.push(`「${cant.line.slice(0, 60)}」: 브라우저 · 화면 클릭으로 되는 일이에요. 그런 일은 지휘자가 브라우저로 직접 하고, 사용자만 할 수 있는 까닭이 있을 때만 할 일로 올려요`);
   else if (!cant.ok) out.push(`「${cant.line.slice(0, 60)}」: 사용자만 할 수 있는 까닭으로 안 읽혀요(${UO_LIST} 같은 말로)`);
   else if (SLACK_WHY.test(cant.line) && !slackSendTodo(vis)) out.push(`「${cant.line.slice(0, 60)}」: ${SLACK_ONLY_FOR}`);
   const uo = userOnlyOk ? '' : userOnlyGap(text, { kind: '할 일' });
   if (uo) out.push(uo);
   // 전체 그림 → 한 단계씩. 「했어요」 단추가 붙으면 끝나면 남길 말은 단추가 대신
-  const st = stepsOk ? '' : stepsGap(text, { cond, kind: '할 일', doneButton: buttons !== false });
+  const st = stepsOk ? '' : stepsGap(text, { cond, kind: '할 일', doneButton: buttons !== false, noButton: buttons === false });
   if (st) out.push(st);
   return out;
 }

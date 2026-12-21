@@ -276,7 +276,7 @@ const passFor = (ts, rid, body, tab = CONDUCTOR.handle) => outbox({ kind: 'pass'
 // 지휘자가 받아 둔 글을 자기 말로 다시 써서 올림(sc pass <스레드> <글 번호> --as <글>)
 const asFor = (ts, rid, body, tab = CONDUCTOR.handle, sort = 'result') => outbox({ kind: 'say', sort, thread: ts, body, tab, as: rid });
 
-test('결과는 지휘자 검토 뒤에: 받아 두고 → 고쳐 내면 마지막 것만 → 지휘자가 자기 말로 다시 쓴 글(--as)이 바로 올라가고 받아 둔 글은 닫힘, 다음 결과는 다시 검토', async () => {
+test('결과는 지휘자 검토 뒤에: 받아 두고 → 같은 글을 고쳐 내면 마지막 것만 → 지휘자가 자기 말로 다시 쓴 글(--as)이 바로 올라가고 그 글은 닫힘, 다음 결과는 다시 검토, 직접 올려도 다른 받아 둔 글은 남음', async () => {
   const root = await goal();
   await take(root.ts);
   const first = say(root.ts, 'result', '첫 판 결과예요.');
@@ -290,11 +290,13 @@ test('결과는 지휘자 검토 뒤에: 받아 두고 → 고쳐 내면 마지�
   assert.match(line.text, new RegExp(`「일하는 세션」 탭이 사용자에게 보낼 결과 글을 냈어요\\(스레드 ${root.ts.replace('.', '\\.')}, 글 ${first}\\)`));
   assert.match(line.text, /sc show .+sc pass /);
   await W.processOutbox();
-  const second = say(root.ts, 'result', '고친 결과예요.');
+  // 결론 줄이 같으면 같은 글을 고쳐 낸 것(다른 글은 쌓음: held.test.mjs)
+  const second = say(root.ts, 'result', '첫 판 결과예요.\n\n- 고친 곳 하나');
   await W.processOutbox();
-  assert.match(readJson(join(P.outboxFailed(), `${first}.json`)).error, /새 결과 글로 바뀜/);
+  assert.match(readJson(join(P.outboxFailed(), `${first}.json`)).error, new RegExp(`같은 글을 고쳐 다시 낸 결과 ${second} 로 바뀜`));
   await W.deliverOnce();
   assert.ok(sent().at(-1).text.includes(`글 ${second}`), '고쳐 내면 새 번호로 한 줄 더');
+  assert.ok(sent().at(-1).text.includes(`같은 탭이 앞서 낸 결과 글 ${first} 는 같은 글을 고쳐 낸 것이라 닫았어요`));
   // 남의 탭 · 받아 둔 적 없는 번호 · 이미 닫힌 글 대신으로는 안 올라감, 세션 글을 그대로 올리던 옛 통과는 없어짐
   const bad = asFor(root.ts, second, '지휘자 말로 쓴 결과예요.', WORKER.handle);
   const none = asFor(root.ts, 'ffffffffff', '지휘자 말로 쓴 결과예요.');
@@ -312,21 +314,25 @@ test('결과는 지휘자 검토 뒤에: 받아 두고 → 고쳐 내면 마지�
   const rp = resultPosts(root.ts);
   assert.equal(rp.length, 1, '지휘자 글이 바로(세션을 다시 깨우지 않음)');
   assert.equal(shown(rp[0]), '<@UOWNER0001> *지휘자가 다시 쓴 결과예요.*', '지휘자가 쓴 그대로(첫 줄은 굵은 머리 줄)');
-  assert.match(readJson(join(P.outboxFailed(), `${second}.json`)).error, /다른 결과 글이 올라가/, '받아 둔 세션 글은 닫힘');
+  assert.match(readJson(join(P.outboxFailed(), `${second}.json`)).error, /지휘자가 자기 말로 다시 써서 올려/, '받아 둔 세션 글은 닫힘');
   const th = W.state().threads[root.ts];
   assert.equal(th.status, 'done');
   assert.equal(th.heldResult, null);
   const third = say(root.ts, 'result', '덧붙인 결과예요.');
   await W.processOutbox();
   assert.equal(resultPosts(root.ts).length, 1, '다음 결과는 다시 검토(통과는 그 결과 하나에만)');
-  // 지휘자가 고쳐 직접 낸 결과는 바로, 그때 받아 둔 결과는 닫음(뒤늦게 올라가거나 24시간 알림이 붙지 않게, 첫 검토)
+  // 지휘자가 고쳐 직접 낸 결과는 바로 올라가지만, 그때 받아 둔 결과는 닫지 않음(다른 일의 결과가 검토 전에 빠지지 않게).
+  //   필요 없으면 지휘자가 sc close --item 으로 닫고, 그대로 두면 24시간 뒤 닫힘(슬랙에는 안 씀)
   say(root.ts, 'result', '지휘자가 고쳐 직접 낸 결과예요.', CONDUCTOR.handle);
   await W.processOutbox();
   assert.equal(resultPosts(root.ts).length, 2);
-  assert.match(readJson(join(P.outboxFailed(), `${third}.json`)).error, /다른 결과 글이 올라가/);
-  assert.equal(jsonFiles(P.outbox()).length, 0);
+  assert.ok(jsonFiles(P.outbox()).some((x) => readJson(x).id === third), '받아 둔 결과는 그대로');
+  assert.equal(W.state().threads[root.ts].heldResult.id, third);
   clock += 25 * 3600000;
   await W.processOutbox();
+  assert.match(readJson(join(P.outboxFailed(), `${third}.json`)).error, /지휘자 통과 없이 24시간이 지나 안 올림/);
+  assert.equal(jsonFiles(P.outbox()).length, 0);
+  assert.equal(W.state().threads[root.ts].heldResult, null);
   assert.equal(posts(/지휘자 검토를 통과하지 못해/).length, 0);
 });
 

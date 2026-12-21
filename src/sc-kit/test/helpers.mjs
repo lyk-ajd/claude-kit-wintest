@@ -39,13 +39,14 @@ Object.assign(process.env, {
   SC_VOICE_CHECK: '0', // 말투 검사는 voice 시험에서만 켬(옛 꼴 글로 다른 기능을 보는 시험)
   SC_PLAIN_CHECK: '0', // 워커의 글 검사(개발 말)도 그 시험에서만 켬
   SC_FOLLOW_CHECK: '0', // 할 일 따라 하기 꼴 검사도 todo 시험에서만 켬
+  SC_WORDS_CHECK: '0', // 지은 말 검사도 words 시험에서만 켬(맥의 adm 낱말표가 늘어도 다른 시험이 안 깨지게)
   SC_TRASH: join(T, '.Trash'),
   SC_PROJECTS_DIR: join(T, '.claude', 'projects'), // Orca 쪽 답 맞추기가 읽는 대화 기록(가짜만)
 });
 if (!process.env.SC_ORCA_BIN.includes('fake-orca')) throw new Error('가짜 orca 가 아님');
 mkdirSync(process.env.SC_HOME, { recursive: true });
 writeFileSync(process.env.SC_KEY_FILE, randomBytes(32).toString('hex') + '\n', { mode: 0o600 });
-writeFileSync(join(process.env.SC_HOME, 'config.json'), JSON.stringify({ ownerUserId: OWNER, team: 'T1', channel: CHANNEL, conductor: { worktree: CONDUCTOR_DIR, title: '' }, dutyGraceSec: 0, verbatim: false })); // 당번 기다림은 perm 시험 하나에서만 켬
+writeFileSync(join(process.env.SC_HOME, 'config.json'), JSON.stringify({ ownerUserId: OWNER, team: 'T1', channel: CHANNEL, conductor: { worktree: CONDUCTOR_DIR, title: '' }, dutyGraceSec: 0, verbatim: false, carry: false })); // 당번 기다림은 perm 시험 하나에서만 켬
 // verbatim: false = 원문 스위치를 켠 판에서도 옛 시험은 고정 줄 길을 봄(원문 길은 screen.test 가 켜서 봄)
 
 export const CONDUCTOR = { handle: 'term_conductor01', worktreePath: CONDUCTOR_DIR, title: '지휘자', connected: true, writable: true, agentIdentity: 'claude', orphaned: false };

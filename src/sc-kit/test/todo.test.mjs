@@ -67,7 +67,7 @@ test('할 일 꼴 검사: 어디서 · 무엇을 · 대신 못 하는 까닭 · 
   assert.deepEqual(TD.todoGaps(GOOD), []);
   assert.deepEqual(TD.copyCmdsOf(GOOD), ['echo 복사 시험']);
   const has = (t, re, why) => { const g = TD.todoGaps(t); assert.ok(g.some((x) => re.test(x)), `${why}: ${JSON.stringify(g)}`); };
-  has(GOOD.replace(/- 제가 대신 못 하는 까닭.*\n/u, ''), /「제가 대신 못 하는 까닭: …」 한 줄이 없어요/, '까닭 줄 없음');
+  has(GOOD.replace(/- 제가 대신 못 하는 까닭.*\n/u, ''), /「제가 대신 못 하는 이유: …」 한 줄이 없어요/, '까닭 줄 없음');
   has(GOOD.replace('조직 토큰은 비밀값이라 사용자가 직접 붙여 넣어야 해요', '브라우저 설정 화면에서 단추를 눌러야 해서'), /브라우저 · 화면 클릭으로 되는 일/, '브라우저 클릭만은 지휘자가 직접');
   has(GOOD.replace('조직 토큰은 비밀값이라 사용자가 직접 붙여 넣어야 해요', '시간이 없어서'), /사용자만 할 수 있는 까닭으로 안 읽혀요/, '까닭이 사용자 몫이 아님');
   has(GOOD.replace('\n\n## 자세한 내용', '\n- 자세한 명령은 나중에 드릴게요.\n\n## 자세한 내용'), /나중에 드리는 꼴/, '나중에 드려요');
@@ -126,7 +126,7 @@ test('알림 탭 할 일: 꼴이 아니면 sc 가 고칠 점과 할 일 꼴을 �
   assert.notEqual(bad.code, 0);
   assert.match(bad.err, /받는 그대로 따라 할 수 있는 꼴이 아니라/);
   assert.match(bad.err, /할 일 꼴/);
-  assert.match(bad.err, /제가 대신 못 하는 까닭: <비밀번호/);
+  assert.match(bad.err, /제가 대신 못 하는 이유: <비밀번호/);
   assert.equal(posts().length, 0);
   // 워커 쪽(sc 를 거치지 않은 파일)
   writeJson(join(P.outbox(), `${clock}-e0000000a1.json`), { id: 'e0000000a1', kind: 'notice', tab: NOTIFIER.handle, notice: '할 일', text: '**넣어 주세요.**\n- 명령은 나중에 드릴게요.', created: clock });

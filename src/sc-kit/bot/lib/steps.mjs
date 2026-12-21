@@ -4,7 +4,9 @@
 //   작성자 맥에서 Ahrefs 키 첫 답이 열 주소 · 누를 단추 없이 흐려 사용자가 더 자세히 다시 물었고, 같은 날 SEO 스킬 처리 순서 ·
 //   맥 잠들기 글도 단계마다 위치 · 링크가 빠졌음(쓰는 쪽 기억에 맡겨져 계속 샘).
 //   글 속 번호 단계(1. · 1) · 1단계:) 묶음 가운데 사용자에게 해 달라는 묶음을 찾아 넷을 본다:
-//     전체 그림(단계가 둘 이상일 때, 단계보다 앞) · 첫 단계의 위치 · 첫 단계의 왜 · 끝나면 남길 말(글 어디든, 「했어요」 단추가 붙는 글은 단추가 대신).
+//     전체 그림(단계가 둘 이상일 때, 단계보다 앞) · 첫 단계의 위치 · 첫 단계의 왜 · 끝나면 할 것(글 어디든, 할 일 알림은 단추가 대신).
+//   끝나면 할 것은 「다 하시면 아래 「했어요」를 눌러 주세요」(DESIGN 34): 봇이 그런 글 끝에
+//     「했어요」 단추를 붙임(wantsDone). 옛 끝말 「끝나면 여기에 「했어」라고만 남겨 주세요」도 통과하고 단추도 붙음
 //   첫 단계만 본다: 둘째 단계 뒤를 자세히 쓰든 이름만 쓰든 막지 않음(사용자가 다 한꺼번에 달라는 때가 있음).
 //   번호 없는 불릿 · 문장 속 부탁은 보지 않음(할 일 묶음으로 가를 수 없어 헛걸림이 큼). 헛걸림이면 쓰는 쪽이 --steps-ok "<까닭>" 으로 넘기고 봇 기록에 남김
 import { splitDetail } from './voice.mjs';
@@ -53,6 +55,11 @@ const RETURN = [
   /(?:했|하셨|넣었|넣으셨|보냈|보내셨|마쳤|끝났|끝나셨|됐)[가-힣]{0,3}(?:다고|으면|으시면)\s*(?:여기에?\s*|이\s*스레드에\s*)?(?:알려|말씀해|남겨|적어|답해)\s*주/u,
 ];
 
+// 「했어요」를 눌러 달라는 말
+const PRESS = /「했어요」\s*(?:단추|버튼)?\s*(?:을|를)?\s*(?:눌러|누르)/u;
+
+export const saysPress = (text) => PRESS.test(String(text || ''));
+
 // 그대로 따라 쓰면 통과하는 꼴(돌려줄 때 보임)
 export const STEPS_SHAPE = [
   '전체 그림: <단계 이름> → <단계 이름> → <단계 이름>. 다 하면 <무엇이 되는지>',
@@ -63,7 +70,7 @@ export const STEPS_SHAPE = [
   '2. <둘째 단계 이름>',
   '3. <셋째 단계 이름>',
   '',
-  '끝나면 여기에 「했어」라고만 남겨 주세요.',
+  '다 하시면 아래 「했어요」를 눌러 주세요.',
 ].join('\n');
 
 // 줄마다 코드 칸 안인지(여닫는 줄 포함)
@@ -206,12 +213,14 @@ function isTodo(list, lead, { kind, buttons = [], doneButton = false, inMain = t
 // 빠진 것 목록. doneButton: 봇이 「했어요」 · 승인 같은 단추를 붙이는 글(끝나면 남길 말을 단추가 대신)
 //   돌려주는 것: { n: 단계 수, first: 첫 단계 줄, miss: [빠진 것 이름 …] } 의 목록(사용자 할 일 묶음마다)
 //   buttons: 그 글에 붙는 슬랙 단추 이름(질문 고르기). 그 단추를 누르라는 말은 해 달라는 할 일로 안 셈
-export function stepsCheck(text, { cond = false, kind = '', doneButton = false, buttons = [] } = {}) {
+//   noButton: 단추를 끈 글(--no-buttons). 없는 단추를 누르라는 말은 끝나면 할 말로 안 셈
+export function stepsCheck(text, { cond = false, kind = '', doneButton = false, noButton = false, buttons = [] } = {}) {
   const vis = cond ? String(text || '') : splitDetail(String(text || '')).main;
   const ls = marked(vis);
   const lists = listsOf(ls);
   const prose = ls.filter((x) => !x.code && !QUOTE.test(x.t)).map((x) => plain(x.t)).join('\n');
-  const back = doneButton || RETURN.some((re) => re.test(prose));
+  const said = noButton ? prose.split('\n').filter((l) => !PRESS.test(l)).join('\n') : prose;
+  const back = doneButton || RETURN.some((re) => re.test(said));
   const detailAt = ls.findIndex((x) => !x.code && /^\s*#{1,6}\s*자세한\s*내용/u.test(x.t));
   const out = [];
   for (const list of lists) {
@@ -230,13 +239,44 @@ export function stepsCheck(text, { cond = false, kind = '', doneButton = false, 
   return out;
 }
 
+// 봇이 글 끝에 「했어요」 단추를 붙일 글인가(DESIGN 34): 사용자 할 일 묶음이 있고(위 검사가 알아보는 그 조건) 다 하면 알려 달라는 말이 있는 글.
+//   검사를 지난 글은 할 일이 있으면 그 말이 늘 있음. --steps-ok 로 넘긴 글(할 일이 아닌데 걸린 글)은 그 말이 없으면 단추도 없음
+export const wantsDone = (text, opts = {}) => stepsCheck(text, { ...opts, doneButton: false }).some((x) => !x.miss.includes('끝나면 남길 말'));
+// 「머지 했어」처럼 다 했다는 짧은 답글인가(열린 「했어요」 단추를 닫음). 정해 둔 말만 받음: 답글은 어차피 탭에 가고 안 닫힌 단추는 나중에 눌러도 되지만,
+//   「머지 못했어요」 · 「취소했어」 · 「머지는 했어」에 닫히면 정말 하고 눌렀을 때 「이미 누르셨어요」로 막힘(작업 끝 검토)
+const ACT = '(?:머지|승인|배포|입력|로그인|설치|등록|저장|추가|설정|변경|수정|전송|클릭|허용|연결|초대|공유|신청|제출|인증|적용|업로드|실행|복사|붙여넣기|교체|발급|완료|처리)';
+const DID_END = '(?:어요?|음|습니다|다|네요?)';
+const FILL = /^(?:네|넵|넹|예|응|어|다|모두|전부|방금|지금|이미|아까|그리고|이거|그거)$/u;
+const ACT_DID = new RegExp(`^(?:${ACT}(?:했|됐|되었)${DID_END}|${ACT}?완료(?:했${DID_END}|됐${DID_END}|함|됨)?)$`, 'u'); // 「머지했어」 · 「머지완료」
+const ACT_WORD = new RegExp(`^${ACT}(?:을|를|도)?$`, 'u');
+const JUST_DID = new RegExp(`^(?:했|됐|되었)${DID_END}$`, 'u');
+const THING_DID = new RegExp(`^(?:넣었|보냈|올렸|눌렀|만들었)${DID_END}$`, 'u'); // 앞에 무엇이든 올 수 있음(「키 넣었어」)
+const NOT_THING = /^(?:안|못|잘|덜|아직|먼저|일부|하나|둘|한|두|세|개|번|반|절반|거의|조금|대충|실수로|나머지)$|잘못|[은는만]$|까지$|\d\s*(?:번|단계|개|째)|오류|에러|실패|막[혔혀힘]|취소|말고|대신/u;
+const THANKS = /^(?:네|넵|넹|예|응|고마워요?|고맙습니다|감사해요|감사합니다|수고했어요?|수고하셨습니다)$/u;
+function didClause(c) {
+  const w = c.split(/\s+/u);
+  const last = w.pop();
+  const left = w.filter((x) => !FILL.test(x));
+  if (left.length > 3 || left.some((x) => NOT_THING.test(x))) return false;
+  if (THING_DID.test(last) || ACT_DID.test(last)) return true;
+  if (!JUST_DID.test(last)) return false;
+  if (left.length) return ACT_WORD.test(left.at(-1));
+  return last.startsWith('했') || w.some((x) => /^(?:다|모두|전부)$/u.test(x)); // 「됐어」만은 그만두라는 말일 수 있음
+}
+export const saidDone = (text) => {
+  const t = String(text || '').replace(/[ㅋㅎ^]+/gu, ' ').trim();
+  if (!t || t.length > 40) return false;
+  const cs = t.split(/[.!~,\n]+/u).map((x) => x.trim()).filter(Boolean).filter((x) => !THANKS.test(x));
+  return cs.length > 0 && cs.every(didClause);
+};
+
 // 돌려줄 때 빠진 것 이름(뒤 조사 이 · 가)과 고친 예 조각. 돌려주는 글은 빠진 것 한 줄 + 고친 예 한 줄(켠 첫 며칠은 자주 돌아오니 짧게)
-const MISS_WORD = { '전체 그림': ['전체 그림 줄', '이'], '위치': ['1단계 위치', '가'], '왜': ['1단계 왜', '가'], '끝나면 남길 말': ['끝나면 남길 말', '이'] };
+const MISS_WORD = { '전체 그림': ['전체 그림 줄', '이'], '위치': ['1단계 위치', '가'], '왜': ['1단계 왜', '가'], '끝나면 남길 말': ['다 하면 누를 단추 안내', '가'] };
 const MISS_FIX = {
   '전체 그림': (n) => `단계 앞에 「전체 그림: ${Array.from({ length: Math.min(n, 3) }, (_, i) => `<${i + 1}단계 이름>`).join(' → ')}${n > 3 ? ' → …' : ''}」`,
   '위치': () => '1단계 아래 「- 위치: <https 주소 · 앱 화면>에서 「<단추 이름>」」',
   '왜': () => '1단계 아래 「- 왜: <안 하면 어떻게 되는지>」',
-  '끝나면 남길 말': () => '글 끝에 「끝나면 여기에 「했어」라고만 남겨 주세요」',
+  '끝나면 남길 말': (n, o) => (o.noButton ? '글 끝에 「끝나면 여기에 「했어」라고만 남겨 주세요」(단추를 끈 글)' : '글 끝에 「다 하시면 아래 「했어요」를 눌러 주세요」(단추는 봇이 붙여요)'),
 };
 export const STEPS_OK_HOW = '헛걸림이면 --steps-ok "<까닭>"';
 // 고칠 점 두 줄(빠진 것 · 고친 예, 없으면 ''). 목록 안에 넣을 때는 둘째 줄을 들여 씀
@@ -245,7 +285,7 @@ export function stepsGap(text, opts = {}) {
   if (!bad) return '';
   const head = bad.first.length > 24 ? `${bad.first.slice(0, 24)}…` : bad.first;
   const words = bad.miss.map((k) => MISS_WORD[k][0]).join(' · ');
-  const fix = bad.miss.map((k) => MISS_FIX[k](bad.n)).join(', ');
+  const fix = bad.miss.map((k) => MISS_FIX[k](bad.n, opts)).join(', ');
   return `사용자 할 일 안내(「${head}」부터 ${bad.n}단계)에 ${words}${MISS_WORD[bad.miss.at(-1)][1]} 빠져 안 올렸어요. ${STEPS_OK_HOW}\n고친 예: ${fix}`;
 }
 // --steps-ok 까닭 꼴: 100자 안 한 줄. 문제면 까닭, 맞으면 ''

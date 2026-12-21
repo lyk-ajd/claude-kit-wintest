@@ -30,3 +30,4 @@ yesno.test.mjs
 rootname.test.mjs
 eta.test.mjs
 ask.test.mjs
+carry.test.mjs

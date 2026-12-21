@@ -22,7 +22,7 @@ const NOTE_TAB = { ...NOTIFIER, title: '✳ 지휘자 - 알림' };
 
 beforeEach(() => {
   rmSync(join(process.env.SC_HOME, 'state'), { recursive: true, force: true });
-  writeFileSync(join(process.env.SC_HOME, 'config.json'), JSON.stringify({ ownerUserId: OWNER, team: 'T1', channel: CHANNEL, conductor: { worktree: CONDUCTOR_DIR, title: '지휘자' }, dutyGraceSec: 0, verbatim: false }));
+  writeFileSync(join(process.env.SC_HOME, 'config.json'), JSON.stringify({ ownerUserId: OWNER, team: 'T1', channel: CHANNEL, conductor: { worktree: CONDUCTOR_DIR, title: '지휘자' }, dutyGraceSec: 0, verbatim: false, carry: false }));
   W.init();
   resetSlack();
   setOrca({ terminals: [IDLE_C, DUTY, HELPER, WORKER, NOTE_TAB] });

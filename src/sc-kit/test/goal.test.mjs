@@ -495,13 +495,13 @@ test('결과 칸 알림 헛알림 고침: 「## 직접 하실 일」 · 「확�
   assert.deepEqual(await gaps('r-g4', '**매장 문안을 고쳤어요.**\n- 문안을 바꿨어요.\n- 프리뷰에서 직접 확인했어요.\n- 직접 하실 일은 없어요.\n- 남은 걱정은 없어요.'), []);
 });
 
-test('고침: 같은 스레드 옛 결과 알림은 버리고 마지막 하나만, 지휘자가 이미 올린 글 알림도 버림, 탭 출력이 막 있어도 입력 칸이 비면 넣음', async () => {
+test('고침: 같은 글을 고쳐 낸 옛 결과 알림은 버리고 마지막 하나만(다른 결과는 쌓음), 지휘자가 이미 올린 글 알림도 버림, 탭 출력이 막 있어도 입력 칸이 비면 넣음', async () => {
   setOrca({ screens: { [CONDUCTOR.handle]: HOLD } });
   const G = tsOf((await sc(['goal', 'new', '--topic', '빌더 결과 정리'], CONDUCTOR.handle, SID_C)).out);
   await sc(['take', G], WORKER.handle, SID_X);
   const idOf = (x) => (String(x.out).match(/([0-9a-f]{10})\s*$/) || [])[1];
   const a = idOf(await sc(['say', G, '--result', resFile('r-sup1', '빌더 첫 결과예요.')], WORKER.handle, SID_X));
-  const b = idOf(await sc(['say', G, '--result', resFile('r-sup2', '빌더 둘째 결과예요.')], WORKER.handle, SID_X));
+  const b = idOf(await sc(['say', G, '--result', resFile('r-sup2', '빌더 첫 결과예요.\n\n- 고친 곳 하나')], WORKER.handle, SID_X));
   assert.ok(a && b && a !== b);
   const heldLines = () => W.state().queue.filter((x) => x.kind === 'held' && x.thread === G).map((x) => x.rid);
   assert.deepEqual(heldLines(), [b], '옛 결과 알림 줄은 대기열에서 빠짐');

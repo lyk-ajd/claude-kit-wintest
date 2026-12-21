@@ -220,7 +220,7 @@ test('sc: 지휘자 답 · 결과 · 메모 · pass --as · 승인 설명은 꼴
   // 결과 · 메모(지휘자 탭 글은 슬랙에 올라감)
   const r = await sc(['say', m.ts, '--result', file('r1', SEO_ORDER)], CONDUCTOR.handle);
   assert.notEqual(r.code, 0);
-  assert.match(r.err, /전체 그림 줄.*끝나면 남길 말/);
+  assert.match(r.err, /전체 그림 줄.*다 하면 누를 단추 안내/);
   const n = await sc(['say', m.ts, '--note', AHREFS_FIRST], CONDUCTOR.handle);
   assert.notEqual(n.code, 0);
   assert.match(n.err, /1단계 위치가 빠져/);
@@ -248,7 +248,7 @@ test('sc: 지휘자 답 · 결과 · 메모 · pass --as · 승인 설명은 꼴
   const ab = await sc(['ask', m.ts, '--what', '베타에 Ahrefs 연결 켜기', '--detail', file('d1', steps)]);
   assert.notEqual(ab.code, 0);
   assert.match(ab.err, /승인 설명: 사용자 할 일 안내/);
-  assert.doesNotMatch(ab.err, /끝나면 남길 말\(/, '카드 단추가 대신');
+  assert.doesNotMatch(ab.err, /다 하면 누를 단추 안내\(/, '카드 단추가 대신');
   const ao = await sc(['ask', m.ts, '--what', '베타에 Ahrefs 연결 켜기', '--detail', file('d2', steps), '--steps-ok', '단계는 참고로만 적음']);
   assert.equal(ao.code, 0, ao.err);
   const id = ao.out.match(/승인 요청 ([0-9a-f]{10})/)[1];
@@ -268,7 +268,7 @@ test('봇도 다시 봄: sc 를 거치지 않은 지휘자 답 · 결과 파일�
     clock += 61000;
   }
   assert.match(readJson(join(P.outboxFailed(), 'bbbbbbbb01.json')).error, /전체 그림 줄 · 1단계 위치가 빠져[^\n]*\n\s*고친 예: 단계 앞에 「전체 그림:/);
-  assert.match(readJson(join(P.outboxFailed(), 'bbbbbbbb02.json')).error, /끝나면 남길 말/);
+  assert.match(readJson(join(P.outboxFailed(), 'bbbbbbbb02.json')).error, /다 하면 누를 단추 안내/);
   const done = readJson(join(P.outboxDone(), 'bbbbbbbb03.json'));
   assert.ok(done && !done.error, JSON.stringify(done));
   assert.equal(done.stepsOk, '시험: 넘김 기록', '올린 글 파일에도 까닭이 남음');
@@ -367,7 +367,7 @@ test('윈도우: CRLF 글 · 한글 경로 글 파일도 LF 글과 같은 판정
   };
   const bad = await sc(['say', m.ts, '--result', kfile('처리 순서', SEO_ORDER)], CONDUCTOR.handle);
   assert.notEqual(bad.code, 0);
-  assert.match(bad.err, /전체 그림 줄.*끝나면 남길 말/);
+  assert.match(bad.err, /전체 그림 줄.*다 하면 누를 단추 안내/);
   const good = await sc(['say', m.ts, '--result', kfile('마지막 답', SEO_LAST)], CONDUCTOR.handle);
   assert.equal(good.code, 0, good.err);
   const steps = '**승인 전에 해 주실 것**\n\n1. 금고에 키를 넣어 주세요.\n2. 베타 서버에 적용해 주세요.\n';
