@@ -15,9 +15,9 @@
 | `run.ps1` | 주간 실행. `-Dry` 는 정리 블록을 기록만 함(Claude 는 한 번 부르므로 비용이 듭니다) |
 | `prompt.md` | Claude 에게 주는 판단 기준 |
 | `tools\clean.ps1` | 정리 도구. 항목: temp, npm, pnpm, docker, downloads, safe(temp · npm, 남은 공간이 20% 미만일 때만 pnpm 까지). `-n` 은 미리보기 |
-| `tools\daily.ps1` · `history.ps1` | 매일 추세 기록과 경보 |
+| `tools\daily.ps1` · `history.ps1` | 매일 추세 기록과 경보. `state\ISSUE.md` 의 「## 논의 메모」 절은 매일 다시 써도 남기고 닫을 때 `issues.log` 로 옮김 |
 | `tools\sizes.ps1` · `sizes-diff.ps1` | 폴더별 크기 기록(`state\sizes\<날짜>.tsv`)과 늘어난 곳 알림, 두 날 비교(`-Dry` 는 재기만 하고 기록 안 함) |
-| `tools\worktrees.ps1` | 다 쓴 git 작업 폴더를 찾아 보고만 함(지우지 않음) |
+| `tools\worktrees.ps1` | 다 쓴 git 작업 폴더를 찾아 보고만 함(지우지 않음). 실행 전체 1시간 상한(PC 가 잠든 시간도 셈), 시간 안에 다 못 잰 크기는 「못 잼(○GB 이상)」으로 쓰고 지난 값을 붙임 |
 | `tools\lib.ps1` | 위 스크립트들이 같이 쓰는 함수 |
 | `install.ps1` | 설치 · 갱신 · 해제 |
 | `test\ci.ps1` | 자동 시험(GitHub Actions) |

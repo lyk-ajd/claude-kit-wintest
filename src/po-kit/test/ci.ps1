@@ -257,6 +257,14 @@ try {
             $r1 = Invoke-Child (Join-Path $AgentDir 'tools\daily.ps1')
             $opened = Test-Path -LiteralPath $I
             $text = ''; if ($opened) { $text = [System.IO.File]::ReadAllText($I, $script:Utf8NoBom) }
+            # 세션이 붙인 「## 논의 메모」 절은 같은 날 다시 열려 매일 다시 써도 남아야 한다
+            $text2 = ''
+            if ($opened) {
+                [System.IO.File]::AppendAllText($I, "`n## 논의 메모`n- 시험 메모 줄`n", $script:Utf8NoBom)
+                [System.IO.File]::WriteAllText($H, $head + $old + ',0,' + (Format-Num ($av + 100) '0.0') + ",0,daily`n", $script:Utf8NoBom)
+                $r1b = Invoke-Child (Join-Path $AgentDir 'tools\daily.ps1')
+                $text2 = [System.IO.File]::ReadAllText($I, $script:Utf8NoBom)
+            }
             # 닷새 전과 같음 = 하루 0GB → 닫힘
             [System.IO.File]::WriteAllText($H, $head + $old + ',0,' + (Format-Num $av '0.0') + ",0,daily`n", $script:Utf8NoBom)
             $r2 = Invoke-Child (Join-Path $AgentDir 'tools\daily.ps1')
@@ -268,9 +276,12 @@ try {
         if ($r1.Code -ne 0 -or $r2.Code -ne 0) { Fail ('끝 코드 ' + $r1.Code + ' · ' + $r2.Code + ': ' + $r1.Err + $r2.Err) }
         elseif (-not $opened) { Fail 'ISSUE.md 가 안 열림(하루 약 20GB 줄어든 기록)' }
         elseif ($text -notmatch '(?m)^- 처음 연 날: \d{4}-\d\d-\d\d' -or $text -notmatch '7일 평균 하루 \d+GB 줄어듦') { Fail ('ISSUE.md 글: ' + $text) }
+        elseif (([regex]::Matches($text2, '(?m)^## 논의 메모')).Count -ne 1 -or $text2 -notmatch '- 시험 메모 줄') { Fail ('다시 쓴 ISSUE.md 에 메모 절이 없거나 겹침: ' + $text2) }
+        elseif ($text2 -notmatch '(?m)^- 할 일: ') { Fail ('다시 쓴 ISSUE.md 글: ' + $text2) }
         elseif (-not $closed) { Fail 'ISSUE.md 가 안 닫힘(하루 0GB 기록)' }
         elseif ($log -notmatch '닫음') { Fail ('issues.log: ' + $log) }
-        else { Pass '열림 → 닫힘, issues.log 닫음 줄' }
+        elseif ($log -notmatch '(?m)^  - 시험 메모 줄') { Fail ('닫을 때 메모가 issues.log 로 안 옮겨짐: ' + $log) }
+        else { Pass '열림 → 메모 남김 → 닫힘, issues.log 닫음 줄 + 메모' }
     }
 
     # ── 3-2. 폴더별 크기: tools\sizes.ps1 · sizes-diff.ps1 ───────────────
@@ -314,7 +325,8 @@ try {
         elseif (-not $s.Rows.ContainsKey($docs) -or $s.Rows[$docs].KB -gt 100) { Fail ('home\docs 줄 KB(정션을 따라갔으면 2048 넘음): ' + $(if ($s.Rows.ContainsKey($docs)) { $s.Rows[$docs].KB } else { '없음' })) }
         elseif (-not $s.Meta.ContainsKey('잰 곳 밖') -or -not $s.Meta.ContainsKey('시스템 파일') -or -not $s.Meta.ContainsKey('권한')) { Fail ('@ 줄: ' + (@($s.Meta.Keys) -join ', ')) }
         elseif ($o.HasLast -or $o.Fresh.Count) { Fail '지난 기록이 없는데 비교 · 알림이 나옴' }
-        else { Pass ('폴더 ' + $o.Rows + '곳, ' + $(if ($j) { '정션 안 따라감' } else { '정션 못 만듦(그 칸은 못 봄)' }) + ', 잰 곳 밖 ' + $o.OutGB + 'GB') }
+        elseif ($j -and (New-Object System.IO.DirectoryInfo($j.FullName)).LinkType -ne 'Junction') { Fail '정션의 LinkType 을 못 읽음(못 읽으면 바로가기로 치는 기본값으로 건너뛴 것이라, OneDrive 같은 재분석 지점을 안으로 들어가 재는 판정을 믿을 수 없음)' }
+        else { Pass ('폴더 ' + $o.Rows + '곳, ' + $(if ($j) { '정션 안 따라감(LinkType Junction 읽음)' } else { '정션 못 만듦(그 칸은 못 봄)' }) + ', 잰 곳 밖 ' + $o.OutGB + 'GB') }
     }
     Check 'sizes.ps1: 지난 기록보다 늘어난 폴더 · 새로 생긴 폴더를 찾고, 하루 기준은 같은 곳을 다시 띄우지 않음(disk.log 용 조건에는 남김)' {
         Move-Day 4
@@ -383,6 +395,39 @@ try {
         # 뒤 칸이 보는 오늘 기록은 다시 제대로 잰 것으로
         Remove-Own (Join-Path $PA 'five.bin'); Remove-Item -LiteralPath $PD -Recurse -Force -ErrorAction SilentlyContinue
         $null = & $SizesPs | Select-Object -Last 1
+    }
+    Check 'sizes.ps1: 묶음 안에서는 지난번에 다 못 잰 폴더(지난 값 · 새 폴더)부터 재고, 재다 멈춘 새 폴더는 일부만(1), 뒤로 밀린 폴더는 지난 값' {
+        $rf = Join-Path $AgentDir 'state\sizes-roots.txt'; $keepR = Read-Utf8 $rf
+        $y = (Get-Date).Date.AddDays(-1).ToString('yyyy-MM-dd'); $yf = Join-Path $SzDir ($y + '.tsv')
+        $gf = Join-Path $AgentDir 'state\grown.tsv'; $af = Join-Path $AgentDir 'state\alerted.tsv'
+        $keep = @{}; foreach ($f in @($yf, $gf, $af)) { $keep[$f] = $(if (Test-Path -LiteralPath $f) { [System.IO.File]::ReadAllText($f, $script:Utf8NoBom) } else { $null }) }
+        $RR = Join-Path $SzRoot 'rot'; $RA = Join-Path $RR 'a-old'; $RB = Join-Path $RR 'b-stale'; $RC = Join-Path $RR 'c-new'
+        $o = $null; $s = $null
+        try {
+            foreach ($p in @($RA, $RB, $RC)) { New-Item -ItemType Directory -Path $p -Force | Out-Null; New-Blob (Join-Path $p 'x.bin') 1 }
+            for ($i = 0; $i -lt 50000; $i++) { [void][System.IO.Directory]::CreateDirectory($RC + '\d' + $i) }   # 0.5초 안에 다 못 잴 만큼 많은 폴더
+            Write-Utf8 $rf ("돌려 재기`t" + $RR + "\*`n")
+            # 어제 기록: a-old 는 다 잼, b-stale 은 그 전날 값을 옮긴 지난 값, c-new 는 없음(새 폴더)
+            $two = (Get-Date).Date.AddDays(-2).ToString('yyyy-MM-dd')
+            Write-Utf8 $yf ("2048`t" + $RA + "`t1`t0`t`n" + "2048`t" + $RB + "`t1`t0`t지난 값(" + $two + ")`n")
+            $env:PCOPT_LIMIT_SEC = '0.5'
+            $o = & $SizesPs | Select-Object -Last 1
+            $s = Read-SizesFile (Join-Path $SzDir ((Get-Date -Format 'yyyy-MM-dd') + '.tsv'))
+        } finally {
+            Remove-Item Env:PCOPT_LIMIT_SEC -ErrorAction SilentlyContinue
+            Write-Utf8 $rf $keepR
+            foreach ($f in @($yf, $gf, $af)) { if ($null -ne $keep[$f]) { [System.IO.File]::WriteAllText($f, $keep[$f], $script:Utf8NoBom) } else { Remove-Own $f } }
+            try { [System.IO.Directory]::Delete($RR, $true) } catch { }
+            $null = & $SizesPs | Select-Object -Last 1   # 뒤 칸이 보는 오늘 기록은 원래 재는 곳으로 다시
+        }
+        $rowOld = $null; $rowStale = $null; $rowNew = $null
+        if ($s) { if ($s.Rows.ContainsKey($RA)) { $rowOld = $s.Rows[$RA] }; if ($s.Rows.ContainsKey($RB)) { $rowStale = $s.Rows[$RB] }; if ($s.Rows.ContainsKey($RC)) { $rowNew = $s.Rows[$RC] } }
+        if (-not $s) { Fail '오늘 기록이 안 생김' }
+        elseif (-not $rowStale -or $rowStale.Stale -or $rowStale.KB -ne 1024) { Fail ('b-stale(어제 지난 값)을 먼저 다시 재지 않음: ' + $(if ($rowStale) { [string]$rowStale.KB + ' ' + $rowStale.Stale } else { '없음' })) }
+        elseif (-not $rowNew -or -not $rowNew.Part) { Fail ('c-new(새 폴더, 폴더 5만 개)가 재다 멈춘 일부만 줄이 아님: ' + $(if ($rowNew) { [string]$rowNew.KB + ' 일부만 ' + $rowNew.Part } else { '없음' }) + ' (러너가 0.5초 안에 다 쟀으면 폴더 수를 늘림)') }
+        elseif (-not $rowOld -or $rowOld.Stale -ne ('지난 값(' + $y + ')') -or $rowOld.KB -ne 2048) { Fail ('a-old(어제 다 잼)가 뒤로 밀려 지난 값이 되지 않음: ' + $(if ($rowOld) { [string]$rowOld.KB + ' ' + $rowOld.Stale } else { '없음' })) }
+        elseif ($o.Late -notmatch '돌려 재기\(1곳 지난 값, 1곳 못 잼\)') { Fail ('시간 넘김: ' + $o.Late) }
+        else { Pass ('b-stale 먼저 다시 잼 · c-new 일부만 ' + $rowNew.KB + 'KB · a-old 지난 값, ' + $o.Late) }
     }
     Check 'sizes.ps1: 기본 재는 곳(sizes-roots.txt 없음)을 -Dry 로, 묶음마다 2초면 시간 넘김을 묶음 이름으로 남기고 오래 안 걸림' {
         $rf = Join-Path $AgentDir 'state\sizes-roots.txt'; $keep = Read-Utf8 $rf; Remove-Own $rf
@@ -600,6 +645,36 @@ try {
         elseif ($o -notmatch '3곳 검사, 확실히 다 씀 1곳') { Fail ('요약 줄: ' + $o) }
         elseif (-not (Test-Path -LiteralPath (Join-Path $AgentDir 'state\worktrees.json'))) { Fail 'worktrees.json 이 안 생김' }
         else { Pass }
+    }
+    Check 'worktrees.ps1: 크기를 시간 안에 다 못 재면 「못 잼(○GB 이상)」, 다 잰 지난 값을 함께 적고 이어 둠' {
+        $wts = Join-Path $Root 'wts'
+        $json = Join-Path $AgentDir 'state\worktrees.json'
+        if (-not (Test-Path -LiteralPath (Join-Path $wts 'wt-clean')) -or -not (Test-Path -LiteralPath $json)) { Skip '앞 시험의 작업 폴더가 없음'; return }
+        $o1 = Invoke-InProc (Join-Path $AgentDir 'tools\worktrees.ps1') @{ Root = $Projects; IdleDays = 0 }
+        $o2 = Invoke-InProc (Join-Path $AgentDir 'tools\worktrees.ps1') @{ Root = $Projects; IdleDays = 0; SizeSec = -1 }
+        $j2 = Read-Utf8 $json
+        $o3 = Invoke-InProc (Join-Path $AgentDir 'tools\worktrees.ps1') @{ Root = $Projects; IdleDays = 0; SizeSec = -1 }
+        $j3 = Read-Utf8 $json
+        $day = Get-Date -Format 'MM-dd'
+        if ($o1 -notmatch 'wt-clean .*확실히 다 씀: 바뀐 것 없음, 크기 합 약 [\d.]+GB \(pnpm') { Fail ('다 잰 줄: ' + $o1) }
+        elseif ($o2 -notmatch ('wt-clean .*크기 합 못 잼\([\d.]+GB 이상, 지난 값 [\d.]+GB · ' + $day + '\)')) { Fail ('못 잰 줄: ' + $o2) }
+        elseif ($o2 -notmatch '크기를 시간 안에 다 못 잰 곳 1곳') { Fail ('요약 줄: ' + $o2) }
+        elseif ($o2 -match '크기 합 약 0\.0GB') { Fail ('못 잰 곳을 약 0.0GB 로 씀: ' + $o2) }
+        elseif ($j2 -notmatch '"size_complete":\s*false' -or $j2 -notmatch '"size_prev"') { Fail ('worktrees.json 에 지난 값이 없음: ' + $j2) }
+        elseif ($o3 -notmatch ('wt-clean .*지난 값 [\d.]+GB · ' + $day)) { Fail ('이틀째 못 쟀을 때 지난 값이 끊김: ' + $o3) }
+        elseif ($j3 -notmatch '"size_prev"') { Fail 'worktrees.json 의 지난 값이 끊김' }
+        else { Pass '다 잼 → 못 잼(지난 값 붙음) → 또 못 잼(지난 값 이어짐)' }
+    }
+    Check 'worktrees.ps1: 실행 전체 상한을 넘기면 검사를 멈추고 worktrees.json 은 지난 검사 그대로' {
+        $json = Join-Path $AgentDir 'state\worktrees.json'
+        if (-not (Test-Path -LiteralPath (Join-Path $Root 'wts\wt-clean')) -or -not (Test-Path -LiteralPath $json)) { Skip '앞 시험의 작업 폴더가 없음'; return }
+        $before = Read-Utf8 $json
+        $o = Invoke-InProc (Join-Path $AgentDir 'tools\worktrees.ps1') @{ Root = $Projects; IdleDays = 0; MaxSeconds = -1 }
+        $after = Read-Utf8 $json
+        if ($o -notmatch '상한을 넘겨 작업 폴더 0곳까지만 검사하고 멈춤') { Fail ('멈춤 줄: ' + $o) }
+        elseif ($o -notmatch '지난 검사\(\d{4}-\d\d-\d\d \d\d:\d\d\) 그대로') { Fail ('지난 검사 시각이 없음: ' + $o) }
+        elseif ($before -ne $after) { Fail 'worktrees.json 이 바뀜(지난 검사 결과를 그대로 둬야 함)' }
+        else { Pass '멈춤 줄 + worktrees.json 그대로' }
     }
     Check 'worktrees.ps1: 기준 폴더가 없으면 조용히 0곳' {
         $o = Invoke-InProc (Join-Path $AgentDir 'tools\worktrees.ps1') @{ Root = (Join-Path $Root 'nothing-here') }

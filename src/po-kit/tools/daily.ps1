@@ -3,6 +3,7 @@
 # 기준은 맥 판 disk-watch.sh 의 합계 기준을 옮긴 것이다:
 #   전날보다 DROP_GB 이상 줄었을 때 · 남은 공간이 FLOOR_PCT% 아래일 때 · 지난 7일 속도로 SOON_DAYS 일 안에 FLOOR_PCT% 에 닿을 때 알림.
 #   정리를 한 뒤인데도 7일 평균으로 하루 ISSUE_GB 넘게 줄면 state\ISSUE.md 를 열고(절반 아래로 내려오면 닫음) "논의 필요" 알림.
+#   ISSUE.md 의 「## 논의 메모」 절은 세션 · 사람이 붙인 메모라 매일 다시 써도 남기고, 닫을 때는 issues.log 로 옮긴다(맥 판과 같은 뜻).
 #   비교는 history.csv 의 daily 줄끼리만 한다(주간 줄은 정리 전 값이라 섞으면 오판). 기록이 3일 쌓일 때까지 ISSUE.md 는 열지도 닫지도 않는다.
 # 폴더별 크기 기록 · 원인별 기준(폴더 하나가 갑자기 커짐 · Docker 안 쓰는 볼륨)은 tools\sizes.ps1 이 재고, 여기서 disk.log 한 줄 · 알림에 합친다
 #   (맥 판 disk-watch.sh 의 폴더별 크기 · 원인별 기준을 옮김, 12-07). 새 작업 스케줄러 등록 없이 이 daily 안에서 돈다.
@@ -20,6 +21,14 @@ $DropGB = 15; $FloorPct = 20; $SoonDays = 30; $IssueGB = 5
 
 New-Item -ItemType Directory -Path $St -Force | Out-Null
 Write-Log $Log '시작'
+
+function Get-IssueNotes {
+    # ISSUE.md 의 「## 논의 메모」 절부터 끝까지(없으면 빈 글)
+    if (-not (Test-Path -LiteralPath $Issue)) { return '' }
+    $noteMatch = [regex]::Match((Read-Utf8 $Issue), '(?ms)^## 논의 메모.*\z')
+    if ($noteMatch.Success) { return $noteMatch.Value.TrimEnd() }
+    return ''
+}
 
 # 1) 추세 한 줄
 try { & (Join-Path $PSScriptRoot 'history.ps1') -Mode daily | Out-Null } catch { Write-Log $Log ('추세 기록 실패: ' + $_.Exception.Message) }
@@ -91,6 +100,7 @@ try {
     Write-Log $Log ('[disk] ' + $line)
 
     if ($needIssue) {
+        $issueNotes = Get-IssueNotes
         $opened = Get-Date -Format 'yyyy-MM-dd'
         if (Test-Path -LiteralPath $Issue) {
             $m = [regex]::Match((Read-Utf8 $Issue), '(?m)^- 처음 연 날: (.+)$')
@@ -105,11 +115,17 @@ try {
                 "- 크기 큰 곳(파일 크기 합):`n" + ((@($sz.Big) | ForEach-Object { '  - ' + $_.Trim() }) -join "`n") + "`n"
             } else { '' }) +
             "- 할 일: pc-optimizer 를 맡은 Claude 세션에서 원인과 대책을 정한다. 이 파일은 평균이 기준의 절반 아래로 내려오면 저절로 닫힌다.`n"
+        if ($issueNotes) { $text += "`n" + $issueNotes + "`n" }
         Write-Utf8 $Issue $text
         Send-Notice '논의 필요: 정리해도 저장 공간이 계속 줄어요' ('하루 ' + (Format-Num $rate '0') + 'GB 줄어듦 · 남은 ' + (Format-Num $avail '0') + 'GB')
     } else {
         if ((Test-Path -LiteralPath $Issue) -and $days -ge 3 -and $rate -lt ($IssueGB / 2.0)) {
             Add-Utf8 (Join-Path $St 'issues.log') ((Get-Date -Format 'yyyy-MM-dd') + ' 닫음 (7일 평균 하루 ' + (Format-Num $rate '0') + "GB)`n")
+            $closeNotes = Get-IssueNotes
+            if ($closeNotes) {   # 붙여 둔 메모는 닫을 때 기록으로 옮긴다(줄마다 두 칸 들여씀)
+                $noteLines = @($closeNotes -split "`r?`n" | ForEach-Object { '  ' + $_ })
+                Add-Utf8 (Join-Path $St 'issues.log') (($noteLines -join "`n") + "`n")
+            }
             Remove-Own $Issue
         }
         if ($alerts.Count -gt 0) {
