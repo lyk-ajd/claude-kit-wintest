@@ -29,7 +29,8 @@ export function sentencesOf(line, { strict = false } = {}) {
     if ((ch === '_' || ch === '~')) {
       let e = i;
       while (line[e + 1] === ch) e++;
-      if (!/[\p{L}\p{N}]/u.test(line[i - 1] || '') || !/[\p{L}\p{N}]/u.test(line[e + 1] || '')) { emph[ch === '_' ? 'under' : 'tilde'] = !emph[ch === '_' ? 'under' : 'tilde']; i = e; continue; }
+      // 앞이 / · \ 면 폴더 이름의 밑줄(D:\a\_temp)이라 꾸밈 아님
+      if (!/[\p{L}\p{N}/\\]/u.test(line[i - 1] || '') || !/[\p{L}\p{N}]/u.test(line[e + 1] || '')) { emph[ch === '_' ? 'under' : 'tilde'] = !emph[ch === '_' ? 'under' : 'tilde']; i = e; continue; }
       i = e;
       continue;
     }
