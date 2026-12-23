@@ -657,6 +657,8 @@ def mark_guard(cls, log):
             why = '장부의 보호 규칙 줄'
         if not why and p.get('action') in ('줄고침', '합치기') and C.GUARD_RE.search(str(p.get('old') or '')) and C.holds(p.get('old')):
             why = '막거나 묻게 하는 줄을 고침'
+        if not why and C.tier(C.one_trim(p).get('old')) and not C.moved_to(p):
+            why = '줄일 줄이 보호 주제'
         if why:
             p['guard'], p['guard_why'] = True, why
 

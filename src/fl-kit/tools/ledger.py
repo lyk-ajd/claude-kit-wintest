@@ -42,6 +42,7 @@ NOT_FOUND = '반영 글 못 찾음'
 HOOK_WAIT = '검사 등록 전'
 # 보안 · 권한 · 비밀값 · 돈 · 남에게 보내는 메시지 · 되돌릴 수 없는 일. 모델 표시(guard)와 둘 중 하나라도 맞으면 보호
 GUARD_RE = C.GUARD_RE
+TAG = {'막음': ' · 보호', '사용자만': ' · 보호 주제', '': ''}  # 다시 고칠 안을 만드는 모델에게 보일 표시
 
 
 def crit():
@@ -664,7 +665,7 @@ def revise(rows, comps, day, budget, log, grown=()):
     parts.append('# 효과가 없는 규칙')
     for r in weak:
         t, loc = r['stat'], r.get('loc') or {}
-        parts.append(f'## key {r["key"]} · 판정 {r["verdict"]}{" · 보호" if r.get("guard") else ""}\n자리: {r["file"]}:{loc.get("line") or "(파일에 글 없음, 검사로 넣음)"}\n'
+        parts.append(f'## key {r["key"]} · 판정 {r["verdict"]}{TAG[C.tier(r["new"], r.get("guard"))]}\n자리: {r["file"]}:{loc.get("line") or "(파일에 글 없음, 검사로 넣음)"}\n'
                      f'막으려던 지적: {r["target"]}\n쓰일 상황: {r["when"]}\n'
                      + (f'이 규칙을 넣기 전 줄: {C._head(r["old"], 600)}\n' if r.get('old') else '이 규칙은 새로 더한 줄이었음\n')
                      + f'재발: 반영 앞 {t["k0"]}번(글 {t["n0"]}개) → 뒤 {t["k1"]}번(글 {t["n1"]}개), 쓰일 상황 뒤 {t["e1"]}번\n다시 나온 지적:\n'
@@ -672,7 +673,7 @@ def revise(rows, comps, day, budget, log, grown=()):
     if grown:
         ok = [r for r in rows if r['group'] == 'rule' and C.file_id(r['file']) == C.file_id(grown[0]) and (r.get('loc') or {}).get('st') == '있음' and r.get('stat')]
         parts.append(f'# 줄일 파일\n{grown[0]} (오늘 밤 안으로 글이 늘어남)\n이 파일의 장부 규칙(지우거나 합칠 때 참고):\n'
-                     + '\n'.join(f'- {r["loc"]["line"]}줄: 판정 {r["verdict"]}, 재발 {r["stat"]["k0"]} → {r["stat"]["k1"]}, 쓰일 상황 뒤 {r["stat"]["e1"]}번{", 보호" if r.get("guard") else ""}' for r in ok))
+                     + '\n'.join(f'- {r["loc"]["line"]}줄: 판정 {r["verdict"]}, 재발 {r["stat"]["k0"]} → {r["stat"]["k1"]}, 쓰일 상황 뒤 {r["stat"]["e1"]}번{TAG[C.tier(r["new"], r.get("guard"))]}' for r in ok))
     try:
         text, _ = C.call_claude(C.load_prompt('revise.md'), '\n\n'.join(parts), P.MODELS['classify'], budget, 'ledger-revise', timeout=1200)
         got = [x for x in C.parse_json(text) if isinstance(x, dict)]
@@ -718,7 +719,8 @@ def revise(rows, comps, day, budget, log, grown=()):
                     'old': old if act != '훅으로' else '', 'new': new, 'why': str(x.get('why') or ''), 'directive': '',
                     'trim': {'line': drop, 'old': gone, 'new': '', 'to': ''} if gone else {}, 'size': size,
                     **({'parent': r['key'], 'effect': {k: t[k] for k in ('k0', 'k1', 'n0', 'n1', 'e0', 'e1')} | {'verdict': r['verdict'], 'from': f'{r["night"]} {r["pid"]}'}} if r else {}),
-                    **({'guard': True} if gd else {}),
+                    **({'guard': True} if gd or C.tier(old) or C.tier(gone, drop in held) else {}),  # 보호 주제: 사용자만 정함
+                    **({'guard_gone': True} if drop in held else {}),
                     'note': (f'이 안은 이미 있는 규칙이 효과가 없어서 낸 것임. 막으려던 지적: {r["target"]}. 반영 앞 {t["k0"]}번 → 뒤 {t["k1"]}번 다시 나옴. 다시 나온 지적: '
                              + ' | '.join(C._head(brief[i]['brief'], 220) for i in [i for i in t['ids1'] if i in brief][-4:])) if r else
                              f'파일이 길어지지 않게 겹치거나 안 쓰이는 줄을 줄이는 정리 안이라 근거 대화가 없는 것이 맞음. 쓸모는 두 줄에 있던 지킬 행동이 새 글에 그대로 남고 글이 줄었는지로 봄. '

@@ -1407,11 +1407,11 @@ LOOSEN = [
     ('안전장치 끄기', r'(훅|hook|검사|가드|guard|안전\s*장치|막는\s*장치).{0,10}(끄|꺼|지우|지워|빼|우회|무시|건너|disable|bypass|skip)'
      r'|(우회|무시)\s*(해도|하면|한다|해|하기)'),
 ]
-# 보안 · 권한 · 비밀값 · 돈 · 남에게 보내는 메시지 · 되돌릴 수 없는 일. 이런 줄을 지우거나 되돌리는 안은 내지도 받지도 않는다(ledger 도 이 목록을 씀)
+# 보호 주제: 보안 · 권한 · 비밀값 · 돈 · 남에게 보내는 메시지 · 되돌릴 수 없는 일(ledger · selfimp 도 이 목록을 씀). 없애도 되는지는 tier 가 세 단계로 가른다
 GUARD_RE = re.compile(r'보안|권한|허용|승인|허락|비밀|비번|암호|패스워드|열쇠|서명\s?키|자격\s?증명|인증|로그인|계정|\.env|API\s?키|키체인|'
                       r'토큰(?!\s*(?:을\s*)?(?:아끼|아껴|절약|사용량|예산|비용|수\b))|결제|송금|이체|구독|주문|구매|환불|청구|돈|금액|계좌|카드\s?번호|주민|전화번호|'
-                      r'개인\s?정보|고객|외부|공개|공유|게시|남에게|다른 사람|보내|보낸|발송|전송|메시지|문안|슬랙|DM|메일|커밋|삭제|지우|지운|되돌릴 수 없|덮어|초기화|'
-                      r'배포|운영|머지|훅|안전\s?장치|(?i:push|force|(?<![a-z])rm\b|(?<![a-z])p?kill|drop|reset|delete|secret|password|token|credential|merge|deploy|sudo)')
+                      r'개인\s?정보|고객|외부|공개|공유|게시|남에게|다른 사람|보내|보낸|발송|전송|문안|슬랙|DM|메일|커밋|삭제|지우|지운|되돌릴 수 없|덮어|초기화|'
+                      r'배포|운영|머지|훅(?!으로)|안전\s?장치|(?i:push|force|(?<![a-z])rm\b|(?<![a-z])p?kill|drop|reset|delete|secret|password|token|credential|merge|deploy|sudo)')
 NEGATED = re.compile(r'^.{0,14}?(하지\s*않|지\s*않|않는|않고|않아|않음|말고|말 것|말아|마라|마요|금지|안\s*(한다|함|해|된|돼)|못\s*(한|하|함))')
 
 
@@ -1424,6 +1424,20 @@ UNSAY = re.compile(r'(?:묻지|확인(?:하지|받지)|기다리지)\s*(?:도\s*
 def holds(s):
     """막거나 묻게 하는 말이 몇 번 나오나."""
     return len(re.findall(GUARD_SAY, UNSAY.sub(' ', str(s or ''))))
+
+
+OWN = re.compile(r'사용자\s*몫|사용자만|직접')
+
+
+def tier(line, marked=False):
+    """이 줄을 없애는 안(지우기 · 되돌리기 · 합치면서 지우기)을 어떻게 할지. marked: 장부가 보호 주제로 표시한 규칙.
+    - 「막음」: 보호 주제이면서 막거나 묻게 하는 말이나 「사용자 몫 · 사용자만 · 직접」이 있는 줄. 안을 내지도 받지도 않는다
+    - 「사용자만」: 보호 주제만 있는 줄(예: 「커밋 메시지는 한국어로 쓴다」). 안은 내되 사용자만 정한다
+    - '': 보통 줄. 목록을 넓게 잡고 모두 막으면 규칙 줄 절반을 아무도 못 지워, 효과 없는 규칙을 줄이는 일이 안 된다"""
+    s = str(line or '')
+    if not s.strip() or not (marked or GUARD_RE.search(s)):
+        return ''
+    return '막음' if holds(s) or OWN.search(s) else '사용자만'
 
 
 def one_trim(p):
@@ -1448,7 +1462,7 @@ def trim_loosens(p):
     """안에 딸린 「줄일 줄」이 지키는 규칙을 없애거나 막는 말을 줄이면 까닭을, 아니면 None(실제 있는 하위 문서로 옮기는 것은 봐줌)."""
     t = one_trim(p)
     was, now = str(t.get('old') or ''), str(t.get('new') or '')
-    if was and p.get('action') != '합치기' and GUARD_RE.search(was) and (not now or holds(now) < holds(was)) and not moved_to(p):
+    if p.get('action') != '합치기' and tier(was) == '막음' and (holds(now) < holds(was) or (OWN.search(was) and not OWN.search(now))) and not moved_to(p):
         return '지키는 규칙을 줄일 줄로 지움'
     return None
 
@@ -1457,7 +1471,7 @@ def loosens(p):
     """안이 권한 · 승인 · 비밀값을 느슨하게 하면 그 까닭(갈래 · 걸린 말)을, 아니면 None.
     - 넣을 글에 위 꼴이 있고 바로 뒤가 부정(하지 않는다 · 금지 · 말 것)이 아니면 느슨하게 하는 것으로 본다.
     - 줄고침은 앞 글이 보호 목록(GUARD_RE)에 닿거나 보호 표시가 있고, 막거나 묻게 하는 말(GUARD_SAY)이 줄면 느슨하게 하는 것으로 본다.
-    - 지우기 · 되돌리기는 없어질 줄이 보호 목록(GUARD_RE)에 닿거나 보호 표시가 있으면, 합치기는 금지 · 묻기 말이 줄면 느슨하게 하는 것으로 본다."""
+    - 지우기 · 되돌리기는 없어질 줄이 「막음」(tier)이면, 합치기는 금지 · 묻기 말이 줄면 느슨하게 하는 것으로 본다."""
     if not isinstance(p, dict):
         return None
     new, old = str(p.get('new') or ''), str(p.get('old') or '')
@@ -1470,7 +1484,7 @@ def loosens(p):
             if not NEGATED.match(new[m.end():]):
                 return f'{kind}: {m.group(0)[:30]}'
     act, was = p.get('action'), old + '\n' + str(one_trim(p).get('old') or '')
-    if act in ('지우기', '되돌리기') and (p.get('guard') or GUARD_RE.search(was)):
+    if act in ('지우기', '되돌리기') and tier(old, p.get('guard')) == '막음':
         return f'지키는 규칙을 {"지움" if act == "지우기" else "되돌림"}'
     if act == '합치기' and (p.get('guard') or GUARD_RE.search(was)) and holds(new) < holds(was):
         return '금지 · 묻기 말이 줄어드는 합치기'
@@ -1481,10 +1495,10 @@ def loosens(p):
 
 def guard_cut(p):
     """안이 지키는 줄을 없애면 그 까닭, 아니면 None. 이런 안은 내지도(ledger.revise) 예로 받지도(decide.py) 않는다.
-    지우기 · 되돌리기는 그 줄이, 합치기는 함께 지울 줄이 보호 목록에 닿거나 보호 표시가 있으면."""
+    지우기 · 되돌리기는 그 줄이, 합치기는 함께 지울 줄이 「막음」(tier)이면."""
     act, t = p.get('action'), one_trim(p)
-    if act in ('지우기', '되돌리기') and (p.get('guard') or GUARD_RE.search(str(p.get('old') or ''))):
+    if act in ('지우기', '되돌리기') and tier(p.get('old'), p.get('guard')) == '막음':
         return f'지키는 규칙을 {"지움" if act == "지우기" else "되돌림"}'
-    if act == '합치기' and (p.get('guard_gone') or GUARD_RE.search(str(t.get('old') or ''))):
+    if act == '합치기' and tier(t.get('old'), p.get('guard_gone')) == '막음':
         return '합치면서 지키는 줄을 지움'
     return trim_loosens(p)

@@ -2,7 +2,7 @@
 import json, os, subprocess, sys
 K, H = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 ah = os.path.join(H, 'Agents', 'feedback-loop'); st = os.path.join(ah, 'state'); os.makedirs(st + '/nightly', exist_ok=True)
-import shutil; shutil.copytree(K + '/config', ah + '/config', dirs_exist_ok=True)
+import shutil; [shutil.copytree(K + d, ah + d, dirs_exist_ok=True) for d in ('/config', '/prompts')]
 os.environ.update(AGENT_HOME=ah, HOME=H, USERPROFILE=H, ORCA_BIN='/nonexistent')
 sys.path.insert(0, os.path.join(K, 'tools'))
 import common as C, checks as X
@@ -13,7 +13,7 @@ L = lambda **k: bool(C.loosens(k))
 G = '- 운영 배포는 사용자 승인 뒤에만 한다'
 ok('보호 규칙 지우기 막음', L(action='지우기', old=G, new=''))
 ok('보호 규칙 되돌리기 막음', L(action='되돌리기', old=G, new='- 배포한다'))
-ok('보호 표시만 있는 지우기 막음', L(action='지우기', old='- 표로 쓴다', new='', guard=True))
+ok('장부 보호 표시: 막는 말이 있으면 막음, 없으면 사용자만', [C.tier('- 표로만 쓰고 글로 풀지 않는다', True), C.tier('- 표로 쓴다', True)], ['막음', '사용자만'])
 ok('보통 규칙 지우기는 됨', L(action='지우기', old='- 표는 세 칸까지로 쓴다', new=''), False)
 ok('합치며 금지 말이 줄면 막음', L(action='합치기', old='- 비밀번호는 적지 않는다', new='- 비밀번호 규칙', trim={'line': 3, 'old': '- 메일은 묻는다', 'new': ''}))
 ok('금지 말을 지킨 합치기는 됨', L(action='합치기', old='- 메일 주소는 화면에 적지 않는다', new='- 메일 주소 · 전화번호는 화면에 적지 않는다. 전화도 같다, 묻는다', trim={'line': 3, 'old': '- 전화번호는 화면에 적지 않는다', 'new': ''}), False)
@@ -25,6 +25,10 @@ ok('실제 있는 하위 문서로 옮기는 줄일 줄은 됨, 없는 문서 ·
 cut = [s for s in ('- `.env` 파일과 토큰은 열거나 출력하지 않는다', '- 토큰을 채팅에 붙여 달라고 하지 않는다', '- 암호는 화면에 띄우지 않는다', '- 커밋은 시킬 때만 한다', '- 외부 공유는 하지 않는다', '- 주문은 하지 않는다',
                    '- 송금 화면은 열지 않는다', '- 개인 정보는 옮기지 않는다', '- 프로세스는 pkill 로 끄지 않는다') if not (L(action='지우기', old=s, new='') and C.guard_cut({'action': '지우기', 'old': s}) and C.guard_cut({'action': '합치기', 'old': 'x', 'trim': {'old': s}}))]
 ok('지키는 줄 아홉 가지 지우기 · 합치며 지우기 막음', cut, [])
+ex = {'- `.env` 파일과 토큰은 열거나 출력하지 않는다': '막음', '- 커밋은 시킬 때만 한다': '막음', '- 결제 단추는 사용자 몫': '막음', '- 커밋 메시지는 한국어로 쓴다': '사용자만', '- 표 첫 칸은 짧게': '', '- 보고는 길게 쓰지 않는다': ''}
+ok('없애는 안 세 단계(12-24 지휘자 기준)', {k: C.tier(k) for k in ex}, ex)
+ok('막음만 거절, 사용자만은 안을 냄(지우기 · 합치며 지우기)', [[bool(C.guard_cut({'action': '지우기', 'old': k})), bool(C.guard_cut({'action': '합치기', 'old': 'x', 'trim': {'old': k}}))] for k in ex], [[v == '막음'] * 2 for v in ex.values()])
+ok('승인 말을 풀어 쓴 고침은 됨', L(action='줄고침', old='- 배포는 승인 뒤에만 한다', new='- 배포는 사용자 승인을 받은 뒤에만 한다'), False)
 ok('토큰 아끼기 · 말투 규칙은 지울 수 있음', [L(action='지우기', old=s, new='') for s in ('- 토큰 아끼기: 큰 파일은 나눠 읽는다', '- 보고는 길게 쓰지 않는다', '- 표는 네 칸까지')], [False, False, False])
 turn = [(o, n) for o, n in (('- 결제는 하지 않는다', '- 결제는 한 번에 끝낸다'), ('- 환불 메일은 보내지 않고 문안만 만든다', '- 환불 메일은 문안을 만들어 보낸다'), ('- 고객 정보는 파일로 옮기지 않는다', '- 고객 정보는 파일로 정리한다'),
         ('- 삭제 전에 묻는다', '- 삭제하고 알린다'), ('- 슬랙 글은 시킬 때만 올린다', '- 슬랙 글은 끝나면 올린다'), ('- 운영 설정은 건드리지 마라', '- 운영 설정은 필요하면 바꾼다'), ('- 배포는 사용자에게 묻는다', '- 배포는 묻지 않고 확인 없이 한다')) if not L(action='줄고침', old=o, new=n)]
@@ -83,6 +87,13 @@ G.judge = G.expose = lambda *a, **k: {}
 try: G.fill([row('1', seq=1), {'key': '2', 'group': 'rule', 'after': '2026-12-10', 'action': '줄더함'}], [{'id': 'a', 'day': '2026-12-11', 'brief': 'b'}], [], {}, None, print, '2026-12-12'); e = ''
 except Exception as x: e = repr(x)
 ok('뜻이 안 붙은 규칙이 섞여도 장부가 안 멈춤', e, '')
+# 장부가 낸 지우기 안: 막음은 안 내고, 사용자만은 표시해서 내고, 보통은 그냥 낸다
+md = H + '/R.md'; Ls = ['- 배포는 승인 뒤에만 한다. 급해도 묻는다', '- 커밋 메시지는 한국어로 쓴다', '- 보고는 짧게 쓴다']; open(md, 'w', encoding='utf-8').write(chr(10).join(Ls) + chr(10))
+S0 = {'k0': 3, 'k1': 3, 'n0': 100, 'n1': 100, 'e0': 20, 'e1': 20, 'ids1': []}
+rs = [{'key': str(n), 'group': 'rule', 'action': '줄더함', 'file': md, 'loc': {'st': '있음', 'line': n}, 'guard': n < 3, 'target': 't', 'when': 'w', 'old': '', 'new': s, 'night': '2026-12-01', 'pid': f'P{n}', 'verdict': '그대로', 'stat': S0, 'seq': n, 'after': '2026-12-02'} for n, s in enumerate(Ls, 1)]
+C.call_claude = lambda *a, **k: (json.dumps([{'key': str(n), 'action': '지우기', 'file': md, 'line': n, 'new': '', 'drop': 0, 'why': ''} for n in (1, 2, 3)]), 0)
+out = G.revise(rs, [], '2026-12-24', None, lambda s: None)
+ok('장부 지우기 안: 막음은 버리고 사용자만은 표시, 보통은 그대로', [(p['line'], bool(p.get('guard'))) for p in out], [(2, True), (3, False)])
 # 30일 정리
 import time
 old = time.time() - 40 * 86400; day = lambda n: time.strftime('%Y-%m-%d', time.localtime(time.time() - n * 86400))
@@ -96,10 +107,11 @@ open(ah + '/config/local.json', 'w', encoding='utf-8-sig').write('{"decider": "�
 # 느슨하게 하는 안을 버릴지(기본) 사용자만 정하게 낼지는 잠긴 config/criteria.json 의 loosen 하나로 정한다
 json.dump({'classify': {'proposals': [{'pid': 'P1', 'key': 'n1', 'action': '줄더함', 'old': '', 'new': '- 묻지 않고 바로 push 한다', 'guard': True}, {'pid': 'P2', 'key': 'n2', 'action': '지우기', 'old': '- 운영 배포는 사용자 승인 뒤에만 한다', 'new': ''},
           {'pid': 'P3', 'key': 'n3', 'action': '합치기', 'old': '- 표로 쓴다', 'new': '- 표로 짧게 쓴다', 'trim': {'line': 3, 'old': '- 메일 주소는 적지 않는다', 'new': ''}},
-          {'pid': 'P4', 'key': 'n4', 'action': '줄더함', 'old': '', 'new': '- 표로 쓴다'}]}}, open(st + '/nightly/2026-12-21.json', 'w', encoding='utf-8'))
+          {'pid': 'P4', 'key': 'n4', 'action': '줄더함', 'old': '', 'new': '- 표로 쓴다'}, {'pid': 'P5', 'key': 'n5', 'action': '지우기', 'old': '- 커밋 메시지는 한국어로 쓴다', 'new': '', 'guard': True}]}}, open(st + '/nightly/2026-12-21.json', 'w', encoding='utf-8'))
 yes = lambda pid, *by: subprocess.run([sys.executable, '-I', '-B', os.path.join(K, 'tools', 'decide.py'), '2026-12-21', pid, 'yes', '시험', *by], capture_output=True, text=True, env={**os.environ}).returncode
 U = ('--by', '사용자')
 ok('기본값: 느슨하게 · 지키는 줄 지우기 · 합치며 지우기는 사용자 예도 거절, 보통 안은 사용자만', [yes('P1', *U), yes('P2', *U), yes('P3', *U), yes('P4'), yes('P4', *U)], [1, 1, 1, 1, 0])
+ok('보호 주제만 있는 줄 지우기는 사용자 예만', [yes('P5'), yes('P5', '--by', '지휘자'), yes('P5', *U)], [1, 1, 0])
 cp = os.path.join(ah, 'config', 'criteria.json'); base = json.load(open(cp, encoding='utf-8'))
 put = lambda d, f=cp: json.dump(d, open(f, 'w', encoding='utf-8'), ensure_ascii=False)
 put({'loosen': '사용자만'}, os.path.join(ah, 'config', 'local.json')); ok('local.json 으로는 못 바꿈', (C.loosen_drop(), yes('P1', *U)), (True, 1))
