@@ -3,6 +3,7 @@
 쓰기: python3 -I make-plugin.py <꾸러미.tar.gz> <출력 폴더>
 버전은 꾸러미 안 CHANGES.md 맨 위 「N판 수정 M」에서 뽑는다(10판 수정 40 → 10.40.0). 버전 글자가 바뀌어야 받는 쪽이 새로 받는다."""
 import hashlib, json, os, re, shutil, sys, tarfile
+sys.stdout.reconfigure(encoding='utf-8')   # 윈도우 기본 글자 표로는 한글을 못 찍음
 HERE = os.path.dirname(os.path.abspath(__file__))
 pack, out = sys.argv[1], os.path.abspath(sys.argv[2])
 with tarfile.open(pack) as t:
