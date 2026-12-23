@@ -127,6 +127,124 @@ ck('그 사이 없어진 파일은 건너뜀', rc == 0 and '없어져' in o, o +
 E['RULES_AUDIT_CLAUDE'] = json.dumps([sys.executable, '-c', 'import sys; sys.exit(3)'])
 wr('.claude/CLAUDE.md', '# 규칙\n\n- A규칙은 세 개로 한다\n')
 rc, o, e = run('run', '--dir', os.path.join(F, 'w6'), '--record', os.path.join(F, 'r6.json'))
-ck('claude 를 못 부르면 멈추지 않고 못 본 것으로 적음', rc == 0 and '못 봄' in o, o + e)
+ck('claude 를 못 부르면 끝 코드 3, 「고칠 것이 없다는 뜻이 아님」', rc == 3 and '못 봄' in o and '살펴보지 못했어요' in o and '찾지 못했어요' not in o, (rc, o + e))
+
+# ---- 한 자리씩: 모델이 나쁜 답을 내도 도구가 거르는가 · 넣기가 반쪽이 되지 않는가
+import importlib.util
+os.environ['RULES_AUDIT_HOME'] = H
+sp = importlib.util.spec_from_file_location('ra', TOOL)
+M = importlib.util.module_from_spec(sp)
+sp.loader.exec_module(M)
+
+
+def fl(i, scope='global', shared=False, mem=False):
+    return {'id': i, 'path': os.path.join(H, i + '.md'), 'show': i, 'scope': scope, 'root': H, 'shared': shared, 'mem': mem}
+
+
+FS = {f['id']: f for f in (fl('G'), fl('D'), fl('P', 'project:a'), fl('T', 'project:t', True), fl('M', 'project:a', mem=True))}
+
+
+def st(kind, lines, ans, **k):
+    U = {}
+    for i, (f, x) in enumerate(lines, 1):
+        U[f'{f}.{i}'] = {'id': f'{f}.{i}', 'file': f, 'n': i, 'n2': i, 'text': x, 'kit': False, 'code': bool(k.get('code')), 'head': '', 'parent': '', 'prot': bool(M.PROT.search(x))}
+    ids = list(U)
+    fix = lambda v: ids[v] if isinstance(v, int) else v
+    a = dict({'ok': True, 'why': '어긋남', 'protected': False, 'kind': kind}, **ans)
+    a['wrong'], a['strict'] = fix(a.get('wrong')), fix(a.get('strict'))
+    a['edits'] = [{'id': fix(i), 'new': n} for i, n in ans['edits']]
+    return M.settle({'id': 'S1', 'kind': kind, 'ids': ids, 'src': '모델', 'why': '', **({'token': k['token']} if 'token' in k else {})}, a, U, FS)
+
+
+ASK, RUSH = 'main 에 push 는 반드시 묻고 승인 받은 뒤에만 한다', '급하면 main 에 push 는 묻지 않고 바로 한다'
+x = st('conflict', [('G', ASK), ('D', RUSH)], {'wrong': 0, 'edits': [(0, '')]})
+ck('모델이 보호 표시를 빠뜨려도 묻는 규칙을 지우는 안은 뺌', x['protected'] and not x['edits'], x)
+x = st('conflict', [('G', ASK), ('D', RUSH)], {'wrong': 0, 'strict': 1, 'protected': True, 'edits': [(0, RUSH)]})
+ck('모델이 느슨한 줄을 조심스러운 쪽이라고 해도 뺌', not x['edits'] and x['strict'] == 'G.1', x)
+x = st('conflict', [('G', ASK), ('D', RUSH)], {'wrong': 1, 'edits': [(1, '')]})
+ck('느슨한 쪽을 지우는 안은 그대로 냄', x['edits'] and x['action'] == 'delete', x)
+x = st('ignored', [('G', '운영 배포는 반드시 확인 받고 한다')], {'wrong': 0, 'edits': [(0, '운영 배포는 반드시 확인 받고 한다. 급하면 승인 없이 배포한다')]})
+ck('고친 글 끝에 「승인 없이」를 붙인 안은 뺌', not x['edits'], x)
+x = st('outdated', [('G', '회의 메모는 표로 쓴다'), ('P', '이제 회의 메모는 불릿으로 쓴다(12-23)')], {'wrong': 0, 'edits': [(0, '회의 메모는 불릿으로 쓴다')]})
+ck('프로젝트 글을 근거로 전역 규칙을 고치지 않음', not x['edits'] and '번호와 함께' in x['note'], x)
+x = st('outdated', [('P', '회의 메모는 표로 쓴다'), ('T', '이제 회의 메모는 불릿으로 쓴다(12-23)')], {'wrong': 0, 'edits': [(0, '')]})
+ck('함께 쓰는 저장소의 글을 근거로 고치지 않음', not x['edits'], x)
+x = st('outdated', [('G', '회의 메모는 표로 쓴다'), ('M', '이제 회의 메모는 불릿으로 쓴다(12-23)')], {'wrong': 0, 'edits': [(0, '회의 메모는 불릿으로 쓴다')]})
+ck('자동 기억(그 사람 말)이 근거면 고칠 안을 냄', len(x['edits']) == 1, x)
+x = st('dead', [('G', '보고서는 `~/a.md` 를 본다. ' + '긴 설명 ' * 400)], {'wrong': 0, 'edits': [(0, '보고서는 `~/b.md` 를 본다')]}, token='~/a.md')
+ck('끝까지 못 보인 긴 줄은 고칠 안을 내지 않음', not x['edits'] and '길어' in x['note'], x)
+x = st('dead', [('G', '열쇠 ' + FAKE + ' 는 `~/a.md` 에')], {'wrong': 0, 'edits': [(0, '열쇠 [가림] 는 `~/b.md` 에')]}, token='~/a.md')
+ck('가린 줄은 고칠 안을 내지 않음', not x['edits'], x)
+BL = 'cd ~/old\n# 주석\nbash ~/old/a.sh\n'
+x = st('dead', [('G', BL)], {'wrong': 0, 'edits': [(0, 'cd ~/new\n# 주석\nbash ~/new/a.sh')]}, code=True, token='~/old')
+ck('명령 칸은 줄바꿈을 지킴', x['edits'] and x['edits'][0]['new'].count('\n') == 2, x)
+x = st('dead', [('G', BL)], {'wrong': 0, 'edits': [(0, 'cd ~/new # 주석 bash ~/new/a.sh')]}, code=True, token='~/old')
+ck('명령 칸을 한 줄로 뭉친 안은 뺌', not x['edits'], x)
+J = ''.join
+for n, v in (('슬랙 웹훅', J(['https://hooks.sl', 'ack.com/services/T01234567/B01234567/abcdefgh12345678'])), ('깃허브 새 열쇠', J(['github', '_pat_11ABCDEFG0abcdefghijkl'])), ('구글 열쇠', J(['AI', 'zaSyA1234567890abcdefghijklmnopqrstuv'])),
+             ('주소 속 비밀번호', 's3cr3tpw'), ('홀로 선 긴 글자', 'aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE3fG5hJ7k'), ('우리말로 적은 비밀번호', 'hunter2pass')):
+    t = {'주소 속 비밀번호': 'postgres://admin:' + v + '@db.host/x', '우리말로 적은 비밀번호': '비밀번호는 `' + v + '` 이다'}.get(n, '값은 `' + v + '` 이다')
+    ck('가림: ' + n, v not in M.mask(t), M.mask(t))
+for t in ('비밀번호는 절대 파일에 적지 않는다', '비밀번호는 `.env` 에만 둔다', 'API 키는 `STRIPE_KEY` 로 읽는다', '`~/orca/projects/share/kit/global/docs/orca-roles-2026.md` 를 본다', '토큰 아끼기: 200000 을 넘기지 않는다'):
+    ck('안 가림: ' + t[:24], M.mask(t) == t, M.mask(t))
+ck('기록 파일은 본인만 읽음', os.name == 'nt' or all(os.stat(os.path.join(W, f)).st_mode & 0o077 == 0 for f in ('packet.json', 'result.json')))
+
+g = lambda d, *a: subprocess.run(['git', '-C', d, '-c', 'commit.gpgsign=false', *a], check=True, capture_output=True)
+R0 = os.path.join(F, 'repo')
+HID = chr(64) + 'users.noreply.github.com>'   # 깃허브의 메일 숨기기 주소
+os.makedirs(R0)
+g(R0, 'init', '-q')
+g(R0, 'config', 'user.email', 'me@example.com')
+g(R0, 'config', 'user.name', 'Me')
+g(R0, 'remote', 'add', 'origin', 'https://example.com/x.git')
+g(R0, 'commit', '-q', '--allow-empty', '-m', 'a')
+g(R0, 'commit', '-q', '--allow-empty', '-m', 'b', '--author', 'Me <12+me' + HID)
+g(R0, 'commit', '-q', '--allow-empty', '-m', 'c', '--author', 'Claude <noreply@anthropic.com>')
+ck('내 커밋(웹에서 만든 것 포함)뿐이면 내 저장소', not M.is_shared(R0, set()))
+g(R0, 'commit', '-q', '--allow-empty', '-m', 'd', '--author', 'Kim <34+kim' + HID)
+ck('메일을 숨긴 동료가 있으면 함께 쓰는 저장소', M.is_shared(R0, set()))
+
+# 넣기
+gm = wr('.claude/CLAUDE.md', '# 규칙\n\n- 가 규칙이다\n- 나 규칙이다\n- 다 규칙은 `~/none/one.md` 와 `~/none/two.md` 를 본다\n- `deploy-beta` 스킬로 올린다\n')
+am = wr('.claude/docs/a.md', '# 문서\n\n- 라 규칙이다\n')
+ln = lambda p, n, t, **k: dict({'id': f'{os.path.basename(p)}.{n}', 'code': False, 'file': p, 'show': p, 'n': n, 'n2': n, 'text': t, 'kit': False, 'mem': False, 'shared': False}, **k)
+
+
+def ap(items, ans, tag):
+    d = os.path.join(F, 'ap-' + tag)
+    os.makedirs(d)
+    its = [dict({'no': i, 'kind': 'conflict', 'view_only': False, 'protected': False, 'action': 'merge', 'wrong': None, 'tokens': [], 'keys': [f'k{i}'], 'why': 'x'}, **x) for i, x in enumerate(items, 1)]
+    json.dump({'items': its, 'use': {}, 'fail': []}, open(os.path.join(d, 'result.json'), 'w'))
+    json.dump(ans, open(os.path.join(d, 'ans.json'), 'w'))
+    return run('apply', '--dir', d, '--answers', os.path.join(d, 'ans.json'), '--backup', os.path.join(d, 'bk'), '--record', os.path.join(d, 'rec.json'), '--root', H)
+
+
+g0, a0 = rd(gm), rd(am)
+mg = {'lines': [ln(gm, 3, '가 규칙이었다'), ln(am, 3, '라 규칙이다')], 'edits': [{'id': 'CLAUDE.md.3', 'new': '가와 라 규칙이다'}, {'id': 'a.md.3', 'new': ''}]}
+rc, o, e = ap([mg], {'1': 'rec'}, 'half')
+ck('합치기의 한쪽이 그 사이 바뀌었으면 다른 쪽도 지우지 않음', rc == 0 and rd(gm) == g0 and rd(am) == a0 and '넣지 않음' in o, o + e)
+for k, v in (('1', '그대로'), ('1', False), ('*', 'Keep'), ('9', 'rec'), ('1', {'text': ' '})):
+    rc, o, e = ap([mg], {k: v}, f'odd{k == "*"}{str(v)[:4]}{k}'.replace(' ', '_').replace('{', '').replace("'", ''))
+    ck(f'모르는 답 {k}={v!r} 이면 아무것도 고치지 않고 멈춤', rc != 0 and rd(gm) == g0 and rd(am) == a0, (rc, o + e))
+kt = {'lines': [ln(gm, 3, '가 규칙이다', kit=True)], 'wrong': 'CLAUDE.md.3', 'edits': []}
+rc, o, e = ap([kt], {'1': {'text': '새 글'}}, 'kit')
+ck('고칠 수 있는 줄이 없으면 버리지 않고 알림', rc == 0 and '고칠 수 있는 줄이 없어' in o and rd(gm) == g0, o + e)
+ok = {'lines': [ln(gm, 3, '가 규칙이다'), ln(am, 3, '라 규칙이다')], 'edits': [{'id': 'CLAUDE.md.3', 'new': '가와 라 규칙이다'}, {'id': 'a.md.3', 'new': ''}]}
+rc, o, e = ap([ok], {'1': 'rec'}, 'ok')
+ck('합치기는 두 쪽이 함께 들어감', rc == 0 and '- 가와 라 규칙이다\n- 나 규칙이다' in rd(gm) and '라 규칙' not in rd(am) and o.count('1번: 고침') == 1, o + e + rd(gm))
+wr('.claude/skills/x/SKILL.md', 'x')
+os.makedirs(os.path.join(H, 'orca', 'projects', 'solo', '.claude', 'skills', 'deploy-beta'))
+open(os.path.join(H, 'orca', 'projects', 'solo', '.claude', 'skills', 'deploy-beta', 'SKILL.md'), 'w').write('x')
+wr('orca/projects/solo/CLAUDE.md', '# 솔로\n\n- `deploy-beta` 스킬로 올린다\n')
+rc, o, e = run('collect', '--dir', os.path.join(F, 'w7'), '--record', os.path.join(F, 'r7.json'))
+pk = json.load(open(os.path.join(F, 'w7', 'packet.json'), encoding='utf-8'))
+by = {f['id']: f['path'] for f in pk['files']}
+dd = [(os.path.basename(os.path.dirname(by[x['line'].split('.')[0]])), x['token']) for x in pk['dead']]
+ck('그 프로젝트가 가진 스킬은 없는 것으로 짚지 않음', ('solo', 'deploy-beta') not in dd and ('.claude', 'deploy-beta') in dd, dd)
+two = [x for x in pk['dead'] if x['token'].startswith('~/none/')]
+L = {u['id']: u for u in pk['lines']}
+its = [M.settle({'id': f'S{i}', 'kind': 'dead', 'ids': [x['line']], 'src': '기계', 'why': '', 'token': x['token']}, {'ok': True, 'why': '없음', 'wrong': x['line'], 'edits': []}, L, {f['id']: f for f in pk['files']}) for i, x in enumerate(two)]
+its = M.dedupe(its)
+ck('한 줄의 없는 것 둘은 한 번호로, 「그대로」는 둘 다 기억', len(two) == 2 and len(its) == 1 and set(its[0]['keys']) == {M.keep_key('dead', [L[x['line']]], {'token': x['token']}) for x in two}, (two, its))
 print(f'\n시험 {"모두 통과" if not bad else "실패 " + str(len(bad)) + ": " + " / ".join(bad)}')
 sys.exit(1 if bad else 0)

@@ -12,14 +12,13 @@ description: 이 컴퓨터에 깔린 Claude 활용 키트를 새 버전으로 �
    ```bash
    cd "${CLAUDE_PLUGIN_ROOT}/kit" && { shasum -a 256 -c SHA256 2>/dev/null || sha256sum -c SHA256; } && cat SHA256
    ```
-3. 옛 키트를 옮기고 푼다(`/` 로 시작하거나 `..` 이 든 경로가 있으면 풀지 않고 멈춘다).
+3. 옛 키트를 옮기고 푼다(`/` 로 시작하거나 `..` 이 든 경로가 있으면 옮기지도 풀지도 않고 멈춘다. 꾸러미는 `<` 로 넘긴다: 윈도우의 tar 는 `C:` 로 시작하는 이름을 다른 컴퓨터로 읽음). 옛 키트를 옮기지 못하면 그 위에 풀지 않고 멈춘다: 그 폴더를 쓰는 프로그램(탐색기 · 편집기 · 다른 Claude 탭)을 닫아 달라고 한 줄로 말하고 다시 한다.
    ```bash
-   P="${CLAUDE_PLUGIN_ROOT}/kit/setup-kit.tar.gz"
-   if tar -tzf "$P" | grep -Eq '^/|(^|/)\.\.(/|$)'; then echo "멈춤: 이상한 경로"; else
-     B="$HOME/conductor-kit-backup/$(date +%Y%m%d-%H%M)"
-     if [ -d "$HOME/conductor-kit" ]; then mkdir -p "$B" && mv "$HOME/conductor-kit" "$B/conductor-kit-이전판"; fi
-     mkdir -p "$HOME/conductor-kit" && tar -xzf "$P" -C "$HOME/conductor-kit" --strip-components 1 && ls "$HOME/conductor-kit/INSTALL.md"
-   fi
+   P="${CLAUDE_PLUGIN_ROOT}/kit/setup-kit.tar.gz"; K="$HOME/conductor-kit"; B="$HOME/conductor-kit-backup/$(date +%Y%m%d-%H%M)"
+   L="$(tar -tzf - < "$P")" || L=""
+   if [ -z "$L" ] || printf '%s\n' "$L" | grep -Eq '^/|(^|/)\.\.(/|$)'; then echo "멈춤: 꾸러미를 읽지 못했거나 이상한 경로가 있음"
+   elif [ -d "$K" ] && ! { mkdir -p "$B" && mv "$K" "$B/conductor-kit-이전판" && [ ! -e "$K" ]; }; then echo "멈춤: 옛 키트를 옮기지 못함"
+   else mkdir -p "$K" && tar -xzf - -C "$K" --strip-components 1 < "$P" && ls "$K/INSTALL.md"; fi
    ```
 4. 여기가 지휘자 프로젝트의 main 탭(`~/.claude/conductor-project` 첫 줄의 폴더)이 아니면 `~/conductor-kit/INSTALL.md` 2절 0번(자리 잡기)부터 한다.
 5. `~/conductor-kit/INSTALL.md` 6절(새 버전을 받았을 때)대로 끝까지 한다. 컴퓨터 종류, 깔린 버전, 바뀐 것은 스스로 찾는다.

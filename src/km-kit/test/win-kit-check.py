@@ -349,6 +349,12 @@ if os.path.isfile(p) and PY:
     rc, o, e = run([shutil.which(PY) or PY, '-B', '-I', p, '--selftest'], timeout=120)
     selftest_out('heavy-line.py --selftest', rc, o, e)
 _here = os.path.dirname(os.path.abspath(__file__))
+p = os.path.join(_here, 'ctx-limit.py')
+if os.path.isfile(p) and PY:
+    ENV['TOKEN_BUDGET'] = os.path.join(K, 'global', 'hooks', 'token-budget.py')
+    rc, o, e = run([shutil.which(PY) or PY, '-B', p], timeout=60)
+    ENV.pop('TOKEN_BUDGET')
+    selftest_out('ctx-limit.py', rc, o, e)
 p, _tool = os.path.join(_here, 'rules-audit', 'test.py'), os.path.join(K, 'global', 'rules-audit.py')
 if os.path.isfile(p) and os.path.isfile(_tool) and PY:
     ENV['RULES_AUDIT_TOOL'] = _tool

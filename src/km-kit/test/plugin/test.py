@@ -126,6 +126,18 @@ if os.name == 'nt' and os.path.isfile(r'C:\Program Files\Git\bin\bash.exe'):
     bash = r'C:\Program Files\Git\bin\bash.exe'
 rc, o, e = run(bash, '-c', blocks[0])
 ck('스킬 2번: 온전한지 보기', rc == 0 and 'OK' in o, o + e)
+# 옛 키트를 못 옮기는 때(백업 자리에 파일이 있음)와 꾸러미가 깨진 때: 옛 키트를 그대로 두고 멈춰야 한다
+KB, KP = os.path.join(H, 'conductor-kit-backup'), os.path.join(H, 'conductor-kit', 'PROGRESS.md')
+intact = lambda: os.path.isfile(KP) and open(KP).read() == 'old\n' and os.listdir(os.path.dirname(KP)) == ['PROGRESS.md']
+open(KB, 'w').write('x')
+rc, o, e = run(bash, '-c', blocks[1])
+ck('스킬 3번: 옛 키트를 못 옮기면 그 위에 풀지 않고 멈춤', '멈춤' in o and intact(), o + e)
+os.remove(KB)
+broken = os.path.join(F, 'broken')
+os.makedirs(os.path.join(broken, 'kit'))
+open(os.path.join(broken, 'kit', 'setup-kit.tar.gz'), 'wb').write(b'x' * 40)
+rc, o, e = run(bash, '-c', blocks[1].replace(r2.replace('\\', '/'), broken.replace('\\', '/')))
+ck('스킬 3번: 꾸러미가 깨졌으면 옛 키트를 옮기지 않고 멈춤', '멈춤' in o and intact(), o + e)
 rc, o, e = run(bash, '-c', blocks[1])
 bk = [os.path.join(a, x) for a, _, b in os.walk(os.path.join(H, 'conductor-kit-backup')) for x in b if x == 'PROGRESS.md']
 ck('스킬 3번: 옛 키트를 옮기고 새 키트를 풂', rc == 0 and len(bk) == 1 and os.path.isfile(os.path.join(H, 'conductor-kit', 'global', 'kit-update.py')), (o + e, bk))
