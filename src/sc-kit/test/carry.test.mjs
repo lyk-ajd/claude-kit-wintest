@@ -9,7 +9,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { sent, calls, resetSlack, setOrca, msg, OWNER, CHANNEL, CONDUCTOR, CONDUCTOR_DIR, WORKER, WORK_DIR, ROOT } from './helpers.mjs';
 const W = await import('../bot/worker.mjs');
-const { P } = await import('../bot/lib/store.mjs');
+const { P, writeJson } = await import('../bot/lib/store.mjs');
 const { dayKey, dayWord, streamOf, nextName, kstHour, lastLine } = await import('../bot/lib/carry.mjs');
 const run = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -56,6 +56,7 @@ const tsOf = (out) => (String(out).match(/스레드 (\d+\.\d+)/) || [])[1];
 const link = (ts) => `https://example.slack.com/archives/${CHANNEL}/p${ts.replace('.', '')}`;
 const reply = (thread, text, o = {}) => msg({ ts: uts(), thread_ts: thread, text, ...o });
 const st = () => W.state();
+const outboxNote = (ts, body) => writeJson(join(P.outbox(), `${Date.now()}-c0ffee0001.json`), { id: 'c0ffee0001', kind: 'say', sort: 'note', thread: ts, body, tab: CONDUCTOR.handle, cwd: WORK_DIR, created: clock });
 async function goalAt(when, topic) {
   clock = when;
   const g = await sc(['goal', 'new', '--topic', topic], CONDUCTOR.handle, SID_C);
@@ -345,6 +346,44 @@ test('규칙 1 승인 카드 · 끝내기: 기다리는 카드는 첫 글에 수
   assert.equal((await sc(['goal', 'done', OLD], CONDUCTOR.handle, SID_C)).code, 0);
   assert.ok(st().threads[NEW].goal.done, '이어 연 목표도 닫힘');
   assert.ok(calls('chat.update').some((c) => c.args.ts === NEW && String(c.args.text).includes('끝남')));
+});
+
+test('시간이 지난 승인 카드와 답 없는 글도 오늘 대화로 이어짐(DESIGN 35 · 36): 첫 글에 수와 누를 버튼, 지난 대화의 버튼을 누르고 옛 번호로 낸 새 카드는 오늘 대화에, 오늘 대화의 답이 지난 대화 글의 답', async () => {
+  const OLD = await goalAt(D(-1, 20), '꽃집 앱');
+  assert.equal((await sc(['take', OLD])).code, 0);
+  const A = 'a0000000aa';
+  writeJson(join(P.requests(), `${A}.json`), { id: A, status: 'pending', thread: OLD, tab: WORKER.handle, session: SID_W, what: '저장소에 올리기', cmd: `cd '${WORK_DIR}' && ls`, cwd: WORK_DIR, home: WORK_DIR, created: clock, expires: D(0, 8), detail: '' });
+  await W.processRequests();
+  assert.ok(st().cards[A], '어제 저녁 카드');
+  clock = D(-1, 20, 5);
+  await W.onMessage(reply(OLD, '버튼 색도 바꿔 줘'));
+  for (let i = 0; i < 4; i++) await W.deliverOnce();
+  assert.equal(Object.values(st().unanswered).filter((u) => u.thread === OLD).length, 1);
+  clock = D(0, 9, 1);
+  await W.processRequests();
+  assert.ok(st().expired[A]);
+  W.state().carryDay = '';
+  assert.equal(await W.carryMorning(), 1);
+  const NEW = st().threads[OLD].carry.ts;
+  const text = inThread(NEW)[0].args.text;
+  assert.ok(text.includes('시간이 지나 닫힌 승인 요청 1개는 지난 대화에서 「승인 요청 다시 받기」를 누르면 새로 올라와요.'), text);
+  assert.ok(!text.includes('기다리는 승인 카드'), text);
+  assert.equal(Object.keys(st().unanswered).length, 1, '09:00 첫 글은 답이 아님');
+  const press = { type: 'block_actions', user: { id: OWNER, team_id: 'T1' }, channel: { id: CHANNEL }, message: { ts: st().expired[A].cardTs }, actions: [{ action_id: 'sc_again', value: A }] };
+  assert.equal(await W.onInteractive(press), 'again');
+  for (let i = 0; i < 4; i++) await W.deliverOnce();
+  assert.ok(sent().some((l) => l.handle === WORKER.handle && l.text.includes(`--replaces ${A}`)));
+  clock += 60000;
+  outboxNote(NEW, '지금 하고 있어요.');
+  await W.processOutbox();
+  assert.deepEqual(st().unanswered, {}, '오늘 대화의 답');
+  // sc 는 제 시계로 시간을 적으니 시험 시계를 되돌리고 냄
+  clock = Date.now();
+  const r = await sc(['ask', OLD, '--what', '저장소에 다시 올리기', '--cmd', ['git', 'push', 'origin', 'v2'].join(' '), '--replaces', A]);
+  assert.equal(r.code, 0, r.err);
+  const [B] = Object.keys(st().cards);
+  assert.equal(st().cards[B].thread, NEW);
+  assert.equal(st().expired[A].renewed.id, B);
 });
 
 test('설정 carry: false 면 지난 대화 글도 그 자리, 09:00 에도 안 엶', async () => {

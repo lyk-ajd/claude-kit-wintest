@@ -298,13 +298,13 @@ test('늦게 넘어간 앞 답글이 그 뒤 올라온 질문을 닫지 않음: 
 });
 
 test('알림판 할 일은 「했어요」 단추: 누르면 그 할 일을 올린 탭에 「사용자 답」 줄, 승인 아님, 지휘자 몫 할 일은 안 올림', async () => {
-  const r = await sc(['notify', '할 일', '--from', 'SEO 운영 시스템 - main', '--text', '**깃헙 토큰을 새로 받아 주세요**\n- 어제 지운 토큰 대신이에요'], NOTIFIER.handle);
+  const r = await sc(['notify', '할 일', '--from', '블로그 운영 시스템 - main', '--text', '**깃헙 토큰을 새로 받아 주세요**\n- 어제 지운 토큰 대신이에요'], NOTIFIER.handle);
   assert.equal(r.code, 0, r.err);
   const ts = r.out.match(/스레드 (\d+\.\d+)/)[1];
   const d = inThread(ts)[0];
   assert.deepEqual(ids(d), ['sc_yn_done']);
   assert.equal(actionsOf(d)[0].elements[0].text.text, '했어요');
-  assert.match(JSON.stringify(d.args.blocks), /"할 일이 나온 곳: SEO 운영 시스템 - main"/, '어느 세션 일인지');
+  assert.match(JSON.stringify(d.args.blocks), /"할 일이 나온 곳: 블로그 운영 시스템 - main"/, '어느 세션 일인지');
   assert.match(JSON.stringify(d.args.blocks), /다 하시면 아래 「했어요」를 눌러 주세요/);
   const th = W.state().threads[ts];
   assert.equal(await press(th, 'sc_yn_done'), 'done');
@@ -350,7 +350,7 @@ test('「사용자 답」 줄은 봇만: 세션이 낸 파일 · 답 칸으로�
 });
 
 test('QA 범위 확인은 지휘자 몫: 결정 알림 · 지휘자 질문으로 사용자에게 안 감', async () => {
-  const r = await sc(['notify', '결정', '--from', 'SEO 운영 시스템 - main', '--text', '**QA 범위를 이렇게 잡아도 될까요?**\n- 표면: 베타 화면\n- 경로: 결제 흐름'], NOTIFIER.handle);
+  const r = await sc(['notify', '결정', '--from', '블로그 운영 시스템 - main', '--text', '**QA 범위를 이렇게 잡아도 될까요?**\n- 표면: 베타 화면\n- 경로: 결제 흐름'], NOTIFIER.handle);
   assert.notEqual(r.code, 0);
   await flush();
   assert.equal(sent().at(-1).handle, CONDUCTOR.handle, '지휘자에게 되돌림');

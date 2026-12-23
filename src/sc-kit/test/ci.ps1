@@ -440,21 +440,6 @@ const run = (args) => new Promise((res) => {
     foreach ($k in @('SC_DEST', 'SC_TOKEN_FILE', 'SC_KEY_FILE', 'SC_TASK_PATH', 'SC_SKIP_TESTS')) { Remove-Item ("Env:" + $k) -ErrorAction SilentlyContinue }
 }
 
-# ── 키트 조각(시험 가지 전용): 키트의 훅 넣기 · 확인 도구 · push 장치 확인 · 규칙 넣기 블록을 이 PC 에서 ──
-$script:KitRun = $null
-Check '키트 조각 시험 돌리기(kit_hooks.py)' {
-    $kitPy = Find-Python
-    if (-not $kitPy) { Fail '파이썬 없음'; return }
-    if (-not $GitBash) { Fail 'Git Bash 없음'; return }
-    $kitArgs = @($kitPy.Pre) + @((Join-Path $Here 'kit_hooks.py'), $Repo, (Join-Path $Here 'kit'), $GitBash, $Node)
-    $script:KitRun = Invoke-Native $kitPy.Exe $kitArgs 900
-    if ($script:KitRun.Code -eq 0 -or $script:KitRun.Code -eq 1) { Pass ('끝 ' + $script:KitRun.Code) } else { Fail ('끝 ' + $script:KitRun.Code + ' ' + $script:KitRun.Err) }
-}
-if ($script:KitRun) {
-    foreach ($kitLine in ($script:KitRun.Out -split "`r?`n")) { if ($kitLine -match '^(통과|실패|못 봄) \| ') { Write-Output $kitLine; [void]$Results.Add($kitLine) } }
-    if ($script:KitRun.Code -ne 0) { Write-Output ('키트 조각 stderr: ' + $script:KitRun.Err) }
-}
-
 # ── 끝 ───────────────────────────────────────────────────────────────────
 $fails = @($Results | Where-Object { $_ -like '실패 |*' }).Count
 $skips = @($Results | Where-Object { $_ -like '못 봄 |*' }).Count

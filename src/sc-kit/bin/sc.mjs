@@ -8,6 +8,7 @@
 //   sc say <스레드> --note "<글>"              그 밖의 글(「말씀 주시면」 · 「정해 주세요」처럼 답이 필요한 말이 있으면 --question 으로 돌려보냄)
 //   sc ask <스레드 | new> --what "<한 줄>" [--cmd "<그대로 실행할 명령>"] [--detail <설명.md>] [--ttl <분>] [--replaces <옛 번호>]
 //                                             승인 버튼. 누르면 이 탭에 「[슬랙 지휘 봇] 승인 요청 … 승인」 줄이 옴.
+//                                             시간이 지나 닫히면 카드에 「승인 요청 다시 받기」 버튼이 남고, 누르면 이 탭에 줄이 옴: 지금도 맞으면 --replaces <그 번호> 로 새 카드
 //                                             new: 슬랙 스레드가 없는 탭이 채널에 새 글로 버튼을 띄움(그 글이 이 요청의 스레드)
 //                                             지휘자 몫으로 알려진 일(우리가 연 PR 의 설명 · 제목 고치기)이면 카드 대신 지휘자 탭에 감(모르는 명령은 카드)
 //   sc ask up <승인 번호>                      지휘자 탭에서만: 지휘자에게 되돌아온 승인 요청을 사용자 카드로 올림
@@ -43,6 +44,8 @@ export const MAX_BODY = 30000;
 const USAGE = `쓰는 법:
   sc say <스레드> --progress "<한 줄>" | --result <결과.md> [--image <그림> …] | --question "<글>" [--choice "<안>" …] [--user-share] [--no-buttons] | --note "<글>"
   sc ask <스레드 | new> --what "<한 줄>" [--cmd "<명령>"] [--detail <설명.md>] [--ttl <분>] [--replaces <옛 번호>]
+                                  (--ttl 기본 720분, 24시간까지. 시간이 지나 닫힌 카드는 사용자가 「승인 요청 다시 받기」를 누를 수 있고, 그 줄을 받으면
+                                   지금도 맞는 요청인지 확인한 뒤 --replaces <그 번호> 로 새 카드를 내요. 그 탭이 닫혔으면 지휘자 탭이 대신)
   sc ask up <승인 번호>            (지휘자 탭에서만: 지휘자에게 되돌아온 승인 요청을 사용자 카드로)
   sc notify <끝|결정|할 일|위험|답> --text "<글>" | --file <글.md> [--item <번호>] [--from "<세션>"] [--to "<답 전할 곳>"] [--todo "<사용자 할 일, 없으면 없음>"(끝만)] [--detail-file <원문.md>] [--thread <스레드>] [--new] [--no-buttons] [--user-share]
   sc notify 끝남 --item <번호>
@@ -154,15 +157,18 @@ function knownThread(ts) {
 }
 // 지난 날짜 대화가 오늘 대화로 이어졌으면(DESIGN 30) 그 번호로 바꿔 냄: 세션이 옛 번호를 써도 글 · 승인 · 맡기가 사용자가 보는 오늘 대화로 감.
 //   닫기(close) · 목표 끝내기 · verify 는 바꾸지 않음(그 대화 그대로). pass · show 는 봇 줄이 알려 준 번호(받아 둔 글이 있는 대화) 그대로
-function carried(ts) {
-  knownThread(ts);
-  const threads = readJson(P.bot(), {})?.threads || {};
+function chainEnd(ts, threads = readJson(P.bot(), {})?.threads || {}) {
   let end = ts;
   const seen = new Set();
   while (TS_RE.test(threads[end]?.carry?.ts || '') && Object.hasOwn(threads, threads[end].carry.ts) && !seen.has(end)) {
     seen.add(end);
     end = threads[end].carry.ts;
   }
+  return end;
+}
+function carried(ts) {
+  knownThread(ts);
+  const end = chainEnd(ts);
   if (end !== ts) console.error(`알림: 스레드 ${ts} 는 오늘 대화(스레드 ${end})로 이어졌어요. 이 명령은 ${end} 로 내요(이 뒤로는 ${end} 를 쓰세요).`);
   return end;
 }
@@ -621,15 +627,22 @@ async function ask(ts, args) {
   //   훅이 쓰는 승인 기록 시간(승인 줄이 탭에 들어간 때부터 60분)은 그대로
   const ttl = Math.round(Number(opt(args, '--ttl') || ASK_TTL_MIN));
   if (!(ttl >= 5)) fail('--ttl 은 5분 이상');
-  // 같은 스레드에 새 카드를 내며 옛 카드 하나를 끝냄: 이 탭이 그 스레드에 낸, 아직 열린 요청만. 봇은 새 카드가 오른 뒤 그 카드를 닫음
+  // 짧게 준 카드가 사용자가 보기 전에 닫힘(4시간 카드). 막지는 않음: 몇 시간 뒤면 뜻이 없는 일도 있음
+  if (ttl < ASK_TTL_MIN) console.error(`알림: 카드가 ${ttl}분 뒤에 닫혀요. 사용자는 몇 시간 뒤에 보는 일이 잦으니, 꼭 그 안에 정해야 하는 일이 아니면 --ttl 을 빼고 기본(${ASK_TTL_MIN / 60}시간)으로 내 주세요.`);
+  // 같은 스레드에 새 카드를 내며 옛 카드 하나를 끝냄: 이 탭이 그 스레드에 낸, 아직 열린 요청만. 봇은 새 카드가 오른 뒤 그 카드를 닫음.
+  //   시간이 지나 닫힌 요청(DESIGN 35)도 됨: 이미 닫혔으니 봇이 그 카드에 새 카드 링크를 달고 버튼을 거둠. 그 탭이 닫혔으면 지휘자 탭이 대신 냄
   const replaces = opt(args, '--replaces');
   if (replaces !== undefined) {
     if (!ID_RE.test(replaces)) fail('--replaces 는 옛 승인 요청 번호(10자리)');
     if (fresh) fail('--replaces 는 옛 카드가 있는 스레드 번호로 내 주세요(new 로는 같은 스레드인지 알 수 없음)');
-    const old = readJson(join(P.requests(), `${replaces}.json`));
+    const bot = readJson(P.bot(), {});
+    const late = bot?.expired && Object.hasOwn(bot.expired, replaces) ? bot.expired[replaces] : null;
+    const old = readJson(join(P.requests(), `${replaces}.json`)) || late;
+    if (old && old === late && late.renewed) fail(`승인 요청 ${replaces} 은 이미 새 승인 요청 ${late.renewed.id} 로 다시 올렸어요. 그 카드를 기다리거나, 그 카드를 바꾸려면 --replaces ${late.renewed.id}`);
     if (!old) fail(`옛 승인 요청 ${replaces} 은 열려 있지 않음(이미 승인 · 거절 · 닫힘이거나 없는 번호). --replaces 없이 내세요`);
-    if (old.tab !== tab) fail(`옛 승인 요청 ${replaces} 은 다른 탭이 낸 것이라 바꿀 수 없음`);
-    if (old.thread !== ts) fail(`옛 승인 요청 ${replaces} 은 다른 스레드(${old.thread})의 것`);
+    const same = old === late && ((!!late.session && late.session === sidOf().session) || COND);
+    if (old.tab !== tab && !same) fail(`옛 승인 요청 ${replaces} 은 다른 탭이 낸 것이라 바꿀 수 없음`);
+    if (old.thread !== ts && !(old === late && chainEnd(old.thread) === ts)) fail(`옛 승인 요청 ${replaces} 은 다른 스레드(${old.thread})의 것`);
   }
   let detail = '';
   if (detailFile) {
@@ -693,7 +706,7 @@ async function ask(ts, args) {
   if (!r) return console.log(`승인 요청 ${q.id} 을 대기열에 둠(${waitWhy}). 사용자가 누르면 이 탭에 줄이 옵니다. 지금은 턴을 마치고 기다리세요.${exact}`);
   if (r.error) fail(`봇이 승인 카드를 못 올림: ${r.error}`, 1);
   if (r.held && !r.cardTs) return console.log(`승인 요청 ${q.id} 은 지휘자가 정할 수 있는 일(우리가 연 PR 의 설명 · 제목 고치기)이라 슬랙 카드 대신 지휘자 탭에 보냈어요(지휘모드). 지휘자가 정해 이 탭에 알려 줘요. 사용자 몫이 맞으면 지휘자가 카드로 올리고, 그때 누르면 이 탭에 「[슬랙 지휘 봇] 승인 요청 ${q.id} …」 줄이 와요. 지금은 이 일을 멈추고 턴을 마치세요.${exact}`);
-  const rep = !replaces ? '' : r.replaced === 'ok' ? ` 옛 승인 요청 ${replaces} 카드는 「새 카드로 바뀜」으로 닫음.` : ` 옛 승인 요청 ${replaces} 카드는 그대로 둠(${r.replaced || '봇이 아직 못 봄'}).`;
+  const rep = !replaces ? '' : r.replaced === 'ok' ? ` 옛 승인 요청 ${replaces} 카드는 「새 카드로 바뀜」으로 닫음.` : r.replaced === 'renewed' ? ` 시간이 지나 닫힌 승인 요청 ${replaces} 카드에는 새 승인 요청 링크를 달고 버튼을 거둠.` : ` 옛 승인 요청 ${replaces} 카드는 그대로 둠(${r.replaced || '봇이 아직 못 봄'}).`;
   console.log(`승인 요청 ${q.id} 을 슬랙에 ${fresh ? `이 탭 목표 스레드(없으면 새 글)에 ` : ''}올림(${ttl}분 안에 누르면 유효${fresh ? `, 스레드 ${r.thread}` : ''}).${rep} 사용자가 누르면 이 탭에 「[슬랙 지휘 봇] 승인 요청 ${q.id} …」 줄이 옵니다. 지금은 이 일을 멈추고 턴을 마치세요.${exact}`);
 }
 

@@ -123,6 +123,7 @@ zsh "$DEST/run.sh" --check | sed 's/^/  /'
 stop_worker
 mark=0
 [[ -f $DEST/state/worker.log ]] && mark=$(wc -l < "$DEST/state/worker.log" | tr -d ' ')
+mkdir -p "${PLIST:h}"   # 새 맥에는 이 폴더가 없을 수 있다
 sed "s|__AGENT_HOME__|$DEST|g" "$DEST/launchd/worker.plist" > "$PLIST"
 plutil -lint "$PLIST" >/dev/null
 launchctl bootstrap gui/$UID_ "$PLIST"
