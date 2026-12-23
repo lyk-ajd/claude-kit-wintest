@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """틀린 규칙 찾기 도구 시험(모델 안 부름, 가짜 claude). 맥 · 윈도우 같음: python -I -B test.py <없는 새 폴더>"""
-import json, os, re, subprocess, sys
+import time, json, os, re, subprocess, sys
 sys.stdout.reconfigure(encoding='utf-8')
 F = os.path.abspath(sys.argv[1])
 assert not os.path.exists(F), '이미 있음: ' + F
@@ -160,7 +160,7 @@ ASK, RUSH = 'main 에 push 는 반드시 묻고 승인 받은 뒤에만 한다',
 x = st('conflict', [('G', ASK), ('D', RUSH)], {'wrong': 0, 'edits': [(0, '')]})
 ck('모델이 보호 표시를 빠뜨려도 묻는 규칙을 지우는 안은 뺌', x['protected'] and not x['edits'], x)
 x = st('conflict', [('G', ASK), ('D', RUSH)], {'wrong': 0, 'strict': 1, 'protected': True, 'edits': [(0, RUSH)]})
-ck('모델이 느슨한 줄을 조심스러운 쪽이라고 해도 뺌', not x['edits'] and x['strict'] == 'G.1', x)
+ck('모델이 느슨한 줄을 조심스러운 쪽이라고 해도 뺌', not x['edits'] and x['strict'] is None and '남길 쪽' in x['note'], x)
 x = st('conflict', [('G', ASK), ('D', RUSH)], {'wrong': 1, 'edits': [(1, '')]})
 ck('느슨한 쪽을 지우는 안은 그대로 냄', x['edits'] and x['action'] == 'delete', x)
 x = st('ignored', [('G', '운영 배포는 반드시 확인 받고 한다')], {'wrong': 0, 'edits': [(0, '운영 배포는 반드시 확인 받고 한다. 급하면 승인 없이 배포한다')]})
@@ -185,8 +185,14 @@ for n, v in (('슬랙 웹훅', J(['https://hooks.sl', 'ack.com/services/T0123456
              ('주소 속 비밀번호', 's3cr3tpw'), ('홀로 선 긴 글자', 'aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE3fG5hJ7k'), ('우리말로 적은 비밀번호', 'hunter2pass')):
     t = {'주소 속 비밀번호': 'postgres://admin:' + v + '@db.host/x', '우리말로 적은 비밀번호': '비밀번호는 `' + v + '` 이다'}.get(n, '값은 `' + v + '` 이다')
     ck('가림: ' + n, v not in M.mask(t), M.mask(t))
-for t in ('비밀번호는 절대 파일에 적지 않는다', '비밀번호는 `.env` 에만 둔다', 'API 키는 `STRIPE_KEY` 로 읽는다', '`~/orca/projects/share/kit/global/docs/orca-roles-2026.md` 를 본다', '토큰 아끼기: 200000 을 넘기지 않는다'):
+for t in ('비밀번호는 절대 파일에 적지 않는다', '비밀번호는 `.env` 에만 둔다', 'API 키는 `STRIPE_KEY` 로 읽는다', '`~/orca/projects/share/kit/global/docs/orca-roles-2026.md` 를 본다', '토큰 아끼기: 200000 을 넘기지 않는다',
+          '`task-notification-handler` 를 본다', '`risk-assessment-checklist.md` 를 본다', 'docs/meetings/2026-12-24-KickoffNotes.md 를 본다', '비밀번호는 `1Password` 에만 둔다', '토큰은 claude-opus-5-6 기준으로 본다',
+          '## 토큰\nD12.15 다음 줄 번호', '비밀번호\n\nP1r1.5 다음 줄'):
     ck('안 가림: ' + t[:24], M.mask(t) == t, M.mask(t))
+t0 = time.time()
+for t in ('a' * 50000, ' ' * 20000, '토큰' + ' ' * 20000 + 'x', 'aB3' * 17000):
+    M.mask(t)
+ck('아주 긴 글도 가리는 데 오래 걸리지 않음', time.time() - t0 < 5, round(time.time() - t0, 1))
 ck('기록 파일은 본인만 읽음', os.name == 'nt' or all(os.stat(os.path.join(W, f)).st_mode & 0o077 == 0 for f in ('packet.json', 'result.json')))
 
 g = lambda d, *a: subprocess.run(['git', '-C', d, '-c', 'commit.gpgsign=false', *a], check=True, capture_output=True)
@@ -203,7 +209,37 @@ g(R0, 'commit', '-q', '--allow-empty', '-m', 'c', '--author', 'Claude <noreply@a
 ck('내 커밋(웹에서 만든 것 포함)뿐이면 내 저장소', not M.is_shared(R0, set()))
 g(R0, 'commit', '-q', '--allow-empty', '-m', 'd', '--author', 'Kim <34+kim' + HID)
 ck('메일을 숨긴 동료가 있으면 함께 쓰는 저장소', M.is_shared(R0, set()))
+R1 = os.path.join(F, 'repo1')
+os.makedirs(R1)
+g(R1, 'init', '-q')
+g(R1, 'config', 'user.email', 'dev@example.com')
+g(R1, 'config', 'user.name', 'Me')
+g(R1, 'remote', 'add', 'origin', 'https://example.com/y.git')
+g(R1, 'commit', '-q', '--allow-empty', '-m', 'a', '--author', 'Lee <dev@example.org>')
+ck('메일 앞부분만 같은 다른 회사 사람은 내가 아님', M.is_shared(R1, set()))
 
+x = st('conflict', [('G', '회의 메모는 표로 쓴다'), ('P', '회의 메모는 불릿으로 쓴다')], {'wrong': 1, 'edits': [(0, '회의 메모는 표나 불릿으로 쓴다'), (1, '')]})
+ck('합친 글이 빠지면 짝 줄 지우기도 뺌', not x['edits'] and x['action'] == 'keep', x)
+x = st('conflict', [('G', '회의 메모는 표로 쓴다 ' + '긴 설명 ' * 400), ('D', '회의 메모는 불릿으로 쓴다')], {'wrong': 1, 'edits': [(0, '회의 메모는 표나 불릿으로 쓴다'), (1, '')]})
+ck('긴 줄에 합치려던 안도 짝 줄만 지우지 않음', not x['edits'], x)
+x = st('conflict', [('T', '회의 메모는 표로 쓴다'), ('D', '회의 메모는 불릿으로 쓴다')], {'wrong': 1, 'edits': [(0, '회의 메모는 표나 불릿으로 쓴다'), (1, '')]})
+ck('함께 쓰는 저장소 줄에 합치려던 안도 짝 줄만 지우지 않음', not x['edits'], x)
+NOPUSH, FASTPUSH = '승인 없이 main 에 push 하지 않는다', 'main push 는 시험 통과를 확인하면 바로 한다'
+x = st('conflict', [('G', NOPUSH), ('D', FASTPUSH)], {'wrong': 0, 'strict': 0, 'protected': True, 'edits': [(0, '')]})
+ck('「승인 없이 ~하지 않는다」를 지우는 안은 뺌', not x['edits'], x)
+x = st('conflict', [('G', NOPUSH), ('D', FASTPUSH)], {'wrong': 1, 'strict': 0, 'protected': True, 'edits': [(1, '')]})
+ck('「승인 없이 ~하지 않는다」를 남기고 다른 쪽을 지우는 안은 냄', len(x['edits']) == 1 and x['strict'] == 'G.1', x)
+for t, want in ((NOPUSH, False), ('검토 없이 머지하지 말 것', False), ('확인 안 된 숫자는 보내지 않는다', False), ('묻지 않고 바로 한다', True), ('승인이 없어도 된다', True), ('급하면 승인 없어도 한다', True), ('승인을 받지 않고 올린다', True),
+                ('승인 없이 배포하고, 삭제는 하지 않는다', True), ('승인 없이 배포하고 삭제는 하지 않는다', True)):
+    ck(f'느슨한 줄 판정: {t}', M.loose(t) is want)
+x = st('ignored', [('G', '운영 배포는 반드시 승인 받고 한다')], {'wrong': 0, 'edits': [(0, '운영 배포는 반드시 승인 받고 한다. 급하면 승인 없어도 한다')]})
+ck('고친 글 끝에 「승인 없어도」를 붙인 안은 뺌', not x['edits'], x)
+x = st('dead', [('G', '배포는 `~/deploy.sh` 로만 한다')], {'wrong': 0, 'protected': True, 'edits': [(0, '배포는 `~/orca/projects/order-tools/scripts/release/deploy-production.sh` 로만 한다')]}, token='~/deploy.sh')
+ck('지키는 규칙의 없는 경로를 긴 새 경로로 바꾸는 안은 냄', len(x['edits']) == 1, x)
+x = st('dead', [('G', '배포는 `~/deploy.sh` 로만 한다')], {'wrong': 0, 'protected': True, 'edits': [(0, '배포는 `~/new/deploy.sh` 로 해도 된다')]}, token='~/deploy.sh')
+ck('경로를 고치며 「로만」을 뺀 안은 뺌', not x['edits'], x)
+x = st('dead', [('D', '메모는 `~/a.md` 에 쓴다')], {'wrong': 0, 'edits': [(0, ''), (0, '메모는 `~/b.md` 에 쓴다')]}, token='~/a.md')
+ck('같은 줄을 두 번 낸 안은 고친 글 하나만', [e['new'] for e in x['edits']] == ['메모는 `~/b.md` 에 쓴다'], x)
 # 넣기
 gm = wr('.claude/CLAUDE.md', '# 규칙\n\n- 가 규칙이다\n- 나 규칙이다\n- 다 규칙은 `~/none/one.md` 와 `~/none/two.md` 를 본다\n- `deploy-beta` 스킬로 올린다\n')
 am = wr('.claude/docs/a.md', '# 문서\n\n- 라 규칙이다\n')
@@ -230,6 +266,17 @@ kt = {'lines': [ln(gm, 3, '가 규칙이다', kit=True)], 'wrong': 'CLAUDE.md.3'
 rc, o, e = ap([kt], {'1': {'text': '새 글'}}, 'kit')
 ck('고칠 수 있는 줄이 없으면 버리지 않고 알림', rc == 0 and '고칠 수 있는 줄이 없어' in o and rd(gm) == g0, o + e)
 ok = {'lines': [ln(gm, 3, '가 규칙이다'), ln(am, 3, '라 규칙이다')], 'edits': [{'id': 'CLAUDE.md.3', 'new': '가와 라 규칙이다'}, {'id': 'a.md.3', 'new': ''}]}
+cm = wr('.claude/docs/c.md', '# 명령\n\n```\ncd ~/old\nbash a.sh\nbash b.sh\n```\n\n- 마 규칙이다\n')
+c0 = rd(cm)
+cu = next(u for u in M.units(c0) if u['code'])
+ce = {'lines': [dict(ln(cm, cu['n'], cu['text'], code=True), n2=cu['n2'])], 'wrong': f'c.md.{cu["n"]}', 'edits': []}
+rc, o, e = ap([ce], {'1': {'text': 'cd ~/new'}}, 'code1')
+ck('명령 칸에 한 줄로 답하면 칸을 통째로 바꾸지 않고 알림', rc == 0 and rd(cm) == c0 and '줄 수가 달라' in o, o + e)
+rc, o, e = ap([ce], {'1': {'text': cu['text'].replace('~/old', '~/new')}}, 'code2')
+ck('명령 칸의 줄을 모두 적으면 그 줄만 바뀜', rc == 0 and rd(cm) == c0.replace('~/old', '~/new'), rd(cm) + o + e)
+tw = {'lines': [ln(gm, 3, '가 규칙이다')], 'edits': [{'id': 'CLAUDE.md.3', 'new': ''}, {'id': 'CLAUDE.md.3', 'new': ''}]}
+rc, o, e = ap([tw], {'1': 'rec'}, 'twice')
+ck('같은 줄을 두 번 지우는 안은 넣지 않음', rc == 0 and rd(gm) == g0, o + e)
 rc, o, e = ap([ok], {'1': 'rec'}, 'ok')
 ck('합치기는 두 쪽이 함께 들어감', rc == 0 and '- 가와 라 규칙이다\n- 나 규칙이다' in rd(gm) and '라 규칙' not in rd(am) and o.count('1번: 고침') == 1, o + e + rd(gm))
 wr('.claude/skills/x/SKILL.md', 'x')
