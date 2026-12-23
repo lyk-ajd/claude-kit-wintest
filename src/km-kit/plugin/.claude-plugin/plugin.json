@@ -1,0 +1,6 @@
+{
+  "name": "conductor-kit",
+  "version": "0.0.0",
+  "description": "Claude 활용 키트의 새 버전을 받아 알리고, 「키트 업데이트해 줘」 한 마디로 이 컴퓨터에 깔린 것을 올립니다.",
+  "author": { "name": "conductor-kit" }
+}

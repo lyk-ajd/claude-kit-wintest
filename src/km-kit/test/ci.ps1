@@ -27,6 +27,8 @@ $dst = $Root -replace '\\', '/'
 if (-not (Test-Path (Join-Path $Root 'conductor-kit\MANIFEST.sha256'))) { Write-Output '실패 | 꾸러미 풀기'; exit 1 }
 $py = (Get-Command python -ErrorAction Stop).Source
 & $py --version
+# 업데이트 플러그인 시험은 진짜 claude CLI 의 plugin 명령을 쓴다(로그인 · 모델 없이 됨)
+if (-not (Get-Command claude -ErrorAction SilentlyContinue)) { npm install -g '@anthropic-ai/claude-code' 2>&1 | Select-Object -Last 1 | ForEach-Object { Write-Output ('claude 받기: ' + $_) } }
 & $py (Join-Path $Here 'win-kit-check.py') (Join-Path $Root 'conductor-kit') $OutDir
 $r = Join-Path $OutDir 'result.txt'
 if (-not (Test-Path $r)) { Write-Output '실패 | 결과 파일 없음'; exit 1 }

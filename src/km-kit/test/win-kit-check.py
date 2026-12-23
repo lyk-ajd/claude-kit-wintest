@@ -343,6 +343,25 @@ p = os.path.join(K, 'conductor', '.claude', 'conductor', 'lib', 'test_duty_watch
 if os.path.isfile(p) and PY:
     rc, o, e = run([shutil.which(PY) or PY, '-B', '-I', p], timeout=300)
     selftest_out('test_duty_watch.py', rc, o, e)
+# 12-24 새 버전: 무거운 시험 줄 세우기 도구, 틀린 규칙 찾기 도구(가짜 claude), 업데이트 플러그인(격리한 설정 · 로컬 git 마켓, 진짜 claude CLI. 모델 안 부름)
+p = os.path.join(K, 'global', 'tools', 'heavy-line.py')
+if os.path.isfile(p) and PY:
+    rc, o, e = run([shutil.which(PY) or PY, '-B', '-I', p, '--selftest'], timeout=120)
+    selftest_out('heavy-line.py --selftest', rc, o, e)
+_here = os.path.dirname(os.path.abspath(__file__))
+p, _tool = os.path.join(_here, 'rules-audit', 'test.py'), os.path.join(K, 'global', 'rules-audit.py')
+if os.path.isfile(p) and os.path.isfile(_tool) and PY:
+    ENV['RULES_AUDIT_TOOL'] = _tool
+    rc, o, e = run([shutil.which(PY) or PY, '-B', '-I', p, os.path.join(F, 'ra-test')], timeout=300)
+    ENV.pop('RULES_AUDIT_TOOL')
+    selftest_out('rules-audit test.py', rc, o, e)
+p, _pack = os.path.join(_here, 'plugin', 'test.py'), os.path.join(_here, '..', 'setup-kit.tar.gz')
+if os.path.isfile(p) and os.path.isfile(_pack) and PY:
+    if shutil.which('claude'):
+        rc, o, e = run([shutil.which(PY) or PY, '-B', '-I', p, _pack, os.path.join(F, 'pl-test')], timeout=600)
+        selftest_out('plugin test.py', rc, o, e)
+    else:
+        check('4 훅 시험', 'plugin test.py', None, 'claude 명령이 없음')
 # 새벽 탭 정리 · Orca 알림 띄우기 · 메모리 돌보기(12-22 원본 667460b 옮김): 모두 가짜 Orca. ORCA_BIN 을 없는 자리로 줘 진짜 탭에 닿을 길을 막는다
 _orca_bin = ENV.get('ORCA_BIN')
 ENV['ORCA_BIN'] = os.path.join(F, 'no-orca')
