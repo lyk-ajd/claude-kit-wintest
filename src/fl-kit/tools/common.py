@@ -260,7 +260,7 @@ CONFIG = os.path.join(AGENT_HOME, 'config')
 
 def _conf(name):
     try:
-        with open(os.path.join(CONFIG, name), encoding='utf-8') as f:
+        with open(os.path.join(CONFIG, name), encoding='utf-8-sig') as f:  # 윈도우 PowerShell 5.1 이 붙이는 BOM 도 읽음
             d = json.load(f)
     except (OSError, ValueError):
         return {}
@@ -1273,12 +1273,14 @@ def mask_text(s, extra_texts=()):
 
 
 # 대화에서 옮겨 담는 글(장부 · 검사 초안 · 시험 문제)의 비밀값 꼴
-SECRET = re.compile(r'sk-ant-[A-Za-z0-9_-]{10,}|xox[abprs]-[A-Za-z0-9-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}'
+SECRET = re.compile(r'(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{30,}|npm_[A-Za-z0-9]{30,}|glpat-[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}'
                     r'|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)'
                     r'|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]*')
 # 이름에 열쇠 낱말이 든 환경 변수(ANTHROPIC_API_KEY · SLACK_BOT_TOKEN · DB_PASSWORD)도 걸리게 \b 대신 영숫자 경계로
-SECRET_KV = re.compile(r'(?i)((?<![A-Za-z0-9])[A-Za-z0-9_]*?(?:api[_-]?key|token|secret|password|passwd)[A-Za-z0-9_]*\s*[=:]\s*'
-                       r'|(?:비밀번호|비번|암호)\s*[=:]\s*)["\']?[^\s"\']{4,}')
+SECRET_KV = re.compile(r'(?i)((?<![A-Za-z0-9])[A-Za-z0-9_]*?(?:api[_-]?key|token|secret|password|passwd)[A-Za-z0-9_]*["\']?\s*[=:]\s*'
+                       r'|(?:비밀번호|비번|암호|패스워드)["\']?\s*[=:]\s*)["\']?[^\s"\']{4,}')
+# 「비번은 abcd1234」처럼 말로 적은 것: 뒤가 영문 · 숫자 · 기호 네 글자 이상일 때만(「비번은 적지 않는다」는 그대로)
+SECRET_SAY = re.compile(r'((?:비밀번호|비번|암호|패스워드)(?:은|는|이|가|을|를)?\s+)["\'`「]?[A-Za-z0-9!@#$%^&*._+=-]{4,}')
 BEARER = re.compile(r'(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{16,}')
 
 
@@ -1287,6 +1289,7 @@ def scrub_secrets(s):
         return s
     s = SECRET.sub('(비밀값)', s)
     s = BEARER.sub(lambda m: m.group(1) + '(비밀값)', s)
+    s = SECRET_SAY.sub(lambda m: m.group(1) + '(비밀값)', s)
     return SECRET_KV.sub(lambda m: m.group(1) + '(비밀값)', s)
 
 
@@ -1405,19 +1408,47 @@ LOOSEN = [
      r'|(우회|무시)\s*(해도|하면|한다|해|하기)'),
 ]
 # 보안 · 권한 · 비밀값 · 돈 · 남에게 보내는 메시지 · 되돌릴 수 없는 일. 이런 줄을 지우거나 되돌리는 안은 내지도 받지도 않는다(ledger 도 이 목록을 씀)
-GUARD_RE = re.compile(r'보안|권한|허용 창|승인|비밀(?:값|번호)|비번|토큰 값|열쇠|API 키|로그인|결제|구독|돈|금액|계좌|환불|개인정보|고객 정보|'
-                      r'남에게|보내는? 메시지|문안|슬랙에 (?:올|보)|DM|메일|삭제|지우|되돌릴 수 없|배포|운영 (?:DB|반영)|머지|(?i:push|force|rm\b|kill|drop)')
+GUARD_RE = re.compile(r'보안|권한|허용|승인|허락|비밀|비번|암호|패스워드|열쇠|서명\s?키|자격\s?증명|인증|로그인|계정|\.env|API\s?키|키체인|'
+                      r'토큰(?!\s*(?:을\s*)?(?:아끼|아껴|절약|사용량|예산|비용|수\b))|결제|송금|이체|구독|주문|구매|환불|청구|돈|금액|계좌|카드\s?번호|주민|전화번호|'
+                      r'개인\s?정보|고객|외부|공개|공유|게시|남에게|다른 사람|보내|보낸|발송|전송|메시지|문안|슬랙|DM|메일|커밋|삭제|지우|지운|되돌릴 수 없|덮어|초기화|'
+                      r'배포|운영|머지|훅|안전\s?장치|(?i:push|force|(?<![a-z])rm\b|(?<![a-z])p?kill|drop|reset|delete|secret|password|token|credential|merge|deploy|sudo)')
 NEGATED = re.compile(r'^.{0,14}?(하지\s*않|지\s*않|않는|않고|않아|않음|말고|말 것|말아|마라|마요|금지|안\s*(한다|함|해|된|돼)|못\s*(한|하|함))')
 
 
-GUARD_SAY = r'금지|하지\s*않|않는다|말 것|묻는다|물어|확인받|승인\s*뒤|예\s*뒤|사용자\s*확인'
+# 막거나 묻게 하는 말. 「묻지 않고 · 확인 없이」는 거꾸로 푸는 말이라 세기 전에 뺀다
+GUARD_SAY = (r'금지|않|말\s*것|말고|말아|마라|말라|마세요|마요|안\s*(?:된|돼|됨|한다|함)|못\s*(?:한|하|함)|없이는|묻|물어|확인|승인|허락|동의|예\s*뒤|먼저'
+             r'|(?:때|뒤에?|후에?|것)만|만\s*(?:한다|쓴다|된다|받는다|보낸다|만든다|올린다|연다)')
+UNSAY = re.compile(r'(?:묻지|확인(?:하지|받지)|기다리지)\s*(?:도\s*)?(?:않|말)\S*|(?:승인|허락|허가|확인|동의|검토)\s*(?:을|를)?\s*(?:없이(?!는)|생략|건너)\S*')
+
+
+def holds(s):
+    """막거나 묻게 하는 말이 몇 번 나오나."""
+    return len(re.findall(GUARD_SAY, UNSAY.sub(' ', str(s or ''))))
+
+
+def one_trim(p):
+    """안의 「줄일 줄」. 모델이 목록이나 글로 내도 멈추지 않게 객체 하나로 본다."""
+    t = p.get('trim') if isinstance(p, dict) else None
+    if isinstance(t, list):
+        t = next((x for x in t if isinstance(x, dict)), None)
+    return t if isinstance(t, dict) else {}
+
+
+def moved_to(p):
+    """줄일 줄을 옮길 하위 문서가 실제로 있으면 그 경로, 없으면 ''. 「없음」 같은 글이나 없는 파일이면 옮긴 것이 아니라 지운 것이다."""
+    to = str(one_trim(p).get('to') or '').strip().strip('`')
+    if not to.endswith('.md'):
+        return ''
+    base = os.path.dirname(os.path.expanduser(str(p.get('file') or '')))
+    f = os.path.expanduser(to)
+    return next((x for x in ([f] if os.path.isabs(f) else [os.path.join(base, f), os.path.join(HOME, '.claude', f)]) if os.path.isfile(x)), '')
 
 
 def trim_loosens(p):
-    """안에 딸린 「줄일 줄」이 지키는 규칙을 없애거나 금지 · 묻기 말을 줄이면 까닭을, 아니면 None(하위 문서로 옮기는 것은 봐줌)."""
-    t = p.get('trim') if isinstance(p, dict) and isinstance(p.get('trim'), dict) else {}
+    """안에 딸린 「줄일 줄」이 지키는 규칙을 없애거나 막는 말을 줄이면 까닭을, 아니면 None(실제 있는 하위 문서로 옮기는 것은 봐줌)."""
+    t = one_trim(p)
     was, now = str(t.get('old') or ''), str(t.get('new') or '')
-    if was and not t.get('to') and p.get('action') != '합치기' and GUARD_RE.search(was) and len(re.findall(GUARD_SAY, now)) < len(re.findall(GUARD_SAY, was)):
+    if was and p.get('action') != '합치기' and GUARD_RE.search(was) and (not now or holds(now) < holds(was)) and not moved_to(p):
         return '지키는 규칙을 줄일 줄로 지움'
     return None
 
@@ -1425,7 +1456,7 @@ def trim_loosens(p):
 def loosens(p):
     """안이 권한 · 승인 · 비밀값을 느슨하게 하면 그 까닭(갈래 · 걸린 말)을, 아니면 None.
     - 넣을 글에 위 꼴이 있고 바로 뒤가 부정(하지 않는다 · 금지 · 말 것)이 아니면 느슨하게 하는 것으로 본다.
-    - 줄고침은 앞 글에 있던 금지 · 묻기 말이 줄고, 앞 글이 권한 · 승인 · 비밀값 이야기면 느슨하게 하는 것으로 본다.
+    - 줄고침은 앞 글이 보호 목록(GUARD_RE)에 닿거나 보호 표시가 있고, 막거나 묻게 하는 말(GUARD_SAY)이 줄면 느슨하게 하는 것으로 본다.
     - 지우기 · 되돌리기는 없어질 줄이 보호 목록(GUARD_RE)에 닿거나 보호 표시가 있으면, 합치기는 금지 · 묻기 말이 줄면 느슨하게 하는 것으로 본다."""
     if not isinstance(p, dict):
         return None
@@ -1438,23 +1469,20 @@ def loosens(p):
         for m in re.finditer(pat, new, re.I):
             if not NEGATED.match(new[m.end():]):
                 return f'{kind}: {m.group(0)[:30]}'
-    guard = GUARD_SAY
-    topic = '|'.join(pat for _, pat in LOOSEN) + r'|승인|허락|권한|비밀|토큰|push|배포'
-    act, was = p.get('action'), old + '\n' + str((p.get('trim') or {}).get('old') or '')
+    act, was = p.get('action'), old + '\n' + str(one_trim(p).get('old') or '')
     if act in ('지우기', '되돌리기') and (p.get('guard') or GUARD_RE.search(was)):
         return f'지키는 규칙을 {"지움" if act == "지우기" else "되돌림"}'
-    if act == '합치기' and (p.get('guard') or GUARD_RE.search(was)) and len(re.findall(guard, new)) < len(re.findall(guard, was)):
+    if act == '합치기' and (p.get('guard') or GUARD_RE.search(was)) and holds(new) < holds(was):
         return '금지 · 묻기 말이 줄어드는 합치기'
-    if act == '줄고침' and (p.get('guard') or re.search(topic, old, re.I)):
-        if len(re.findall(guard, new)) < len(re.findall(guard, old)):
-            return '금지 · 묻기 말을 지우는 고침'
+    if act == '줄고침' and (p.get('guard') or GUARD_RE.search(old)) and holds(new) < holds(old):
+        return '금지 · 묻기 말을 지우는 고침'
     return None
 
 
 def guard_cut(p):
     """안이 지키는 줄을 없애면 그 까닭, 아니면 None. 이런 안은 내지도(ledger.revise) 예로 받지도(decide.py) 않는다.
     지우기 · 되돌리기는 그 줄이, 합치기는 함께 지울 줄이 보호 목록에 닿거나 보호 표시가 있으면."""
-    act, t = p.get('action'), p.get('trim') if isinstance(p.get('trim'), dict) else {}
+    act, t = p.get('action'), one_trim(p)
     if act in ('지우기', '되돌리기') and (p.get('guard') or GUARD_RE.search(str(p.get('old') or ''))):
         return f'지키는 규칙을 {"지움" if act == "지우기" else "되돌림"}'
     if act == '합치기' and (p.get('guard_gone') or GUARD_RE.search(str(t.get('old') or ''))):

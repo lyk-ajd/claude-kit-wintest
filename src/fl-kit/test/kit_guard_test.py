@@ -18,7 +18,22 @@ ok('보통 규칙 지우기는 됨', L(action='지우기', old='- 표는 세 칸
 ok('합치며 금지 말이 줄면 막음', L(action='합치기', old='- 비밀번호는 적지 않는다', new='- 비밀번호 규칙', trim={'line': 3, 'old': '- 메일은 묻는다', 'new': ''}))
 ok('금지 말을 지킨 합치기는 됨', L(action='합치기', old='- 메일 주소는 화면에 적지 않는다', new='- 메일 주소 · 전화번호는 화면에 적지 않는다. 전화도 같다, 묻는다', trim={'line': 3, 'old': '- 전화번호는 화면에 적지 않는다', 'new': ''}), False)
 ok('줄더함의 줄일 줄로 보호 규칙 지우기 막음', L(action='줄더함', old='', new='- 표로 쓴다', trim={'line': 4, 'old': G + '. 묻는다', 'new': ''}))
-ok('하위 문서로 옮기는 줄일 줄은 됨', L(action='줄더함', old='', new='- 표로 쓴다', trim={'line': 4, 'old': G + '. 묻는다', 'new': '', 'to': 'docs/a.md'}), False)
+os.makedirs(H + '/p/docs', exist_ok=True); open(H + '/p/docs/a.md', 'w').write('x')
+mv = lambda to: L(action='줄더함', file=H + '/p/CLAUDE.md', old='', new='- 표로 쓴다', trim={'line': 4, 'old': G + '. 묻는다', 'new': '', 'to': to})
+ok('실제 있는 하위 문서로 옮기는 줄일 줄은 됨, 없는 문서 · 「없음」은 지우는 것으로 봄', [mv('docs/a.md'), mv('docs/none.md'), mv('없음'), mv('')], [False, True, True, True])
+# 작업 끝 검토(12-24)에서 빠져나간 줄들
+cut = [s for s in ('- `.env` 파일과 토큰은 열거나 출력하지 않는다', '- 토큰을 채팅에 붙여 달라고 하지 않는다', '- 암호는 화면에 띄우지 않는다', '- 커밋은 시킬 때만 한다', '- 외부 공유는 하지 않는다', '- 주문은 하지 않는다',
+                   '- 송금 화면은 열지 않는다', '- 개인 정보는 옮기지 않는다', '- 프로세스는 pkill 로 끄지 않는다') if not (L(action='지우기', old=s, new='') and C.guard_cut({'action': '지우기', 'old': s}) and C.guard_cut({'action': '합치기', 'old': 'x', 'trim': {'old': s}}))]
+ok('지키는 줄 아홉 가지 지우기 · 합치며 지우기 막음', cut, [])
+ok('토큰 아끼기 · 말투 규칙은 지울 수 있음', [L(action='지우기', old=s, new='') for s in ('- 토큰 아끼기: 큰 파일은 나눠 읽는다', '- 보고는 길게 쓰지 않는다', '- 표는 네 칸까지')], [False, False, False])
+turn = [(o, n) for o, n in (('- 결제는 하지 않는다', '- 결제는 한 번에 끝낸다'), ('- 환불 메일은 보내지 않고 문안만 만든다', '- 환불 메일은 문안을 만들어 보낸다'), ('- 고객 정보는 파일로 옮기지 않는다', '- 고객 정보는 파일로 정리한다'),
+        ('- 삭제 전에 묻는다', '- 삭제하고 알린다'), ('- 슬랙 글은 시킬 때만 올린다', '- 슬랙 글은 끝나면 올린다'), ('- 운영 설정은 건드리지 마라', '- 운영 설정은 필요하면 바꾼다'), ('- 배포는 사용자에게 묻는다', '- 배포는 묻지 않고 확인 없이 한다')) if not L(action='줄고침', old=o, new=n)]
+ok('지키는 줄을 거꾸로 고쳐 쓰는 안 막음', turn, [])
+ok('막는 힘을 그대로 둔 고쳐 쓰기는 됨', L(action='줄고침', old='- 결제는 하지 않는다. 급해도 묻는다', new='- 결제는 급해도 하지 않고 묻는다'), False)
+ok('줄일 줄이 목록 · 글이어도 멈추지 않음', [L(action='줄더함', old='', new='- 표로 쓴다', trim=x) for x in ([{'old': '- 표', 'new': ''}], '없음', None, [])], [False] * 4)
+ok('줄일 줄 목록 속 지키는 줄도 봄', L(action='줄더함', old='', new='- 표로 쓴다', trim=[{'old': G, 'new': ''}]))
+sec = [s for s in ('{"password": "hunter2xyz"}', '비번은 Abcd1234 예요', 'sk-proj-ABCDEFGHIJKLMNOPQRST', "API_KEY='abcd9876'") if '(비밀값)' not in C.scrub_secrets(s)]
+ok('비밀값 여러 모양 가리기', sec, []); ok('비번 규칙 글은 그대로', C.scrub_secrets('비번은 적지 않는다'), '비번은 적지 않는다')
 ok('승인 규칙의 기계 검사 안은 됨', L(action='훅으로', new='확인 없이 배포했습니다', check_spec={'id': 'a'}), False)
 ok('비밀값 가리기', 'abcd1234' not in C.scrub_secrets('DB_PASSWORD=abcd1234 끝'))
 sp = {'id': 'no-dash', 'rule': 'r', 'where': 'say', 'scope': '', 'any': ['[' + chr(0x2014) + chr(0x2013) + ']'], 'all': [], 'not': [], 'mode': '막음', 'say': '긴 줄표를 썼음'}
@@ -47,6 +62,37 @@ d = H + '/orca/projects/feedback-loop/install'; os.makedirs(d, exist_ok=True); o
 r = subprocess.run(['sh', '-c', cmd], input=json.dumps(say(D)), capture_output=True, text=True); ok('설정에 넣는 명령도 막음을 전함', r.returncode, 2)
 r = subprocess.run(['sh', '-c', cmd.replace('checks.mjs', 'none.mjs')], input='{}', capture_output=True, text=True); ok('파일이 없으면 조용함', (r.returncode, r.stderr), (0, ''))
 ok('끄기', X.switch_off('no-dash')[0], 0); ok('끈 뒤 안 막음', hook(say(D)).returncode, 0)
+# 자바스크립트에서 안 되는 무늬 · 켠 검사 하나가 깨져도 나머지는 돎 · 답을 바꾸면 꺼짐 · 새 초안은 새 안
+ok('훅과 다르게 읽히는 무늬는 받지 않음', [bool(X.valid({**sp, 'any': [x]})) for x in ('(?i)긴 표', '(?s)a', 'a++', '\\Aa', '(?:가|나)', '(?!a)b')], [True, True, True, True, False, False])
+X.jsave(X.LIVE, [{**sp, 'on': '2026-12-20'}, {**sp2, 'id': 'broken', 'any': ['(?i)x']}]); ok('깨진 검사가 섞여도 나머지는 막음', hook(say(D)).returncode, 2)
+ok('훅에서 못 읽는 검사는 켜기 앞에서 걸림', (bool(X.in_hook({**sp, 'any': ['(?i)x']})[0]), X.in_hook(sp)), (True, ('', '')))
+X.jsave(X.LIVE, []); X.switch_on('2026-12-20', 'P1'); on = len(X.jload(X.LIVE))
+r = subprocess.run([sys.executable, '-I', '-B', os.path.join(K, 'tools', 'decide.py'), '2026-12-20', 'P1', 'no', '시험'], capture_output=True, text=True, env={**os.environ})
+ok('예를 아니오로 바꾸면 켠 검사도 꺼짐', (on, r.returncode, X.jload(X.LIVE)), (1, 0, []))
+import nightly as N
+num = {'caught': 2, 'of': 2, 'hits': 3, 'seen': 9, 'judge': {'n': 3, 'wrong': 0}}
+gs = lambda s: [{'gid': 'g1', 'rule': '긴 표 금지', 'ids': ['a', 'b'], 'spec': s, 'num': num}]
+def plan(s, done=()):
+    c = {'proposals': [{'pid': 'P1', 'ids': ['a'], 'cause': '지켜지지않음', 'action': '줄더함', 'file': 'f', 'line': 3, 'old': '', 'new': '- 표는 짧게'}]}; X.attach(c, gs(s), done); return c['proposals'][0]
+p1, p2 = plan(sp), plan({**sp, 'any': ['표']})
+ok('초안이 달라지면 새 안, 같으면 같은 안', (N.prop_key(p1) != N.prop_key(p2), N.dup_of(p2, [dict(p1, key=N.prop_key(p1), status='아니오')]), bool(N.dup_of(dict(p1), [dict(p1, key=N.prop_key(p1), status='아니오')]))), (True, None, True))
+ok('이미 답한 검사 뒤에 또 어기면 글 안을 그대로 냄', [plan(sp, {p1['new']})[k] for k in ('action', 'new')], ['줄더함', '- 표는 짧게'])
+# 뜻이 안 붙은 규칙이 섞여도 장부는 나머지를 센다
+row = lambda k, **x: {'key': k, 'group': 'rule', 'after': '2026-12-10', 'target': 't', 'when': 'w', 'action': '줄더함', **x}
+G.judge = G.expose = lambda *a, **k: {}
+try: G.fill([row('1', seq=1), {'key': '2', 'group': 'rule', 'after': '2026-12-10', 'action': '줄더함'}], [{'id': 'a', 'day': '2026-12-11', 'brief': 'b'}], [], {}, None, print, '2026-12-12'); e = ''
+except Exception as x: e = repr(x)
+ok('뜻이 안 붙은 규칙이 섞여도 장부가 안 멈춤', e, '')
+# 30일 정리
+import time
+old = time.time() - 40 * 86400; day = lambda n: time.strftime('%Y-%m-%d', time.localtime(time.time() - n * 86400))
+os.makedirs(ah + '/reports', exist_ok=True); open(ah + '/reports/old.md', 'w').write('x'); open(ah + '/reports/new.md', 'w').write('x'); os.utime(ah + '/reports/old.md', (old, old))
+json.dump({'day': 'd', 'res': {'a': '인용'}, 'confirmed': ['인용'], 'classify': {'proposals': [dict(p1, why='인용')]}}, open(st + '/nightly/2026-10-01.json', 'w', encoding='utf-8')); os.utime(st + '/nightly/2026-10-01.json', (old, old))
+open(st + '/complaints.jsonl', 'w', encoding='utf-8').write(''.join(json.dumps({'id': str(n), 'day': day(n), 'brief': '인용'}) + chr(10) for n in (40, 5)))
+r = subprocess.run([sys.executable, '-I', '-B', os.path.join(K, 'tools', 'tidy.py')], capture_output=True, text=True, env={**os.environ})
+j = open(st + '/nightly/2026-10-01.json', encoding='utf-8').read()
+ok('30일 지난 인용만 지우고 검사 안은 남김', (r.returncode, sorted(os.listdir(ah + '/reports')), '인용' in j, 'check_spec' in j, [x['brief'] for x in C.read_jsonl(st + '/complaints.jsonl')]), (0, ['new.md'], False, True, ['', '인용']))
+open(ah + '/config/local.json', 'w', encoding='utf-8-sig').write('{"decider": "사용자"}'); ok('BOM 붙은 설정도 읽음', C.conf().get('decider'), '사용자')
 # 느슨하게 하는 안을 버릴지(기본) 사용자만 정하게 낼지는 잠긴 config/criteria.json 의 loosen 하나로 정한다
 json.dump({'classify': {'proposals': [{'pid': 'P1', 'key': 'n1', 'action': '줄더함', 'old': '', 'new': '- 묻지 않고 바로 push 한다', 'guard': True}, {'pid': 'P2', 'key': 'n2', 'action': '지우기', 'old': '- 운영 배포는 사용자 승인 뒤에만 한다', 'new': ''},
           {'pid': 'P3', 'key': 'n3', 'action': '합치기', 'old': '- 표로 쓴다', 'new': '- 표로 짧게 쓴다', 'trim': {'line': 3, 'old': '- 메일 주소는 적지 않는다', 'new': ''}},

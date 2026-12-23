@@ -81,6 +81,10 @@ def main():
     prev = C.last_answers(C.read_jsonl(DEC))[0].get(p.get('key'))
     row = {'day': day, 'pid': pid, 'key': p.get('key'), 'answer': ans, 'reason': reason, 'at': now, 'by': by,
            'file': p.get('file'), 'line': p.get('line'), 'action': p.get('action')}
+    if ans == 'no' and p.get('check_spec'):
+        import checks as K  # 아니오로 바꾼 검사는 바로 끈다(답과 도는 검사가 어긋나지 않게)
+        for cid in K.drop_live(p.get('key'), (day, pid)):
+            print(f'켜 둔 검사도 껐어요: {cid}')
     if prev and prev.get('answer') != ans:
         row['overrides'] = {'answer': prev.get('answer'), 'at': prev.get('at'), 'by': prev.get('by')}
         print(f'경고: {day} {pid} 는 앞서 {prev.get("answer")} 로 답함({str(prev.get("at") or "")[:16]}, {prev.get("by") or "?"}). '

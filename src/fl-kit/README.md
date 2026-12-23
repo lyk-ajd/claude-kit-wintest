@@ -63,7 +63,7 @@ python3 -I tools/export.py                             규칙과 효과를 남�
 | `decisions.jsonl` | 모든 답 기록. `by` 칸에 누가 정했는지(기본 지휘자, `--by 사용자`) |
 | `memory-seen.txt` | 이미 검토한 처리 표시 없는 지침 기억의 내용 열쇠(하룻밤 12개씩, 최근 것부터) |
 | `memory-retry.txt` | 안이 규칙 파일 밖을 가리켜 버려진 기억(다음 밤 한 번 더 보고, 또 버려지면 본 것으로) |
-| `nightly/<날짜>.json` | 기계용 결과(확정 정정 · 원인 · 안). 30일 뒤 `run.sh` 가 인용 든 칸을 빼고 안만 남김(오래된 거절 안을 다시 정할 때 `decide.py` 가 읽음, `reports/` 는 지움) |
+| `nightly/<날짜>.json` | 기계용 결과(확정 정정 · 원인 · 안). 30일 뒤 `tools/tidy.py`(밤 실행 끝, 맥 · 윈도우 같음)가 인용 든 칸을 빼고 안만 남김(오래된 거절 안을 다시 정할 때 `decide.py` 가 읽음, `reports/` 는 지움) |
 | `board-line.txt` | 알림판에 올릴 한 줄(위험 줄만, 위험 없는 밤은 빈 줄). 저녁 일괄이 실패하거나 지휘자 탭에 못 보내면 `run.sh` 가 `[알림판] 위험` 줄로 덮어씀 |
 | `ask-line.txt` | 지휘자 탭에 보낼 `[결정 요청]` 한 줄(안이 없으면 빈 줄). 지휘자 탭은 `~/.claude/conductor-project` 첫 줄의 폴더에서 연 Claude 탭 |
 | `board-pending.txt` | 알림 탭(이름이 "알림" 으로 끝나는 Orca 탭)으로 못 보낸 줄(탭 없음 · 창 열림 · 치다 만 글, 두 주치까지). 맥 알림을 띄우고 다음 밤에 먼저 보냄. 알림 탭을 안 만들었으면 지휘자가 하루 첫 대화에서 `board-line.txt` 를 봄. 지휘자 탭 몫은 `board-pending-지휘자.txt`. Orca 없는 PC 는 다시 보내지 않고, 첫 줄(`#`)에 비우는 명령을 적음: 아침 지휘자가 사람에게 알린 뒤 `python3 -I ~/Agents/feedback-loop/tools/board-send.py --done`(지휘자 탭 몫도 같이 비움) |
@@ -74,7 +74,7 @@ python3 -I tools/export.py                             규칙과 효과를 남�
 | `board-send.log` | 보낸 줄 · 못 보낸 이유 |
 | `redo.json` · `redo-gaveup.jsonl` | 끝까지 못 돈 날짜와 시도 수(`{"날짜": {"tries", "why", "first", "at"}}`, 모델을 부르기 전에 적어 실행이 꺼져도 남음) · 세 번 돌려도 못 끝내 그만둔 날짜(다음 실행 알림판 위험 줄로 한 번 알리고 지움) |
 | `ledger.jsonl` | 규칙 효과 장부. 한 줄에 규칙 하나: 번호 · 반영 날짜 · 파일 · 지금 자리(줄 번호가 아니라 글로 찾음) · 막으려던 지적 · 쓰일 상황 · 보호 표시 · 앞뒤 숫자(`stat`) · 판정. 아니오로 정한 안은 `group: control`(규칙을 안 넣었을 때와 견줄 것) |
-| `complaints.jsonl` · `exposure.jsonl` | 확정된 지적마다 같은 지적인 규칙 번호 · 본 메시지마다 쓰일 상황이던 규칙 번호. `u` 는 몇 번 규칙까지 봤는지 |
+| `complaints.jsonl` · `exposure.jsonl` | 확정된 지적마다 같은 지적인 규칙 번호 · 본 메시지마다 쓰일 상황이던 규칙 번호. `u` 는 몇 번 규칙까지 봤는지. 지적의 짧은 인용은 30일 뒤 비움 |
 | `checks/groups.json` · `checks/checks.json` · `checks/live.json` | 안 지킨 규칙 묶음 · 검사 초안과 숫자 · 사용자가 예라고 해 켠 검사(훅은 이 파일만 읽음) |
 | `exam/` | 자기 고치기 시험 문제: `dev.jsonl`(볼 때) · `test.jsonl`(채점만, 잠금) · `rules.txt` · `margin.json`(통과 폭, 잠금). 대화 원문이 들어 이 컴퓨터에만 |
 | `prompts/<이름>/vN.md` · `prompts/active.json` | 스스로 고친 지시문 버전과 켜진 버전. 바탕은 설치 폴더의 `prompts/` |

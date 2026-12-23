@@ -20,15 +20,20 @@ const FILE = process.env.FEEDBACK_LOOP_CHECKS || join(homedir(), 'Agents', 'feed
 
 export function load(file = FILE) {
   try {
-    return JSON.parse(readFileSync(file, 'utf8')).map((s) => ({
-      ...s,
-      _scope: s.scope ? new RegExp(s.scope) : null,
-      _any: (s.any || []).map((p) => new RegExp(p)),
-      _all: (s.all || []).map((p) => new RegExp(p)),
-      _not: (s.not || []).map((p) => new RegExp(p)),
-    }))
+    // 못 읽는 검사 하나 때문에 나머지까지 꺼지지 않게 검사마다 따로
+    return JSON.parse(readFileSync(file, 'utf8')).flatMap((s) => { try { return [ready(s)] } catch { return [] } })
   } catch {
     return []
+  }
+}
+
+export function ready(s) {
+  return {
+    ...s,
+    _scope: s.scope ? new RegExp(s.scope) : null,
+    _any: (s.any || []).map((p) => new RegExp(p)),
+    _all: (s.all || []).map((p) => new RegExp(p)),
+    _not: (s.not || []).map((p) => new RegExp(p)),
   }
 }
 
@@ -58,7 +63,9 @@ export function run(h, specs = load()) {
 // 부른 파일이 이 파일인가: 폴더를 다른 곳으로 이어 둔(심볼릭 링크) 컴퓨터에서도 맞게 실제 경로로 견준다
 const real = (p) => { try { return realpathSync(p) } catch { return p } }
 if (process.argv[1] && real(fileURLToPath(import.meta.url)) === real(process.argv[1])) {
-  try {
+  if (process.argv[2] === '--check') { // checks.py --on 이 켜기 전에 부름: 이 검사를 읽을 수 있나
+    try { ready(JSON.parse(readFileSync(0, 'utf8'))) } catch (e) { process.stderr.write(String(e.message || e)); process.exitCode = 1 }
+  } else try {
     const h = JSON.parse(readFileSync(0, 'utf8'))
     const hits = run(h)
     const stop = hits.filter((c) => c.mode === '막음')

@@ -149,29 +149,8 @@ if ! (( ${@[(I)--dry]} || ${@[(I)--plan]} || ${@[(I)--date]} )); then
 fi
 night $(( $(date +%s) + DAY_SECS )) "그날" "$@"
 rc=$?
-# 보고서는 30일 뒤 지운다(대화 짧은 인용이 들어 있음). 밤 기록(nightly/*.json)은 지우지 않고 인용 든 칸(res · confirmed · classify 의 안 밖)만 뺀다.
-# 안(classify.proposals 의 번호 · 열쇠 · 파일 · 줄 · 바꿀 글)은 오래된 거절 안에 근거가 늘어 다시 정할 때 decide.py 와 이미 낸 안 거르기가 읽는다. 거절 보관 · 답 기록은 남긴다
-find "$AGENT_HOME/reports" -type f -mtime +30 -name '*.md' -delete 2>/dev/null
-python3 -I - "$ST/nightly" <<'PY' >> "$LOG" 2>&1
-import json, os, sys, time
-d, cut = sys.argv[1], time.time() - 30 * 86400
-for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
-    p = os.path.join(d, n)
-    if not n.endswith('.json') or os.path.getmtime(p) > cut:
-        continue
-    try:
-        j = json.load(open(p))
-    except Exception:
-        continue
-    if j.get('slim'):
-        continue
-    c = j.get('classify') or {}
-    keep = ('pid', 'key', 'cause', 'action', 'file', 'line', 'old', 'new', 'ids')  # 안의 why · 쓸모 판정 이유는 모델이 대화를 보고 쓴 글이라 뺀다
-    props = [{k: p.get(k) for k in keep if k in p} for p in c.get('proposals') or [] if isinstance(p, dict)]
-    j = {'day': j.get('day'), 'dry': j.get('dry'), 'slim': True, 'counts': j.get('counts'), 'classify': {'proposals': props}}
-    with open(p, 'w') as f:
-        json.dump(j, f, ensure_ascii=False, indent=1)
-PY
+# 대화 인용은 30일 뒤 지운다(보고서 지움 · 밤 기록과 지적 장부의 인용 칸 비움). 윈도우 run.ps1 도 같은 파일을 부름
+python3 -I "$AGENT_HOME/tools/tidy.py" >> "$LOG" 2>&1
 # Orca 없는 PC: 이 밤에 파일에만 남긴 줄을 쉬운 말 화면 알림 하나로(실행 한 번에 하나). Orca 있는 PC 는 남긴 줄이 없어 아무것도 안 함
 (( ${@[(I)--dry]} || ${@[(I)--plan]} )) || python3 -I "$AGENT_HOME/tools/board-send.py" --notify >> "$LOG" 2>&1
 exit $rc

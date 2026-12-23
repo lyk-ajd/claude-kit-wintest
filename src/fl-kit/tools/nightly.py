@@ -99,6 +99,7 @@ def load_redo():
 
 
 def save_redo(d):
+    os.makedirs(os.path.dirname(REDO), exist_ok=True)
     tmp = REDO + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(d, f, ensure_ascii=False, indent=1, sort_keys=True)
@@ -293,6 +294,9 @@ def _int(x):
         return None
 
 
+CHECK_NEW = re.compile(r'→ 검사 `[^`]+`\([^)]*초안 [0-9a-f]{6}\)')
+
+
 def dup_of(p, prior):
     """앞서 낸 안(prior) 가운데 p 와 같은 안이면 그 안. 같은 열쇠, 같은 줄을 고침, 같은 파일에서 바꿀 글이 닮음,
     줄더함끼리 자리가 가깝고 닮음 가운데 하나.
@@ -304,6 +308,10 @@ def dup_of(p, prior):
         if not _same_file(p.get('file'), q.get('file')):
             continue
         pn, qn, po = _norm(p.get('new')), _norm(q.get('new')), _norm(p.get('old'))
+        if CHECK_NEW.search(str(p.get('new') or '')) or CHECK_NEW.search(str(q.get('new') or '')):  # 검사 안은 초안까지 같을 때만 같은 안
+            if pn == qn:
+                return q
+            continue
         if p.get('action') in CUTS or q.get('action') in CUTS:  # 지우는 안은 같은 갈래로 같은 줄을 건드릴 때만 같은 안
             if p.get('action') == q.get('action') and po and po == _norm(q.get('old')):
                 return q
@@ -647,6 +655,8 @@ def mark_guard(cls, log):
         why = C.loosens(p)
         if not why and p.get('action') == '줄고침' and any(_same_file(r['file'], p.get('file')) and _norm(r['new']) == _norm(p.get('old')) for r in held):
             why = '장부의 보호 규칙 줄'
+        if not why and p.get('action') in ('줄고침', '합치기') and C.GUARD_RE.search(str(p.get('old') or '')) and C.holds(p.get('old')):
+            why = '막거나 묻게 하는 줄을 고침'
         if why:
             p['guard'], p['guard_why'] = True, why
 
@@ -1052,6 +1062,7 @@ def main():
             continue
         for k in ('check', 'check_spec', 'check_lines', 'guard', 'effect', 'parent'):  # 코드만 붙이는 칸: 모델 답에 있으면 버림
             p.pop(k, None)
+        p['trim'] = C.one_trim(p)  # 모델이 목록이나 글로 내도 뒤 단계가 멈추지 않게
         if C.trim_loosens(p):
             log(f'줄일 줄 버림({C.trim_loosens(p)}): {p.get("file")}')
             p['trim'] = {}
@@ -1082,7 +1093,8 @@ def main():
             if not C.HALT['why']:
                 span = [G.day_add(day, -k) for k in range(31)]
                 gs, led['checks'] = K.step(day, comps, lambda ids: G.fetch(ids, span, log), bg, log, dry=a.dry)
-                led['swapped'] = K.attach(cls, gs)
+                done = [q for q in issued if q.get('status') == '예'] + list(rejected)
+                led['swapped'] = K.attach(cls, gs, {str(q.get('new') or '') for q in done})
         except Exception as e:
             log(f'검사 만들기 실패(보고서는 그대로 냄): {type(e).__name__} {e}')
             led['checks'] = [f'- 못 봄: {type(e).__name__} {C._head(str(e), 120)}']

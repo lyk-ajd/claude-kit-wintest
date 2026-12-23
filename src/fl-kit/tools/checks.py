@@ -16,10 +16,12 @@ import collections
 import contextlib
 import datetime as dt
 import glob
+import hashlib
 import json
 import os
 import random
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -105,7 +107,8 @@ def corpus(days, log, workers=3):
 
 # ---------- 검사 한 개를 돌리기 ----------
 
-BAD_RE = re.compile(r'\(\?<|\(\?P|\\[1-9]')  # 뒤돌아보기 · 이름 묶음 · 되짚기는 받지 않는다
+# 훅(node)과 파이썬이 다르게 읽거나 한쪽에서 오류가 나는 것은 받지 않는다: (?: (?= (?! 밖의 (?…), 되짚기, \A \Z, 되풀이 뒤 + (a++), {,n}
+BAD_RE = re.compile(r'\(\?(?![:=!])|\\[1-9AZ]|[*+?}]\+|\{,')
 TEXT_SLOW = 0.1  # 글 하나에 이만큼(초, 이 프로세스가 실제로 쓴 시간) 넘게 걸리는 검사는 버린다: 훅이 그 글에서 멈춤
 RUN_SECS = 60  # 지난 기록에 돌리기 전체 상한
 
@@ -441,8 +444,13 @@ def step(day, comps, fetch, budget, log, days=28, drafts=2, items=None, dry=Fals
     return gs, L
 
 
-def attach(cls, gs):
-    """「규칙이 있는데 안 지킴」에 낸 글 안이 두 번 넘게 어긴 규칙이면: 쓸 만한 검사가 있으면 글 대신 검사 안으로 바꾸고 숫자를 붙인다."""
+def digest(spec):
+    return hashlib.md5(json.dumps({k: spec.get(k) for k in ('id', 'where', 'scope', 'any', 'all', 'not', 'mode')}, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:6]
+
+
+def attach(cls, gs, answered=()):
+    """「규칙이 있는데 안 지킴」에 낸 글 안이 두 번 넘게 어긴 규칙이면: 쓸 만한 검사가 있으면 글 대신 검사 안으로 바꾸고 숫자를 붙인다.
+    answered(예 · 아니오를 이미 받은 안의 새 글 모음)에 같은 초안이 있으면 바꾸지 않는다: 글 안이 「이미 낸 안」으로 묻혀 보고서에 안 보이지 않게."""
     by = {i: g for g in gs if len(g['ids']) >= 2 for i in g['ids']}
     n = 0
     for p in cls.get('proposals') or []:
@@ -452,7 +460,12 @@ def attach(cls, gs):
         if not g:
             continue
         if g.get('spec') and g['spec']['mode'] != '버림' and p.get('action') != '훅으로':
-            p.update(action='훅으로', old='', trim={}, was=p.get('new'), check=g['spec']['id'], check_spec=g['spec'], check_of=f'{g["gid"]} {g["rule"]}', new=f'{g["rule"]} → 검사 `{g["spec"]["id"]}`({g["spec"]["where"]}, {g["spec"]["mode"]}): {g["spec"]["say"]}')
+            # 초안 번호까지 글에 넣는다: 새로 만든 초안은 새 안으로 나가, 사용자가 본 것과 켜지는 것이 늘 같게
+            new = f'{g["rule"]} → 검사 `{g["spec"]["id"]}`({g["spec"]["where"]}, {g["spec"]["mode"]}, 초안 {digest(g["spec"])}): {g["spec"]["say"]}'
+            if new in answered:
+                p['check_lines'] = [f'- 이 규칙의 검사 `{g["spec"]["id"]}`(초안 {digest(g["spec"])})는 이미 답을 받음. 그 뒤에도 어겨서 글 안을 냄']
+                continue
+            p.update(action='훅으로', old='', trim={}, was=p.get('new'), check=g['spec']['id'], check_spec=g['spec'], check_of=f'{g["gid"]} {g["rule"]} {digest(g["spec"])}', new=new)
             n += 1
         if g.get('spec'):
             c, w = g['num'], g['num']['judge']
@@ -479,9 +492,36 @@ def switch_on(night, pid):
     bad = valid(sp)
     if bad:
         return 1, f'검사를 쓸 수 없음: {bad}'
+    bad, warn = in_hook(sp)
+    if bad:
+        return 1, f'훅에서 못 읽는 검사라 켜지 않음: {bad}'
     on = dt.datetime.now(C.KST).date().isoformat()  # 켠 날: 규칙 효과 장부(ledger.evaluate)가 읽어 그 이튿날부터 센다
-    jsave(LIVE, [x for x in jload(LIVE) if x.get('id') != sp['id']] + [{**sp, 'from': [night, pid], 'on': on}])
-    return 0, f'켬: {sp["id"]}({sp["where"]}, {sp["mode"]}). 효과는 내일부터 집계'
+    jsave(LIVE, [x for x in jload(LIVE) if x.get('id') != sp['id']] + [{**sp, 'from': [night, pid], 'key': p.get('key'), 'on': on}])
+    return 0, f'켬: {sp["id"]}({sp["where"]}, {sp["mode"]}). 효과는 내일부터 집계{warn}'
+
+
+def in_hook(spec):
+    """훅(node)이 이 검사를 읽을 수 있나: (못 읽는 까닭, 덧붙일 말). 파이썬으로만 보면 「켬」이라 하고 실제로는 안 도는 검사가 생긴다."""
+    node = shutil.which('node')
+    if not node:
+        return '', '. 이 컴퓨터에서 node 를 못 찾아 훅이 돌지 않을 수 있음'
+    js = os.path.join(C.AGENT_HOME, 'install', 'checks.mjs')
+    if not os.path.isfile(js):
+        js = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'install', 'checks.mjs')
+    try:
+        r = subprocess.run([node, js, '--check'], input=json.dumps(spec), capture_output=True, text=True, encoding='utf-8', timeout=20)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f'node 로 확인 못 함({type(e).__name__})', ''
+    return ((r.stderr or '').strip()[:200] or f'node 끝 코드 {r.returncode}') if r.returncode else '', ''
+
+
+def drop_live(key, frm):
+    """그 안으로 켠 검사를 끈다(예를 아니오로 바꾼 때). 끈 검사 id 들."""
+    xs = jload(LIVE)
+    out = [x['id'] for x in xs if (key and x.get('key') == key) or x.get('from') == list(frm)]
+    if out:
+        jsave(LIVE, [x for x in xs if x['id'] not in out])
+    return out
 
 
 def switch_off(cid):

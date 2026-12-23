@@ -206,6 +206,9 @@ function Invoke-Night {
         }
         $rc = Invoke-NightOnce -UntilAt ((Get-Epoch) + $daySecs) -What '그날' -NArgs $NightArgs
     }
+    # 대화 인용은 30일 뒤 지운다(보고서 지움 · 밤 기록과 지적 장부의 인용 칸 비움, 맥 run.sh 와 같은 파일)
+    $td = Invoke-Native $script:Py.Exe (@($script:Py.Pre) + @('-X', 'utf8', '-I', (Join-Path $Tools 'tidy.py'))) 120
+    foreach ($o in @($td.Out, $td.Err)) { if ($o) { Add-Utf8 $Log (([string]$o).TrimEnd() + "`n") } }
     # Orca 없는 PC: 이 밤에 파일에만 남긴 줄을 쉬운 말 화면 알림 하나로(실행 한 번에 하나). Orca 있는 PC 는 아무것도 안 함
     if (-not $isTest) { $null = Send-Board -BArgs @('--notify') }
     # 명령줄 한도 때문에 파일로 넘긴 시스템 글(tools\common.py _win_cmd)은 밤마다 지운다

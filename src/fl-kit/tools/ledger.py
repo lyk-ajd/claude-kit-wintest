@@ -512,7 +512,7 @@ def fill(rows, comps, expo, msgs, budget, log, today, old_msgs=None):
     act = [r for r in active(rows) if r.get('seq')]
     top = max([r['seq'] for r in act], default=0)
     lo = {r['seq']: day_add(r['after'], -crit()['before_days']) for r in act}
-    byseq, seq = {r['seq']: r for r in act}, {r['key']: r['seq'] for r in rows}
+    byseq, seq = {r['seq']: r for r in act}, {r['key']: r['seq'] for r in rows if r.get('seq')}  # 뜻(target)을 아직 못 받은 줄은 seq 가 없음
 
     def groups(items):
         """안 본 규칙 묶음이 같은 것끼리: {규칙 번호들: 줄들}"""
