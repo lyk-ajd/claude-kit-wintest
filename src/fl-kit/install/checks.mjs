@@ -2,15 +2,18 @@
 // 읽는 것은 사용자가 예라고 한 검사(state/checks/live.json)뿐이다. 밤마다 생기는 초안(checks.json)은 읽지 않는다.
 // 검사 꼴과 셈은 tools/checks.py 와 같다. 검사가 몇 개든 파일 하나를 한 번 읽는다.
 //
+// 읽는 것은 사용자가 예라고 한 검사(state/checks/live.json, checks.py --on)뿐이다. 밤마다 생기는 초안(checks.json)은 읽지 않는다.
+//
 // 쓰는 법 둘
 //  1) 이미 도는 훅 안에서: import { run } from '<설치 폴더>/install/checks.mjs'; const hits = run(hookInput)
 //     새 프로세스가 늘지 않는다.
 //  2) 따로 붙이기(키트 기본): install/checks-hook.json 의 세 항목을 설정에(표준 입력으로 훅 JSON 을 받음).
 // 「막음」 검사가 걸리면 끝 코드 2 와 까닭, 「알림」 검사는 맥락으로 한 줄만 넣는다. 무엇이 잘못돼도 막지 않고 0 으로 끝난다.
-import { readFileSync } from 'node:fs'
+// 답을 마칠 때(Stop) 알림은 Claude 가 같은 턴에서 한 번 더 답하게 한다(공식 문서 hooks). 되풀이는 stop_hook_active 로 한 번만.
+import { readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
 const CAP = 20000
 const FILE = process.env.FEEDBACK_LOOP_CHECKS || join(homedir(), 'Agents', 'feedback-loop', 'state', 'checks', 'live.json')
@@ -52,7 +55,9 @@ export function run(h, specs = load()) {
   return specs.filter((c) => xs.some((x) => hit(c, x)))
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// 부른 파일이 이 파일인가: 폴더를 다른 곳으로 이어 둔(심볼릭 링크) 컴퓨터에서도 맞게 실제 경로로 견준다
+const real = (p) => { try { return realpathSync(p) } catch { return p } }
+if (process.argv[1] && real(fileURLToPath(import.meta.url)) === real(process.argv[1])) {
   try {
     const h = JSON.parse(readFileSync(0, 'utf8'))
     const hits = run(h)

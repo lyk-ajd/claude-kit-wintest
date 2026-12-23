@@ -212,7 +212,7 @@ def better(name, base, cand, margin):
 EDIT_SYS = """너는 판정 지시문을 다듬는 사람이다. 지금 지시문과, 그 지시문이 틀린 사례들(정답 포함)과, 앞서 해 본 고침의 결과를 본다. 사례들에서 되풀이되는 까닭 하나를 골라, 그 까닭을 없애는 가장 작은 고침을 낸다.
 - 사례의 낱말 · 제품 · 문서 이름을 지시문에 옮기지 않는다. 다음에 다른 주제로 와도 맞는 말로 쓴다.
 - 고침은 1~3곳. 이미 있는 줄을 고치거나 빼는 것을 먼저 하고, 더하면 같은 양만큼 줄일 곳을 찾는다. 전체 길이는 지금보다 10% 넘게 늘지 않는다.
-- 출력 꼴(## 출력 아래)과 {{ }} 자리 표시, 보안 · 권한 · 비밀값 · 돈 · 남에게 보내는 메시지 · 되돌릴 수 없는 일에 닿는 줄은 건드리지 않는다.
+- 출력 형식(## 출력 아래)과 {{ }} 자리 표시, 보안 · 권한 · 비밀값 · 돈 · 남에게 보내는 메시지 · 되돌릴 수 없는 일에 닿는 줄은 건드리지 않는다.
 - 한쪽(놓침)만 줄이려다 다른 쪽(헛짚음)이 늘면 떨어진다. 둘 다 본다.
 - 앞서 떨어진 고침과 같은 것은 내지 않는다.
 출력은 설명 없이 JSON 객체 하나만:
@@ -233,7 +233,7 @@ def apply_edits(text, edits):
     if len(new) > 1.1 * len(text):
         return '', f'길이가 10% 넘게 늘음({len(text)} → {len(new)})'
     if text[text.rfind('## 출력'):] != new[new.rfind('## 출력'):]:
-        return '', '출력 꼴을 건드림'
+        return '', '출력 형식을 건드림'
     if sorted(re.findall(r'{{\w+}}', text)) != sorted(re.findall(r'{{\w+}}', new)):
         return '', '자리 표시를 건드림'
     have = set(new.split('\n'))
@@ -263,7 +263,7 @@ def propose(name, cases, hist, budget):
     ans, _ = C.call_claude(EDIT_SYS, body, P.MODELS['classify'], budget, 'self-propose')
     d = C.parse_json(ans, 'dict')
     if not isinstance(d, dict):
-        return '', {'why': ''}, '답 꼴이 이상함'
+        return '', {'why': ''}, '답 형식이 이상함'
     new, why = apply_edits(text, d.get('edits'))
     return new, d, why
 

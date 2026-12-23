@@ -1443,3 +1443,14 @@ def loosens(p):
         if len(re.findall(guard, new)) < len(re.findall(guard, old)):
             return '금지 · 묻기 말을 지우는 고침'
     return None
+
+
+def guard_cut(p):
+    """안이 지키는 줄을 없애면 그 까닭, 아니면 None. 이런 안은 내지도(ledger.revise) 예로 받지도(decide.py) 않는다.
+    지우기 · 되돌리기는 그 줄이, 합치기는 함께 지울 줄이 보호 목록에 닿거나 보호 표시가 있으면."""
+    act, t = p.get('action'), p.get('trim') if isinstance(p.get('trim'), dict) else {}
+    if act in ('지우기', '되돌리기') and (p.get('guard') or GUARD_RE.search(str(p.get('old') or ''))):
+        return f'지키는 규칙을 {"지움" if act == "지우기" else "되돌림"}'
+    if act == '합치기' and (p.get('guard_gone') or GUARD_RE.search(str(t.get('old') or ''))):
+        return '합치면서 지키는 줄을 지움'
+    return trim_loosens(p)

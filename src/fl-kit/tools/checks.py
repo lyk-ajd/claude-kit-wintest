@@ -352,7 +352,7 @@ def draft(g, msgs, items, budget, log, tries=2):
         if not w['n'] or w['wrong'] / w['n'] <= 0.1:
             break
         extra = (f'\n\n# 앞서 짠 검사\n{json.dumps(spec, ensure_ascii=False)}\n28일 기록에서 {num["hits"]}번 걸렸고 읽어 본 {w["n"]}개 중 {w["wrong"]}개가 잘못 걸림. 잘못 건 까닭: '
-                 + ' / '.join(map(str, w.get('why') or [])) + '\n이 잘못을 없애게 고쳐 같은 꼴로 다시 낸다.')
+                 + ' / '.join(map(str, w.get('why') or [])) + '\n이 잘못을 없애게 고쳐 같은 형식으로 다시 낸다.')
     return best
 
 
@@ -481,7 +481,7 @@ def switch_on(night, pid):
         return 1, f'검사를 쓸 수 없음: {bad}'
     on = dt.datetime.now(C.KST).date().isoformat()  # 켠 날: 규칙 효과 장부(ledger.evaluate)가 읽어 그 이튿날부터 센다
     jsave(LIVE, [x for x in jload(LIVE) if x.get('id') != sp['id']] + [{**sp, 'from': [night, pid], 'on': on}])
-    return 0, f'켬: {sp["id"]}({sp["where"]}, {sp["mode"]}). 효과는 내일부터 셈'
+    return 0, f'켬: {sp["id"]}({sp["where"]}, {sp["mode"]}). 효과는 내일부터 집계'
 
 
 def switch_off(cid):

@@ -1,7 +1,7 @@
 """규칙 효과 장부: 예로 받아 반영한 안마다 막으려던 지적이 뒤에 다시 나왔는지 센다.
 
   python3 -I tools/ledger.py --backfill [--replay <폴더>] [--max-weight N]   지난 밤 기록으로 장부 · 지적 · 노출을 거슬러 채움
-  python3 -I tools/ledger.py --live 2026-12-13 P1 2026-12-14                  훅 안을 실제로 등록한 날 적기(그 이튿날부터 셈)
+  python3 -I tools/ledger.py --live 2026-12-13 P1 2026-12-14                  훅 안을 실제로 등록한 날 적기(그 이튿날부터 집계)
   python3 -I tools/ledger.py --report                                        지금 장부 판정을 화면에(모델 호출 없음)
 
 밤 실행(nightly.py)은 night_step() 만 부른다. 규칙 파일은 읽기만 한다.
@@ -37,11 +37,11 @@ NIGHTLY = os.path.join(C.STATE, 'nightly')
 RECUR_BATCH = 12  # 지적 몇 건씩 한 번에
 EXPO_BATCH = 15
 VERDICTS = ('줄었음', '그대로', '늘었음', '노출 부족')
+DECIDED = VERDICTS[:3]  # 판정이 난 것
 NOT_FOUND = '반영 글 못 찾음'
 HOOK_WAIT = '검사 등록 전'
 # 보안 · 권한 · 비밀값 · 돈 · 남에게 보내는 메시지 · 되돌릴 수 없는 일. 모델 표시(guard)와 둘 중 하나라도 맞으면 보호
-GUARD_RE = re.compile(r'보안|권한|허용 창|승인|비밀(?:값|번호)|비번|토큰 값|열쇠|API 키|로그인|결제|구독|돈|금액|계좌|환불|개인정보|고객 정보|'
-                      r'남에게|보내는? 메시지|문안|슬랙에 (?:올|보)|DM|메일|삭제|지우|되돌릴 수 없|배포|운영 (?:DB|반영)|머지|(?i:push|force|rm\b|kill|drop)')
+GUARD_RE = C.GUARD_RE
 
 
 def crit():
@@ -90,7 +90,10 @@ def new_rows(rows):
         at = str(a.get('at') or '')[:10] or str(p['night'])[:10]
         old = have.get(p['key'])
         if old:
+            if old.get('moved') == a['answer']:
+                continue  # 예로 정했지만 넣지 않기로 해 손으로 옮긴 줄(--dropped)
             if old['group'] != group:
+                old.pop('moved', None)
                 old.update(group=group, at=at, after=day_add(at, 1), flipped=True)
                 if not old.get('next'):
                     reopen(old)
@@ -331,7 +334,7 @@ def expose(msgs, rules, budget, log, phase='ledger-expose', model='haiku'):
         except C.OverBudget:
             return {}
         except Exception as e:
-            log(f'장부: 노출 세기 실패({len(batch)}건): {e}')
+            log(f'장부: 쓰일 상황 집계 실패({len(batch)}건): {e}')
             return {}
         return {ids[x['id']]: sorted({rid[q] for q in x.get('r') or [] if q in rid}) for x in rows if isinstance(x, dict) and x.get('id') in ids}
     res = {}
@@ -413,7 +416,7 @@ def evaluate(rows, comps, expo):
     on = live_checks()
     for r in rows:
         d = on.get((r.get('night'), r.get('pid'))) if r['group'] == 'rule' and r['action'] == '훅으로' and not r.get('live') else None
-        if d:  # 사용자가 예라고 해 켠 검사(checks.py --on): 켠 이튿날부터 셈
+        if d:  # 사용자가 예라고 해 켠 검사(checks.py --on): 켠 이튿날부터 집계
             reopen(r)
             r.update(live=d, after=day_add(d, 1))
         r['sens'] = bool(r.get('ids')) and set(r['ids']) <= hid  # 민감 대화에서만 나온 규칙: 세기는 하고 보고서에 글은 안 보임
@@ -423,7 +426,7 @@ def evaluate(rows, comps, expo):
             r['stat'], r['verdict'] = None, ''
             continue
         if r['group'] == 'rule' and r['action'] == '훅으로' and not r.get('live'):
-            r['stat'], r['verdict'] = None, HOOK_WAIT  # 예로 받았어도 훅은 따로 등록해야 돎: 등록한 날(--live)부터 셈
+            r['stat'], r['verdict'] = None, HOOK_WAIT  # 예로 받았어도 훅은 따로 등록해야 돎: 등록한 날(--live)부터 집계
             continue
         r['stat'] = stats(r, comps, ex, c)
         r['verdict'] = (NOT_FOUND if r['group'] == 'rule' and (r.get('loc') or {}).get('st') in ('없음', '모름') else verdict(r['stat'], c))
@@ -445,6 +448,7 @@ def summary(rows):
     live = [r for r in rules if r['verdict'] != NOT_FOUND]
     ctrl = [r for r in rows if r['group'] == 'control' and r.get('stat')]
     return {'counts': dict(collections.Counter(r['verdict'] for r in rules)), 'rules': len(rules),
+            'control_counts': dict(collections.Counter(r['verdict'] for r in ctrl)),
             'pool': pooled(live), 'control': pooled(ctrl)}
 
 
@@ -646,7 +650,7 @@ def weak_rules(rows, day):
 
 def revise(rows, comps, day, budget, log, grown=()):
     """효과 없는 규칙마다 고쳐 쓰기 · 지우기 · 자동 검사 · 되돌리기 가운데 하나, 글이 는 파일(grown)마다 합치기 · 지우기 하나까지.
-    안 꼴은 분류 단계와 같고(파일 · 줄 · 옛 글 · 새 글), 정하는 것은 사람이다."""
+    안 형식은 분류 단계와 같고(파일 · 줄 · 옛 글 · 새 글), 정하는 것은 사람이다."""
     weak = weak_rules(rows, day)
     grown = list(grown)[:1]
     if not weak and not grown:
@@ -701,7 +705,14 @@ def revise(rows, comps, day, budget, log, grown=()):
         if act == '줄고침' and size > 0:  # 효과 없는 규칙에 글을 더 쓰지 않는다
             log(f'장부: 글이 느는 고쳐 쓰기 안 버림({f}:{n} {size:+}자)')
             continue
-        gd = bool(r and r.get('guard')) or any(q.get('guard') and (q.get('loc') or {}).get('line') in (n, drop or -1) and C.file_id(q['file']) == C.file_id(f) for q in rows if q['group'] == 'rule') or bool(act == '지우기' and GUARD_RE.search(old))
+        held = {(q.get('loc') or {}).get('line') for q in rows if q['group'] == 'rule' and q.get('guard') and C.file_id(q['file']) == C.file_id(f)}
+        gd = bool(r and r.get('guard')) or n in held
+        why = C.guard_cut({'action': act, 'old': old, 'guard': gd, 'guard_gone': drop in held, 'trim': {'old': gone}})
+        if why:  # 지키는 규칙은 루프가 없애지 못한다: 안을 내지 않고 기록만(장부 revised.keep · 보고서에 수)
+            log(f'장부: 안 버림({why}): {act} {f}:{n}')
+            if r:
+                r['revised'] = {'day': day, 'k1': r['stat']['k1'], 'keep': f'{act} 안을 버림: {why}', 'cut': True}
+            continue
         t = r['stat'] if r else {}
         out.append({'pid': '', 'ids': [i for i in t.get('ids1') or [] if i in brief][-6:], 'cause': '효과없음' if r else '파일 정리', 'action': act, 'file': f, 'line': n,
                     'old': old if act != '훅으로' else '', 'new': new, 'why': str(x.get('why') or ''), 'directive': '',
@@ -733,8 +744,16 @@ def report_lines(rows, top=8):
          '그래서 규칙을 넣지 않은 안과 견주고, 줄어든 폭이 그쪽과 비슷하면 규칙 덕으로 보지 않는다']
     if p['r0'] and q['r0'] and p['k0'] + p['k1'] >= 30 and q['k0'] + q['k1'] >= 30:
         a, b = p['r1'] / p['r0'], q['r1'] / q['r0']
-        L.insert(2, f'- **{"규칙을 넣은 쪽이 넣지 않은 쪽보다 더 줄었다" if a < 0.8 * b else "규칙을 넣은 쪽이 넣지 않은 쪽보다 더 줄지 않았다. 규칙 글이 지적을 줄였다는 증거는 아직 없다"}**'
+        L.insert(0, f'- **{"규칙을 넣은 쪽이 넣지 않은 쪽보다 더 줄었다" if a < 0.8 * b else "규칙을 넣은 쪽이 넣지 않은 쪽보다 더 줄지 않았다. 규칙 글이 지적을 줄였다는 증거는 아직 없다"}**'
                     f'(앞의 몇 % 가 남았나: 넣은 쪽 {a:.0%}, 넣지 않은 쪽 {b:.0%})')
+    yes, no = s['counts'], s['control_counts']
+    n1, n2 = sum(yes.get(v, 0) for v in DECIDED), sum(no.get(v, 0) for v in DECIDED)
+    if n1 and n2:
+        L.append(f'- 판정이 난 것 가운데 「줄었음」: 넣은 쪽 {n1}개 중 {yes.get("줄었음", 0)}개({yes.get("줄었음", 0) / n1:.0%}), '
+                 f'넣지 않은 쪽 {n2}개 중 {no.get("줄었음", 0)}개({no.get("줄었음", 0) / n2:.0%}). 두 비율이 비슷하면 줄어든 것을 규칙 덕으로 보지 않는다')
+    cut = [r for r in rows if (r.get('revised') or {}).get('cut')]
+    if cut:
+        L.append(f'- 지키는 규칙(보안 · 권한 · 돈 등)이라 지우기 · 되돌리기 · 합치기 안을 버린 것 {len(cut)}개: ' + ' · '.join(f'{r["night"][5:]} {r["pid"]}' for r in cut[:12]))
     L.append('')
     bad = sorted([r for r in rows if r['group'] == 'rule' and r.get('verdict') in ('그대로', '늘었음')],
                  key=lambda r: (-r['stat']['k1'], r['key']))
@@ -753,7 +772,7 @@ def report_lines(rows, top=8):
     wait = [r for r in rows if r['group'] == 'rule' and r.get('verdict') == HOOK_WAIT]
     if wait:
         L += ['', f'- 훅으로 하기로 했으나 등록한 날이 없어 세지 않는 것 {len(wait)}개: ' + ' · '.join(f'{r["night"][5:]} {r["pid"]}' for r in wait[:20])
-              + '. 검사 안은 `checks.py --on <밤> <P번호>` 로 켜고, 직접 만든 훅은 `ledger.py --live <밤> <P번호> <등록한 날>`']
+              + '. 검사 안은 `checks.py --on <밤> <P번호>` 로 켜고, 다른 장치로 넣은 것은 `ledger.py --live <밤> <P번호> <넣은 날>`']
     if lost:
         L += ['', f'- 예로 정했는데 지금 파일에서 글을 못 찾은 규칙 {len(lost)}개: ' + ' · '.join(f'{r["night"][5:]} {r["pid"]}' for r in lost[:20])]
     return L
@@ -818,11 +837,22 @@ def main():
     ap.add_argument('--msgs', default='', help='미리 모아 둔 메시지 jsonl')
     ap.add_argument('--max-weight', type=float, default=3_000_000)
     ap.add_argument('--report', action='store_true')
-    ap.add_argument('--live', nargs=3, metavar=('밤', 'P번호', '날짜'), help='훅으로 하기로 한 안을 실제로 등록한 날: 그 이튿날부터 셈')
+    ap.add_argument('--dropped', nargs=3, metavar=('밤', 'P번호', '날짜'), help='예로 정했지만 시험에서 떨어져 넣지 않은 안: 넣지 않은 쪽(견줄 기준)으로 옮김')
+    ap.add_argument('--live', nargs=3, metavar=('밤', 'P번호', '날짜'), help='훅으로 하기로 한 안을 실제로 등록한 날: 그 이튿날부터 집계')
     a = ap.parse_args()
 
     def log(s):
         print(f'{dt.datetime.now():%H:%M:%S} {s}', flush=True)
+    if a.dropped:
+        rows = C.read_jsonl(LEDGER)
+        r = next((r for r in rows if r['night'] == a.dropped[0] and r['pid'] == a.dropped[1] and r['group'] == 'rule'), None)
+        if not r:
+            sys.exit('그 밤 그 번호의 반영한 안이 장부에 없음')
+        reopen(r)
+        r.update(group='control', moved='yes', at=a.dropped[2], after=day_add(a.dropped[2], 1))
+        save(LEDGER, rows)
+        print(f'{r["night"]} {r["pid"]}: 넣지 않은 쪽으로 옮김, {r["after"]} 부터 집계')
+        return
     if a.live:
         rows = C.read_jsonl(LEDGER)
         r = next((r for r in rows if r['night'] == a.live[0] and r['pid'] == a.live[1] and r['action'] == '훅으로'), None)
@@ -831,7 +861,7 @@ def main():
         reopen(r)
         r.update(live=day_add(a.live[2], 0), after=day_add(a.live[2], 1))
         save(LEDGER, rows)
-        print(f'{r["night"]} {r["pid"]}: {r["after"]} 부터 셈')
+        print(f'{r["night"]} {r["pid"]}: {r["after"]} 부터 집계')
         return
     if a.backfill:
         t = time.time()

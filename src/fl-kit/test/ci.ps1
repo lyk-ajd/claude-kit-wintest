@@ -178,7 +178,7 @@ try {
         if ($r.Code -ne 0) { Fail ('끝 코드 ' + $r.Code + ': ' + (Get-Tail ($r.Out + $r.Err) 4)) } else { Pass (Get-Tail $r.Out 3) }
     }
 
-    Check '규칙 효과 장부 · 검사 꼴 · 자기 고치기: 경우 시험(모델 안 부름)' {
+    Check '규칙 효과 장부 · 검사 · 자기 고치기: 경우 시험(모델 안 부름)' {
         $r = Invoke-Py @((Join-Path $Here 'effect_test.py')) 300
         $bad = @(([string]$r.Out -split "`r?`n") | Where-Object { $_ -match '^실패 \|' })
         $n = @(([string]$r.Out -split "`r?`n") | Where-Object { $_ -match '^통과 \|' }).Count
@@ -739,7 +739,7 @@ except subprocess.TimeoutExpired:
         if ($r.Code -ne 0) { Fail ('끝 코드 ' + $r.Code + ': ' + (Get-Tail ($log + "`n" + $r.Err) 4)); return }
         $rep = Join-Path (Join-Path $AgentDir 'reports') ($Day + '.md')
         if ((Read-Text $rep) -notmatch '정리 형식') { Fail '보고서가 없거나 한글이 깨짐'; return }
-        if ((Read-Text $rep) -notmatch '## 규칙 효과' -or (Read-Text $rep) -notmatch '## 안 지키는 규칙을 기계 검사로' -or (Read-Text $rep) -match '못 셈: |- 못 봄: |\*\*멈춤: 잠근') { Fail '보고서에 규칙 효과 · 검사 절이 없거나 실패로 적힘'; return }
+        if ((Read-Text $rep) -notmatch '## 규칙 효과' -or (Read-Text $rep) -notmatch '## 안 지키는 규칙을 기계 검사로' -or (Read-Text $rep) -match '집계 못 함: |- 못 봄: |\*\*멈춤: 잠근') { Fail '보고서에 규칙 효과 · 검사 절이 없거나 실패로 적힘'; return }
         $d = (Read-Text (Join-Path (Join-Path $St 'nightly') ($Day + '.json'))) | ConvertFrom-Json
         $pids = @($d.classify.proposals | ForEach-Object { $_.pid })
         if (($pids -join ',') -ne 'P1,P2') { Fail ('밤 결과의 안: ' + ($pids -join ',')); return }
@@ -748,7 +748,7 @@ except subprocess.TimeoutExpired:
         if ($ask -notmatch '^\[결정 요청\]' -or $ask.IndexOf($want) -lt 0 -or $ask -notmatch 'decide\.py') { Fail ('결정 요청 줄: ' + $ask.Substring(0, [Math]::Min(240, $ask.Length))); return }
         $calls = @(Get-ChildItem -LiteralPath $FakeDir -Filter 'call-*.json' -ErrorAction SilentlyContinue | ForEach-Object { (Read-Utf8 $_.FullName) | ConvertFrom-Json })
         $phases = @($calls | ForEach-Object { [string]$_.phase } | Sort-Object -Unique)
-        if (($phases -join ' ') -ne 'classify scan useful verify') { Fail ('가짜 claude 가 받은 단계: ' + ($phases -join ' ')); return }
+        if (($phases -join ' ') -ne 'classify revise scan useful verify') { Fail ('가짜 claude 가 받은 단계: ' + ($phases -join ' ')); return }
         if ($OnWin -and @($calls | Where-Object { -not $_.sysfile }).Count -gt 0) { Fail '시스템 글을 명령줄로 넘긴 호출이 있음'; return }
         $left = @(Get-ChildItem -LiteralPath (Join-Path $St 'work') -Filter 'sys-*' -ErrorAction SilentlyContinue)
         if ($left.Count -gt 0) { Fail ('시스템 글 파일이 안 지워짐 ' + $left.Count + '개'); return }
@@ -769,7 +769,6 @@ except subprocess.TimeoutExpired:
         foreach ($d in @('win', 'tools', 'prompts', 'config')) { Copy-Item -LiteralPath (Join-Path $Src $d) -Destination $ag2 -Recurse -Force }
         Copy-Item -LiteralPath (Join-Path $Src 'run.ps1') -Destination $ag2 -Force
         $keep = $AgentDir
-        $env:FEEDBACK_LOOP_FAKE_CAUSE = '지켜지지않음'
         try {
             $script:AgentDir = $ag2
             $env:AGENT_HOME = $ag2
@@ -779,15 +778,20 @@ except subprocess.TimeoutExpired:
             $no = Invoke-Py @($dc, $Day, 'P1', 'yes', '시험')
             $yes = Invoke-Py @($dc, $Day, 'P1', 'yes', '시험', '--by', '사용자')
             $next = ([datetime]::ParseExact($Day, 'yyyy-MM-dd', $null)).AddDays(1).ToString('yyyy-MM-dd')
+            $nd = Invoke-Py @((Join-Path $Here 'next_day.py'), $FakeHome, $Day, $next, $ag2)
+            $env:FEEDBACK_LOOP_FAKE_CAUSE = '지켜지지않음'
             $r2 = Invoke-Run @('--date', $next)
         } finally { $script:AgentDir = $keep; Set-Env 'AGENT_HOME' ''; Set-Env 'FEEDBACK_LOOP_FAKE_CAUSE' '' }
         $s2 = Join-Path $ag2 'state'
         if ($no.Code -eq 0 -or $yes.Code -ne 0) { Fail ('예 기록: 사용자 표시 없이 ' + $no.Code + '(0 이 아니어야), 사용자 예 ' + $yes.Code + ' ' + (Get-Tail $yes.Err 2)); return }
+        if ($nd.Code -ne 0) { Fail ('다음 날 만들기: ' + (Get-Tail $nd.Err 3)); return }
         if ($lk.Code -ne 0 -or $r1.Code -ne 0 -or $r2.Code -ne 0) { Fail ('끝 코드 잠금 ' + $lk.Code + ' · 첫 밤 ' + $r1.Code + ' · 둘째 밤 ' + $r2.Code + ': ' + (Get-Tail (Read-Text (Join-Path $s2 'run.log')) 4)); return }
         $rows = @(Get-Lines (Join-Path $s2 'ledger.jsonl') | ForEach-Object { $_ | ConvertFrom-Json })
         if ($rows.Count -ne 1 -or $rows[0].group -ne 'rule' -or -not $rows[0].target) { Fail ('장부 줄 ' + $rows.Count + ': ' + (Get-Tail (Read-Text (Join-Path $s2 'nightly.log')) 4)); return }
         $rep2 = Read-Text (Join-Path (Join-Path $ag2 'reports') ($next + '.md'))
-        if ($rep2 -notmatch '반영한 규칙 1개' -or $rep2 -match '못 셈: |- 못 봄: |\*\*멈춤: 잠근') { Fail '둘째 밤 보고서의 규칙 효과 절이 이상함'; return }
+        if ($rep2 -notmatch '반영한 규칙 1개' -or $rep2 -match '집계 못 함: |- 못 봄: |\*\*멈춤: 잠근') { $m = [regex]::Match($rep2, '(?s)## 규칙 효과.{0,600}'); Fail ('둘째 밤 보고서의 규칙 효과 절: ' + $m.Value); return }
+        if (-not $rows[0].stat -or [int]$rows[0].stat.k1 -lt 1) { Fail ('막으려던 지적이 다시 나온 것을 못 셈: ' + ($rows[0].stat | ConvertTo-Json -Compress)); return }
+        if ($rep2 -notmatch 'sim-check') { Fail '두 번 넘게 어긴 규칙의 검사 초안이 보고서에 없음'; return }
         if (Test-Path -LiteralPath (Join-Path (Join-Path $s2 'checks') 'live.json')) { Fail '예 없이 검사가 켜짐'; return }
         Pass ('장부 1줄, 검사 묶음 파일 ' + (Test-Path -LiteralPath (Join-Path (Join-Path $s2 'checks') 'groups.json')) + ', 켠 검사 0')
     }

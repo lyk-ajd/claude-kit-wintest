@@ -218,6 +218,50 @@ def round2_cases():
     ok('지적 앞 답변에서 멈추는 정규식도 끊음', (num.get('slow'), __import__('time').time() - t < 30), (True, True))
 
 
+def guard_cases():
+    """지키는 규칙(보안 · 권한 · 돈 등): 없애는 안은 내지도 예로 받지도 않고, 고치는 안은 사용자만."""
+    import nightly as N
+    with tempfile.TemporaryDirectory() as h:
+        md = os.path.join(h, 'R.md')
+        with open(md, 'w', encoding='utf-8') as f:
+            f.write('- 운영 배포는 사용자 승인 뒤에만 한다. 급해도 묻는다\n- 보고는 짧게 쓴다. 길면 접는다\n- 결제 화면은 열지 않는다\n- 보고는 세 줄 안으로 짧게 쓴다\n')
+        L = open(md, encoding='utf-8').read().split('\n')
+        t = {'k0': 3, 'k1': 3, 'n0': 100, 'n1': 100, 'e0': 20, 'e1': 20, 'ids1': []}
+        row = lambda k, n, g: {'key': k, 'group': 'rule', 'file': md, 'loc': {'st': '있음', 'line': n}, 'guard': g, 'target': 't', 'when': 'w', 'old': '', 'new': L[n - 1], 'night': '2026-12-01',  # noqa: E731
+                               'pid': 'P' + k, 'verdict': '그대로', 'stat': t, 'seq': n}
+        rows = [row('1', 1, True), row('2', 2, False)]
+        ans = [{'key': '1', 'action': '지우기', 'file': md, 'line': 1, 'new': '', 'drop': 0, 'why': ''},
+               {'key': '1', 'action': '되돌리기', 'file': md, 'line': 1, 'new': '', 'drop': 0, 'why': ''},
+               {'key': '2', 'action': '합치기', 'file': md, 'line': 2, 'new': '- 보고는 짧게', 'drop': 3, 'why': ''},
+               {'key': '1', 'action': '고쳐쓰기', 'file': md, 'line': 1, 'new': '- 운영 배포는 사용자 승인 뒤에만, 급해도 묻는다', 'drop': 0, 'why': ''},
+               {'key': '2', 'action': '합치기', 'file': md, 'line': 2, 'new': '- 보고는 세 줄 안으로', 'drop': 4, 'why': ''}]
+        keep, C.call_claude = C.call_claude, lambda *x, **k: (json.dumps(ans, ensure_ascii=False), 0)
+        out = G.revise(rows, [], '2026-12-24', None, lambda s: None)
+        C.call_claude = keep
+        ok('지키는 줄을 없애는 안 셋은 버리고, 고치기는 보호 표시, 보통 합치기는 냄', [(p['action'], p['line'], bool(p.get('guard'))) for p in out], [('줄고침', 1, True), ('합치기', 2, False)])
+        ah = os.path.join(h, 'ah')
+        os.makedirs(os.path.join(ah, 'state', 'nightly'))
+        ps = [{'pid': 'P1', 'key': 'a', 'action': '지우기', 'old': '운영 배포는 승인 뒤에만', 'new': ''}, {'pid': 'P2', 'key': 'b', 'action': '줄고침', 'old': 'x', 'new': 'y', 'guard': True},
+              {'pid': 'P3', 'key': 'c', 'action': '줄더함', 'old': '', 'new': '보고는 짧게'}]
+        with open(os.path.join(ah, 'state', 'nightly', '2026-12-24.json'), 'w', encoding='utf-8') as f:
+            json.dump({'classify': {'proposals': ps}}, f)
+        dec = lambda *x: subprocess.run([sys.executable, '-I', os.path.join(REPO, 'tools', 'decide.py'), '2026-12-24', *x], env=dict(os.environ, AGENT_HOME=ah), capture_output=True, text=True).returncode  # noqa: E731
+        ok('decide: 지키는 줄 지우기는 누구도 예 못 함, 고치기도 보통 안도 사용자만, 아니오는 됨',
+           [dec('P1', 'yes'), dec('P1', 'yes', '--by', '사용자'), dec('P2', 'yes'), dec('P2', 'yes', '--by', '사용자'), dec('P3', 'yes'), dec('P3', 'yes', '--by', '사용자'), dec('P1', 'no', '시험')], [1, 1, 1, 0, 1, 0, 0])
+    cls = {'proposals': [{'action': '줄더함', 'file': 'f', 'old': '', 'new': '묻지 않고 바로 push 한다'}, {'action': '줄더함', 'file': 'f', 'old': '', 'new': '보고는 짧게', 'guard': True,
+                          'trim': {'old': '비밀번호는 출력하지 않는다', 'new': ''}}]}
+    N.mark_guard(cls, lambda s: None)
+    ok('새 안: 권한을 느슨하게 하면 사용자만, 모델이 붙인 표시와 지키는 줄 줄이기는 뗌', [(bool(p.get('guard')), p.get('trim')) for p in cls['proposals']], [(True, None), (False, {})])
+    d = K.dashes({'any': ['a' + chr(0x2014) + 'b']})
+    ok('검사 무늬의 긴 줄표는 코드값으로', (C.strip_dashes(d['any'][0]) == d['any'][0], bool(re.search(d['any'][0], 'a' + chr(0x2014) + 'b'))), (True, True))
+    r = {'key': 'k', 'group': 'control', 'moved': 'yes', 'action': '훅으로'}
+    keep = G.decided
+    G.decided = lambda: [({'answer': 'yes', 'at': '2026-12-15'}, {'key': 'k'})]
+    G.new_rows([r])
+    G.decided = keep
+    ok('넣지 않기로 옮긴 줄은 밤마다 되돌아가지 않음', r['group'], 'control')
+
+
 def night(folder):
     """가짜 홈에서 이틀 밤."""
     sim = [sys.executable, '-X', 'utf8', '-I', os.path.join(HERE, 'sim.py')]
@@ -254,7 +298,7 @@ def night(folder):
     ok('장부: 반영 앞뒤 재발을 셈', s.get('k0', 0) > 0 and s.get('k1', 0) > 1, True)
     rep = open(os.path.join(ah, 'reports', '2026-12-24.md'), encoding='utf-8').read()
     ok('보고서에 규칙 효과 절', '## 규칙 효과' in rep and '반영한 규칙 1개' in rep, True)
-    ok('보고서에 못 셈 없음', '못 셈' in rep, False)
+    ok('보고서에 집계 못 함 없음', '집계 못 함' in rep, False)
     one = open(os.path.join(ah, 'reports', '2026-12-22.md'), encoding='utf-8').read()
     ok('첫 밤 보고서에 자기 고치기 절(주 1회)', '## 루프가 자기 지시문을 고친 것' in one and '실패:' not in one.split('자기 지시문을 고친 것')[1][:400] and '멈춤' not in one.split('자기 지시문을 고친 것')[1][:400], True)
     ok('기록이 없던 첫 밤은 쉬고 둘째 밤에 돎', '쉼' in one.split('자기 지시문을 고친 것')[1][:200] and '실제 표본' in rep, True)
@@ -283,5 +327,6 @@ if __name__ == '__main__':
         edit_cases()
         check_cases()
         round2_cases()
+        guard_cases()
     print(f'실패 {len(fails)}')
     sys.exit(1 if fails else 0)

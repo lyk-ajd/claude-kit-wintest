@@ -633,6 +633,24 @@ def recommend(props, reask=()):
     return ' · '.join(f'{k} {(", " if any(" " in x for x in v) else " ").join(v)}' for k, v in out.items() if v) or '없음'
 
 
+def mark_guard(cls, log):
+    """새 안 가운데 지키는 규칙에 닿는 것: 지키는 줄을 줄일 줄로 지우는 몫은 떼어 내고, 권한 · 승인 · 비밀값을 느슨하게 하거나
+    장부의 보호 규칙 줄을 고치는 안은 「사용자만 결정」으로 표시한다(버리지 않음: 사용자가 직접 한 말일 수 있음)."""
+    held = [r for r in C.read_jsonl(G.LEDGER) if r.get('group') == 'rule' and r.get('guard') and not r.get('settled')]
+    for p in cls.get('proposals') or []:
+        if not isinstance(p, dict) or p.get('check'):  # 검사 안은 막기만 더함(켜는 것은 따로 사용자가 정함)
+            continue
+        p.pop('guard', None)  # 코드만 붙이는 칸
+        if C.trim_loosens(p):
+            log(f'줄일 줄 뗌({C.trim_loosens(p)}): {p.get("file")}')
+            p['trim'] = {}
+        why = C.loosens(p)
+        if not why and p.get('action') == '줄고침' and any(_same_file(r['file'], p.get('file')) and _norm(r['new']) == _norm(p.get('old')) for r in held):
+            why = '장부의 보호 규칙 줄'
+        if why:
+            p['guard'], p['guard_why'] = True, why
+
+
 def attach_judge(cls, b, log, byid, names, judge=None):
     """지휘자가 사용자에게 물을 때 붙일 추천: 근거 대화를 읽는 판정자(시험에서 판마다 쓰던 것). 실패해도 보고는 낸다.
     새 안과 다시 정할 안(아니오였던 안에 근거가 늘어난 것) 모두에 붙인다(다시 정할 안이 추천 없이 가지 않게).
@@ -722,6 +740,7 @@ def render_report(day, ctx, dry):
         ask = (f'[결정 요청] 피드백 루프 {day} 규칙 고칠 안 {len(props)}개'
                + (f' · 아니오였던 안 {len(reask)}개에 근거가 늘어 다시 정함(' + ' · '.join(g['prev'] for g in reask) + ')' if reask else '')
                + ' 추천을 붙여 사용자에게 물어 주세요(반영은 사용자 예 뒤에만) | 추천(쓸모 판정): ' + recommend(props, reask)
+               + (' | 지키는 규칙에 닿는 안(막는 힘이 약해지지 않는지 먼저 볼 것): ' + ' · '.join(str(p.get('pid')) for p in props if p.get('guard')) if any(p.get('guard') for p in props) else '')
                + f' | 보고서: {REPORT_AT}'
                + (f' | 기록: {DECIDE} {NIGHT_AT} <P번호> yes "사유" --by 사용자 또는 no "사유"' if props else '')
                + (' | 다시 정할 안은 앞 밤 날짜와 번호로 decide(보고서 끝 명령)' if reask else '')
@@ -779,7 +798,7 @@ def render_report(day, ctx, dry):
          *([f'- {extra["accounts"]}'] if extra.get('accounts') else []),
          '']
     L += ['## 규칙 효과 (예로 받아 넣은 규칙마다 막으려던 지적이 다시 나왔나)', '']
-    L += [f'- **못 셈: {extra["ledger_err"]}**'] if extra.get('ledger_err') else []
+    L += [f'- **집계 못 함: {extra["ledger_err"]}**'] if extra.get('ledger_err') else []
     L += (extra.get('ledger') or ['- 없음']) + ['']
     if extra.get('checks'):
         L += ['## 안 지키는 규칙을 기계 검사로', '', *extra['checks'], '']
@@ -809,7 +828,8 @@ def render_report(day, ctx, dry):
             e = p['effect']
             L.append(f'- 효과: {e["from"]} 안의 규칙, 판정 {e["verdict"]}. 재발 반영 앞 {e["k0"]}번(사용자 글 {e["n0"]}개) → 뒤 {e["k1"]}번(글 {e["n1"]}개), 쓰일 상황 뒤 {e["e1"]}번')
         if p.get('guard'):
-            L.append('- 보호: 보안 · 권한 · 돈 · 남에게 보내는 메시지 · 되돌릴 수 없는 일에 닿는 규칙. 막는 힘이 약해지지 않는지 먼저 볼 것')
+            L.append('- **사용자만 결정**: 보안 · 권한 · 비밀값 · 돈 · 남에게 보내는 메시지 · 되돌릴 수 없는 일에 닿는 규칙'
+                     + (f'({p["guard_why"]})' if p.get('guard_why') else '') + '. 사용자가 예라고 한 뒤에만 `decide.py … yes --by 사용자`')
         for t in p.get('check_lines') or []:
             L.append(t)
         L.append(f'- 왜: {p.get("why")}')
@@ -1066,6 +1086,7 @@ def main():
         except Exception as e:
             log(f'검사 만들기 실패(보고서는 그대로 냄): {type(e).__name__} {e}')
             led['checks'] = [f'- 못 봄: {type(e).__name__} {C._head(str(e), 120)}']
+    mark_guard(cls, log)
     cls = cap_filter(cls, byid, log, mb, names)
     cls = sieve(cls, rejected, issued, log)
     cls = cap_again(cls, byid, mb, log, names)
@@ -1103,6 +1124,8 @@ def main():
                     more.remove(p)
                     q.setdefault('effect', p.get('effect'))
                     q.setdefault('parent', p.get('parent'))
+                    if p.get('guard'):
+                        q['guard'] = True
                     log(f'효과 없는 규칙을 다시 고치는 안 하나는 같은 줄을 고치는 {q.get("pid")} 에 효과만 붙임')
             k = len(cls.get('proposals') or [])
             for n, p in enumerate(more, k + 1):

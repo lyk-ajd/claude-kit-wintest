@@ -30,8 +30,11 @@ python3 -I tools/decide.py 2026-11-20 P1 yes "사유" --by 사용자
 python3 -I tools/decide.py 2026-11-20 P2 no "사유"
 python3 -I tools/ledger.py --report                    규칙 효과 장부를 화면에(모델 안 부름)
 python3 -I tools/ledger.py --backfill                  지난 밤 기록으로 장부를 거슬러 채움(모델 부름)
+python3 -I tools/ledger.py --live <밤> <P번호> <날짜>    검사 안을 다른 장치로 넣은 날 적기(그 이튿날부터 집계)
+python3 -I tools/ledger.py --dropped <밤> <P번호> <날짜> 예였지만 넣지 않은 안을 「넣지 않은 쪽」으로 옮김
 python3 -I tools/checks.py --on 2026-12-20 P3          사용자가 예라고 한 검사 안 켜기(--off <검사 id> 끄기, --live 켠 것 보기)
 python3 -I tools/checks.py --scout --drafts 4          안 지키는 규칙의 검사 초안과 숫자(모델 부름)
+python3 -I tools/checks.py --test <spec.json>          검사 하나를 지난 28일 기록에 돌려 봄(모델 안 부름)
 python3 -I tools/selfimp.py check                      루프가 못 고치는 파일의 잠금 확인
 python3 -I tools/selfimp.py build | noise | lock       시험 문제 만들기 · 통과 폭 · 잠금(사람이 예라고 한 뒤 한 번)
 python3 -I tools/export.py                             규칙과 효과를 남에게 줄 수 있는 파일로(보내지 않음, 개인정보 검사)
@@ -39,6 +42,14 @@ python3 -I tools/export.py                             규칙과 효과를 남�
 
 같은 안에 두 번 답하면 마지막 답만 따릅니다(앞 답과 다르면 경고를 찍고 `overrides` 칸에 앞 답을 남김, `--list` 끝과 밤 보고 "경고" 절에 보임).
 최상위 `CLAUDE.md` 가 상한(100줄 · 6천 자, 전역 `docs/rules-guide.md`)을 넘었으면 사용자가 늘 지킬 지침을 직접 말한 경우가 아닌 줄더함 안과 글자를 늘리는 줄고침 안(줄일 줄을 셈)은 내지 않고 교훈을 관찰함으로 보냅니다(글자를 늘리지 않는 합치기 · 훅으로 안으로 다시 나오게). 지침이면 줄일 줄과 함께 냅니다.
+
+## 지키는 규칙
+
+보안 · 권한 · 비밀값 · 돈 · 남에게 보내는 메시지 · 되돌릴 수 없는 일에 닿는 규칙은 루프가 스스로 없애거나 고치지 못합니다.
+
+- 지우기 · 되돌리기 · 합치면서 지우기: 안을 내지 않고 기록만 남깁니다. `decide.py` 도 예로 받지 않습니다(`common.guard_cut`).
+- 권한 · 승인 · 비밀값을 느슨하게 하는 글: 안을 내지 않고, `decide.py` 도 예로 받지 않습니다(`common.loosens`). 꼭 필요하면 사람이 직접 고칩니다.
+- 막는 힘을 그대로 두고 고쳐 쓰는 안: 보고서에 「사용자만 결정」으로 냅니다.
 
 ## 상태 파일 (`state/`, git 밖)
 
@@ -63,7 +74,7 @@ python3 -I tools/export.py                             규칙과 효과를 남�
 | `board-send.log` | 보낸 줄 · 못 보낸 이유 |
 | `redo.json` · `redo-gaveup.jsonl` | 끝까지 못 돈 날짜와 시도 수(`{"날짜": {"tries", "why", "first", "at"}}`, 모델을 부르기 전에 적어 실행이 꺼져도 남음) · 세 번 돌려도 못 끝내 그만둔 날짜(다음 실행 알림판 위험 줄로 한 번 알리고 지움) |
 | `ledger.jsonl` | 규칙 효과 장부. 한 줄에 규칙 하나: 번호 · 반영 날짜 · 파일 · 지금 자리(줄 번호가 아니라 글로 찾음) · 막으려던 지적 · 쓰일 상황 · 보호 표시 · 앞뒤 숫자(`stat`) · 판정. 아니오로 정한 안은 `group: control`(규칙을 안 넣었을 때와 견줄 것) |
-| `complaints.jsonl` · `exposure.jsonl` | 확정된 지적마다 같은 지적인 규칙 번호 · 본 메시지마다 쓰일 상황이던 규칙 번호 |
+| `complaints.jsonl` · `exposure.jsonl` | 확정된 지적마다 같은 지적인 규칙 번호 · 본 메시지마다 쓰일 상황이던 규칙 번호. `u` 는 몇 번 규칙까지 봤는지 |
 | `checks/groups.json` · `checks/checks.json` · `checks/live.json` | 안 지킨 규칙 묶음 · 검사 초안과 숫자 · 사용자가 예라고 해 켠 검사(훅은 이 파일만 읽음) |
 | `exam/` | 자기 고치기 시험 문제: `dev.jsonl`(볼 때) · `test.jsonl`(채점만, 잠금) · `rules.txt` · `margin.json`(통과 폭, 잠금). 대화 원문이 들어 이 컴퓨터에만 |
 | `prompts/<이름>/vN.md` · `prompts/active.json` | 스스로 고친 지시문 버전과 켜진 버전. 바탕은 설치 폴더의 `prompts/` |

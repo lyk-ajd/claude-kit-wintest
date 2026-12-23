@@ -23,7 +23,7 @@ CHECKS = (('메일', re.compile(r'[\w.+-]+@[\w-]+\.[\w.]+')), ('전화번호', r
           ('긴 번호', re.compile(r'\d{7,}')), ('주소 · 링크', re.compile(r'https?://|\bwww\.|localhost|\b[\w-]+\.(?:com|co\.kr|kr|io|ai|dev|net)\b')),
           ('경로', re.compile(r'(?:~|/Users|/home|[A-Z]:\\)[/\\]|\b[\w-]+/[\w./-]+\.\w+')), ('세션 · 커밋 번호', re.compile(r'\b[0-9a-f]{7,40}\b')),
           ('사람 이름 + 부름말', re.compile(r'[가-힣]{2,4}\s?(?:님|씨|대표|팀장|실장|매니저|책임|선임|부장|과장|대리)(?![가-힣]*(?:들|용|별))')),
-          ('비밀값 꼴', re.compile(r'(?i)(?:key|token|secret|password)\s*[=:]\s*\S{6,}|\b(?:sk|xox[abp]|ghp)[-_]\w{8,}')))
+          ('비밀값 형식', re.compile(r'(?i)(?:key|token|secret|password)\s*[=:]\s*\S{6,}|\b(?:sk|xox[abp]|ghp)[-_]\w{8,}')))
 ROLE_OK = re.compile(r'(?:사용자|담당자|관리자|개발자|운영자|상대|손님|고객|팀원|지휘자|작성자|검토자|결정자)\s?님?')
 
 
