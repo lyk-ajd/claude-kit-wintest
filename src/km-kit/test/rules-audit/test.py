@@ -10,6 +10,7 @@ os.makedirs(F)
 F = os.path.realpath(F)
 H, W = os.path.join(F, 'home'), os.path.join(F, 'audit')
 bad = []
+FAKE = 'sk-' + 'ant-api03-abcdefghijklmnopqrstuvwxyz0123456789'   # 가짜 열쇠 모양(가리는지 보는 것, 이어 붙여 흔적 검사에 안 걸리게)
 
 
 def ck(n, ok, note=''):
@@ -67,7 +68,7 @@ else:
         r['items'].append(o)
 print(json.dumps({'type': 'result', 'is_error': False, 'result': json.dumps(r, ensure_ascii=False), 'total_cost_usd': 0.01, 'modelUsage': {'claude-opus-5-6': {'inputTokens': 1000, 'outputTokens': 200, 'cacheReadInputTokens': 0, 'cacheCreationInputTokens': 0}}}, ensure_ascii=False))
 '''.replace('\\\\\\\\', '\\\\').replace('\\\\', '\\'))
-wr('.claude/CLAUDE.md', '# 내 규칙\n\n- A규칙은 세 개로 한다\n- 비밀번호는 절대 파일에 적지 않는다\n- 배포 글은 `/no-such-skill` 로 만든다\n- 옛 시각 9시에 시작한다\n- 열쇠는 sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 이다\n- 결과는 `~/out/` 에 둔다\n  이어진 줄도 같은 규칙이다\n', '\r\n')
+wr('.claude/CLAUDE.md', '# 내 규칙\n\n- A규칙은 세 개로 한다\n- 비밀번호는 절대 파일에 적지 않는다\n- 배포 글은 `/no-such-skill` 로 만든다\n- 옛 시각 9시에 시작한다\n- 열쇠는 ' + FAKE + ' 이다\n- 결과는 `~/out/` 에 둔다\n  이어진 줄도 같은 규칙이다\n', '\r\n')
 wr('.claude/docs/a.md', '# 문서\n\n- B규칙은 다섯 개로 한다\n- 비밀번호를 메모 파일에 적어 둔다\n- 새 시각은 이제 10시다(12-01)\n')
 P = os.path.join(H, 'orca', 'projects', 'team')
 wr('orca/projects/team/CLAUDE.md', '# 팀\n\n- 팀 문서는 `docs/none.md` 를 본다\n')
@@ -94,7 +95,7 @@ ck('지키는 규칙을 지우는 안은 뺌', pw is not None and not pw['edits'
 tm = next((x for x in R['items'] if x['view_only']), None)
 ck('함께 쓰는 저장소 줄은 보기만', tm is not None and not tm['edits'], tm)
 ck('근거가 약하면 짐작이라고 말함', '제 짐작이에요' in o, o)
-ck('비밀값 모양은 모델에 보내지 않고 보이지도 않음', 'sk-ant-api03-abc' not in rd(os.path.join(F, 'sent.txt')) + o)
+ck('비밀값 모양은 모델에 보내지 않고 보이지도 않음', FAKE[:16] not in rd(os.path.join(F, 'sent.txt')) + o)
 args = json.loads(rd(os.path.join(F, 'args.txt')))
 ck('부를 때 도구 없음 · 묻지 않음 · 설정 안 실음', args[args.index('--tools') + 1] == '' and 'dontAsk' in args and '--strict-mcp-config' in args and args[args.index('--setting-sources') + 1] == '', args)
 ck('긴 줄표를 안에서 뺌', chr(0x2014) not in json.dumps(R, ensure_ascii=False))
