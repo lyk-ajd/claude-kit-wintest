@@ -849,6 +849,35 @@ k11b = {n: (by11b.get(n) or {}).get('kind') for n in ('a.mjs', 'd.py', 'x.py', '
 check('⑪ 설정에 안 걸리고 묶음도 「끝」이면 지운 필수 파일을 되살리지 않음(결정 · 「빼기」로 지운 것을 지킴)',
       r11b.returncode == 0 and all(k11b[n] not in (None, 'restore', 'new') for n in ('a.mjs', 'd.py', 'x.py')) and d11b.get('unfinished_items') == [],
       (k11b, d11b.get('unfinished_items')))
+# 깔렸던 필수 훅(d.py, 기록에 해시가 있음)이 설정에는 가드로 걸려 있고 파일만 없음 → 말없이 두지 않고 추천(다시 넣기)과 함께 묻는다(12-24)
+fd11 = by11b.get('d.py') or {}
+check('⑪ 깔렸던 필수 훅의 파일만 없어짐: 저절로 넣지 않고 「새 것으로」 추천으로 물음, 기록에 없던 훅(a.mjs)은 묻지 않음',
+      (fd11.get('kind'), fd11.get('why'), fd11.get('rec')) == ('ask', 'lost', 'new') and '파일만 없어짐' in r11b.stdout, (fd11, r11b.stdout[-300:]))
+
+
+def ans11(tag, ans):
+    """답을 적어 넣고(없으면 답 없음) 다시 견준 d.py 의 갈래"""
+    ap = os.path.join(T, 'ans11%s.json' % tag)
+    wr(ap, json.dumps({fd11['dest']: ans} if ans else {}, ensure_ascii=False))
+    a = subprocess.run([sys.executable, '-B', '-I', TOOL, 'apply', os.path.join(T, 'plan11%s.json' % tag), '--answers', ap,
+                        '--backup', os.path.join(HOME11, 'bk11' + tag), '--root', T], capture_output=True, text=True, encoding='utf-8', errors='replace', env=ENV11, stdin=subprocess.DEVNULL)
+    return a
+
+
+if fd11.get('kind') == 'ask':
+    a1 = ans11('b', None)
+    _, _, _, by_c = run11('c')
+    check('⑪ 없어진 훅: 답이 없으면 다음에도 다시 물음', a1.returncode == 0 and (by_c.get('d.py') or {}).get('why') == 'lost', (a1.stdout[-300:], a1.stderr[-300:], by_c.get('d.py')))
+    _keep = open(REC11, encoding='utf-8').read()
+    a2 = ans11('c', 'keep')
+    _, _, _, by_e = run11('e')
+    check('⑪ 없어진 훅: 「그대로」면 다시 묻지 않음', a2.returncode == 0 and (by_e.get('d.py') or {}).get('kind') == 'absent' and not os.path.exists(fd11['dest']), (a2.stderr[-300:], by_e.get('d.py')))
+    wr(REC11, _keep)
+    _, _, _, by_g = run11('g')
+    a3 = ans11('g', 'new')
+    check('⑪ 없어진 훅: 추천대로면 새 판 파일이 들어감', a3.returncode == 0 and os.path.isfile(fd11['dest']), (a3.stdout[-300:], a3.stderr[-300:], by_g.get('d.py')))
+    os.remove(fd11['dest'])
+    wr(REC11, json.dumps(_rec11b, ensure_ascii=False))
 check('⑪ 기록에 없는 파일: 깐 판보다 먼저 키트에 있던 것(결정으로 안 깐 훅)은 안 깐 것으로, 깐 판과 같은 날 생긴 것 · 기록에 다른 자리로 있는 것(지도가 옮김)은 새 파일로',
       k11b['a.mjs'] == 'absent' and k11b['f.py'] == 'new' and k11b['e.py'] == 'new', k11b)
 m11b = {x['item']: x for x in d11b.get('must_items', [])}
