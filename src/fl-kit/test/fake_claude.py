@@ -40,7 +40,7 @@ def main():
                 {'pid': 'P1', 'ids': [first], 'cause': os.environ.get('FEEDBACK_LOOP_FAKE_CAUSE') or '규칙없음', 'action': '줄더함', 'file': '~/.claude/CLAUDE.md', 'line': 2,
                  'old': '', 'new': '- 정리 형식은 사용자가 말한 대로 따른다(시험 안 1)', 'why': '시험 1번', 'directive': '', 'trim': {}},
                 {'pid': 'P2', 'ids': [last], 'cause': os.environ.get('FEEDBACK_LOOP_FAKE_CAUSE') or '규칙없음', 'action': '줄더함', 'file': '~/.claude/CLAUDE.md', 'line': 60,
-                 'old': '', 'new': '- 고친 뒤에는 바뀐 줄을 먼저 보여 준다(시험 안 2)', 'why': '시험 1번', 'directive': '', 'trim': {}}],
+                 'old': '', 'new': os.environ.get('FEEDBACK_LOOP_FAKE_NEW') or '- 고친 뒤에는 바뀐 줄을 먼저 보여 준다(시험 안 2)', 'why': '시험 1번', 'directive': '', 'trim': {}}],
             'observe': [], 'direction': [], 'again': [], 'memory_done': []}
     elif '규칙 파일 개선 안을 채점' in system:
         pids = re.findall(r'^## 안 (\S+)', user, re.M)

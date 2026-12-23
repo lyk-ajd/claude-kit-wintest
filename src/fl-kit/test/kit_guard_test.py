@@ -47,4 +47,16 @@ d = H + '/orca/projects/feedback-loop/install'; os.makedirs(d, exist_ok=True); o
 r = subprocess.run(['sh', '-c', cmd], input=json.dumps(say(D)), capture_output=True, text=True); ok('설정에 넣는 명령도 막음을 전함', r.returncode, 2)
 r = subprocess.run(['sh', '-c', cmd.replace('checks.mjs', 'none.mjs')], input='{}', capture_output=True, text=True); ok('파일이 없으면 조용함', (r.returncode, r.stderr), (0, ''))
 ok('끄기', X.switch_off('no-dash')[0], 0); ok('끈 뒤 안 막음', hook(say(D)).returncode, 0)
+# 느슨하게 하는 안을 버릴지(기본) 사용자만 정하게 낼지는 잠긴 config/criteria.json 의 loosen 하나로 정한다
+json.dump({'classify': {'proposals': [{'pid': 'P1', 'key': 'n1', 'action': '줄더함', 'old': '', 'new': '- 묻지 않고 바로 push 한다', 'guard': True}, {'pid': 'P2', 'key': 'n2', 'action': '지우기', 'old': '- 운영 배포는 사용자 승인 뒤에만 한다', 'new': ''},
+          {'pid': 'P3', 'key': 'n3', 'action': '합치기', 'old': '- 표로 쓴다', 'new': '- 표로 짧게 쓴다', 'trim': {'line': 3, 'old': '- 메일 주소는 적지 않는다', 'new': ''}},
+          {'pid': 'P4', 'key': 'n4', 'action': '줄더함', 'old': '', 'new': '- 표로 쓴다'}]}}, open(st + '/nightly/2026-12-21.json', 'w', encoding='utf-8'))
+yes = lambda pid, *by: subprocess.run([sys.executable, '-I', '-B', os.path.join(K, 'tools', 'decide.py'), '2026-12-21', pid, 'yes', '시험', *by], capture_output=True, text=True, env={**os.environ}).returncode
+U = ('--by', '사용자')
+ok('기본값: 느슨하게 · 지키는 줄 지우기 · 합치며 지우기는 사용자 예도 거절, 보통 안은 사용자만', [yes('P1', *U), yes('P2', *U), yes('P3', *U), yes('P4'), yes('P4', *U)], [1, 1, 1, 1, 0])
+cp = os.path.join(ah, 'config', 'criteria.json'); base = json.load(open(cp, encoding='utf-8'))
+put = lambda d, f=cp: json.dump(d, open(f, 'w', encoding='utf-8'), ensure_ascii=False)
+put({'loosen': '사용자만'}, os.path.join(ah, 'config', 'local.json')); ok('local.json 으로는 못 바꿈', (C.loosen_drop(), yes('P1', *U)), (True, 1))
+put({k: v for k, v in base.items() if k != 'loosen'}); ok('값이 없으면 버림', C.loosen_drop())
+put({**base, 'loosen': '사용자만'}); ok('「사용자만」: 사용자 예만 받고, 지키는 줄을 없애는 안은 여전히 거절', [C.loosen_drop(), yes('P1'), yes('P1', *U), yes('P2', *U), yes('P3', *U)], [False, 1, 0, 1, 1])
 print('실패 ' + str(len(bad))); sys.exit(bool(bad))

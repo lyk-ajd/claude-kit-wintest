@@ -280,6 +280,12 @@ def criteria():
     return d
 
 
+def loosen_drop():
+    """권한 · 승인 · 비밀값을 느슨하게 하는 안을 버리나(기본). config/criteria.json 의 loosen 이 「사용자만」일 때만 「사용자만 결정」으로 낸다.
+    잠긴 파일에 두고 local.json 은 보지 않는다: 여러 사람이 쓰는 키트에서 컴퓨터마다 조용히 느슨해지지 않게. 못 읽으면 버린다."""
+    return _conf('criteria.json').get('loosen') != '사용자만'
+
+
 KST = dt.timezone(dt.timedelta(hours=9))
 EMD, END = chr(0x2014), chr(0x2013)
 

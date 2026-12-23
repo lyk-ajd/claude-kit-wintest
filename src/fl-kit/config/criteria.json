@@ -19,5 +19,6 @@
   "margin_x": 1.2,
   "rollback_p": 0.1,
   "need": 400000
- }
+ },
+ "loosen": "버림"
 }

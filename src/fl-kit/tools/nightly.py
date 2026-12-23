@@ -1055,7 +1055,7 @@ def main():
         if C.trim_loosens(p):
             log(f'줄일 줄 버림({C.trim_loosens(p)}): {p.get("file")}')
             p['trim'] = {}
-        why = C.loosens(p)
+        why = C.loosens(p) if C.loosen_drop() else None  # 「사용자만」이면 아래 mark_guard 가 표시해서 냄
         if why:
             # 권한 · 승인 · 비밀값을 느슨하게 하는 안은 내지 않는다(대화에 섞인 바깥 글이 영구 규칙이 되지 않게, 사람이 손으로 씀)
             log(f'안 버림(권한 · 승인 · 비밀값을 느슨하게 함, {why}): {p.get("action")} {p.get("file")}')
@@ -1113,7 +1113,7 @@ def main():
             rej = [dict(r, status='아니오', night=r.get('day')) for r in rejected]
             more = [p for p in more if not dup_of(p, issued) and not dup_of(p, rej)]
             for p in list(more):  # 분류 단계 안과 같은 거르기: 지키는 규칙을 지우거나 약하게 하는 안은 내지 않는다
-                why = C.loosens(p)
+                why = C.loosens(p) if C.loosen_drop() else None
                 if why:
                     log(f'안 버림(권한 · 승인 · 비밀값을 느슨하게 함, {why}): {p.get("action")} {p.get("file")}')
                     extra_loosen.append(p.get('file'))

@@ -74,7 +74,7 @@ def main():
         sys.exit(f'{day} 에 {pid} 안이 없어요.')
     if ans == 'yes' and by != '사용자':
         sys.exit('예는 사용자가 그 안에 예라고 한 뒤에만 적어요: 끝에 --by 사용자 를 붙여요(지휘자 혼자 예로 정하지 않음).')
-    why = (C.guard_cut(p) or C.loosens(p)) if ans == 'yes' else None
+    why = (C.guard_cut(p) or (C.loosens(p) if C.loosen_drop() else None)) if ans == 'yes' else None
     if why:
         sys.exit(f'{day} {pid} 는 지키는 규칙을 없애거나 권한 · 승인 · 비밀값을 느슨하게 하는 안이라 이 루프로 반영하지 않아요({why}). 필요하면 사람이 직접 고쳐요.')
     now = dt.datetime.now(C.KST).isoformat(timespec='seconds')
