@@ -18,6 +18,8 @@ function Add-File($dir, $name) { Set-Content -Path (Join-Path $dir $name) -Value
 $Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('wg-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Force -Path (Join-Path $Tmp 'home') | Out-Null
 $env:HOME = Join-Path $Tmp 'home'; $env:GIT_CONFIG_NOSYSTEM = '1'
+$Nl = Join-Path $Tmp 'names.tsv'; $env:WINTEST_NAMES = $Nl.Replace('\', '/')
+[System.IO.File]::WriteAllText($Nl, "# 설명`r`n막을이름`t예시`r`n", (New-Object System.Text.UTF8Encoding($false)))
 $Rem = Join-Path $Tmp 'remote.git'; $Cl = Join-Path $Tmp 'c'; $Wt = Join-Path $Tmp 'wt'; $Cl2 = Join-Path $Tmp 'c2'
 $BadMail = 'user.email=someone@example.com'
 try {
@@ -100,6 +102,59 @@ try {
     Gx -C $Cl2 -c $BadMail commit -q -m f | Out-Null
     $o = Gx -C $Cl2 push -q origin 'HEAD:refs/heads/wintest-z-kit'
     Ok ($script:rc -ne 0) '그 사본에서도 막힘' $o
+
+    # 9 이름 목록(CRLF 로 저장한 목록도)
+    [System.IO.File]::WriteAllText((Join-Path $Cl 'n.txt'), "담당 막을이름`n", (New-Object System.Text.UTF8Encoding($false)))
+    Gx -C $Cl add n.txt | Out-Null; Gx -C $Cl commit -q -m n | Out-Null
+    $o = Gx -C $Cl push -q origin 'HEAD:refs/heads/wintest-x-kit'
+    Ok ($script:rc -ne 0) '목록의 이름이 든 줄은 막힘' $o
+    Ok ($o -notmatch '막을이름') '막힌 글에 이름을 찍지 않음' $o
+    Gx -C $Cl reset -q --hard 'HEAD~1' | Out-Null
+    $env:WINTEST_NAMES = 'C:/none/names.tsv'
+    $o = Gx -C $Cl push -q origin 'HEAD:refs/heads/wintest-v-kit'
+    Ok ($script:rc -ne 0) '이름 목록이 없으면 올리지 않음' $o
+    # 10 놓치던 자리(12-24 검토): 커밋 글 불릿 · 작성자 이름 · 태그 · ref 이름 · 폴더 이름 · UTF-16. 지킴이가 그 까닭으로 막은 것만 통과로 침
+    $Hx = 'HEAD:refs/heads/wintest-x-kit'
+    $env:WINTEST_NAMES = $Nl.Replace('\', '/')
+    $u8 = New-Object System.Text.UTF8Encoding($false)
+    function No($ref, $what, $why = '이름 목록에 있는 글자가') {
+        $o = Gx -C $Cl push -q --force origin $ref
+        Ok (($script:rc -ne 0) -and ($o -match $why) -and ($o -notmatch '막을이름')) $what $o
+    }
+    $msg = Join-Path $Tmp 'msg.txt'; [System.IO.File]::WriteAllText($msg, "고침`n`n- 막을이름 칸을 바꿈`n", $u8)
+    Gx -C $Cl commit -q --allow-empty -F $msg | Out-Null; No $Hx '커밋 글의 불릿 줄에 있어도 막힘'; Gx -C $Cl reset -q --hard 'HEAD~1' | Out-Null
+    Gx -C $Cl -c 'user.name=막을이름' commit -q --allow-empty -m a | Out-Null; No $Hx '작성자 이름에 있으면 막힘'; Gx -C $Cl reset -q --hard 'HEAD~1' | Out-Null
+    [System.IO.File]::WriteAllText($msg, "막을이름 태그`n", $u8)
+    Gx -C $Cl tag -a t1 -F $msg | Out-Null; No 'refs/tags/t1' '주석 태그의 글에 있으면 막힘'
+    No 'HEAD:refs/heads/wintest-막을이름' '원격에 생길 브랜치 이름에 있으면 막힘'
+    $dd = Join-Path $Cl '막을이름 자료'; New-Item -ItemType Directory -Force -Path $dd | Out-Null; [System.IO.File]::WriteAllText((Join-Path $dd 'a.txt'), "a`n", $u8)
+    Gx -C $Cl add -A | Out-Null; Gx -C $Cl commit -q -m d | Out-Null; No $Hx '폴더 이름에만 있어도 막힘'; Gx -C $Cl reset -q --hard 'HEAD~1' | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $Cl 'u.txt'), "첫 줄`n담당 막을이름`n", [System.Text.Encoding]::Unicode)
+    Gx -C $Cl add u.txt | Out-Null; Gx -C $Cl commit -q -m u | Out-Null; No $Hx 'UTF-16 파일 속에 있어도 막힘'; Gx -C $Cl reset -q --hard 'HEAD~1' | Out-Null
+    Add-File $Cl 'ok.txt'; Gx -C $Cl add ok.txt | Out-Null; Gx -C $Cl commit -q -m '- ok' | Out-Null
+    $o = Gx -C $Cl push -q --force origin $Hx
+    Ok ($script:rc -eq 0) '이름이 없는 커밋은 지나감' $o
+    # 11 압축 속: 윈도우 Git 의 perl · gzip 으로도 열리는지. 시험 압축은 윈도우 tar.exe · .NET 으로 만듦
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $Zs = Join-Path $Tmp 'zs'; $Zk = Join-Path $Tmp 'zk'; New-Item -ItemType Directory -Force -Path $Zs, $Zk | Out-Null
+    $body = (0..400 | ForEach-Object { "글 줄 글 줄 글 줄 $_" }) -join "`n"
+    [System.IO.File]::WriteAllText((Join-Path $Zk 'a.txt'), $body, $u8); [System.IO.File]::WriteAllText((Join-Path $Zs 'a.txt'), ($body + "`n담당 막을이름`n"), $u8)
+    $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+    function Pack($dir, $out) { if ($out -like '*.zip') { [System.IO.Compression.ZipFile]::CreateFromDirectory($dir, $out) } else { & $tar -czf $out -C $dir . 2>&1 | Out-Null } }
+    function Arc($what, $why) {
+        Gx -C $Cl add -A | Out-Null; Gx -C $Cl commit -q -m z | Out-Null
+        $o = Gx -C $Cl push -q --force origin $Hx
+        if ($why) { Ok (($script:rc -ne 0) -and ($o -match $why) -and ($o -notmatch '막을이름')) $what $o } else { Ok ($script:rc -eq 0) $what $o }
+        Gx -C $Cl reset -q --hard 'HEAD~1' | Out-Null
+    }
+    Pack $Zs (Join-Path $Cl 'a.tar.gz'); Arc 'tar.gz 속 글에 있으면 막힘' '이름 목록에 있는 글자가'
+    Pack $Zs (Join-Path $Cl 'a.zip'); Arc '실제로 압축된 zip 속 글에 있으면 막힘' '이름 목록에 있는 글자가'
+    $Zn = Join-Path $Tmp 'zn'; New-Item -ItemType Directory -Force -Path $Zn | Out-Null; Pack $Zs (Join-Path $Zn 'in.zip'); Pack $Zn (Join-Path $Cl 'two.tar.gz'); Arc 'tar.gz 안의 zip 속에 있어도 막힘' '이름 목록에 있는 글자가'
+    $okgz = Join-Path $Tmp 'ok.tar.gz'; Pack $Zk $okgz
+    [System.IO.File]::WriteAllBytes((Join-Path $Cl 'cut.tar.gz'), [byte[]]([System.IO.File]::ReadAllBytes($okgz)[0..399])); Arc '이름이 없어도 중간에 끊긴 tar.gz 는 못 올림' '압축을 못 열어'
+    Copy-Item $okgz (Join-Path $Cl 'ok.tar.gz'); Pack $Zk (Join-Path $Cl 'ok.zip'); Arc '깨끗한 tar.gz · zip 은 지나감' ''
+    [System.IO.File]::WriteAllText($Nl, "막을이름`t예시`r`n", [System.Text.Encoding]::Unicode)
+    Add-File $Cl 'ok2.txt'; Gx -C $Cl add ok2.txt | Out-Null; Gx -C $Cl commit -q -m ok2 | Out-Null; No $Hx '목록이 UTF-16 이면 올리지 않음' 'UTF-8 이 아니라'
 } catch {
     Ok $false '시험 도중 예외' $_.Exception.Message
 } finally {

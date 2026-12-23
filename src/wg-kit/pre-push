@@ -1,29 +1,243 @@
 #!/bin/sh
 # 공개 윈도우 시험 저장소(claude-kit-wintest) 사본에 까는 pre-push 지킴이(맥 · 윈도우 Git 공통, Git for Windows 는 sh 로 돌림).
 # 올릴 커밋(올리는 ref 에서 닿는 기록 전체)의 작성자 · 커밋한 사람 메일이 GitHub noreply(@users.noreply.github.com)가 아니면
-# 아무것도 올리지 않고 멈춘다. 12-07 사본 git 설정이 실명이라 공개 가지 셋에 실명 · 회사 메일 커밋 8개가 올라간 일 뒤에 만듦.
+# 아무것도 올리지 않고 멈춘다.
 # git 이 부름: $1 = 원격 이름, $2 = 주소, 표준 입력 = "<로컬 ref> <로컬 sha> <원격 ref> <원격 sha>" 줄들.
 # 까는 법: setup.sh(맥) · setup.ps1(윈도우). 메일은 화면에 찍지 않는다(어느 칸이 noreply 가 아닌지만).
-bad=0
+# 새로 올릴 커밋의 더한 줄 · 파일 이름 · 커밋 글 · 작성자 이름, 태그 글, 원격에 생길 ref 이름에 이름 목록(저장소 밖 ~/.config/share-kit/names.tsv,
+# 첫 칸)의 글자가 있어도 멈춘다. 지금 원격에 있는 커밋(ls-remote 로 물어봄)은 다시 보지 않는다. 풀어 쓴 한글(NFD) · UTF-16 · CP949 파일도 본다.
+# 압축 파일(gzip · tar · zip, 확장자가 아니라 내용으로 가림)은 열어서 안의 파일 이름과 글까지 보고, 압축 안의 압축도 연다. 못 여는 압축(깨짐 · 암호 · 모르는 방식)이 있으면 멈춘다.
+# 목록이 없거나 못 읽으면, 원격 · 커밋을 못 읽으면, perl 이 없으면 검사를 못 한 것이라 멈춘다. 걸린 이름은 화면에 찍지 않는다(12-24).
+names=${WINTEST_NAMES:-$HOME/.config/share-kit/names.tsv}
+GIT_NO_REPLACE_OBJECTS=1; export GIT_NO_REPLACE_OBJECTS
+[ -r "$names" ] || { echo "[wintest 지킴이] 이름 목록이 없어 멈춰요: $names (한 줄에 막을 글자 하나)" >&2; exit 1; }
+command -v perl >/dev/null 2>&1 || { echo "[wintest 지킴이] perl 이 없어 이름 검사를 못 해 멈춰요." >&2; exit 1; }
+W=$(mktemp) || { echo "[wintest 지킴이] 임시 파일을 못 만들어 멈춰요." >&2; exit 1; }
+export W; trap 'rm -f "$W"' EXIT
+url=${2:-${1:-origin}}
+there=$(git ls-remote "$url" 2>/dev/null) || { echo "[wintest 지킴이] 원격에 무엇이 있는지 못 읽어 멈춰요." >&2; exit 1; }
+there=$(printf '%s\n' "$there" | cut -f1 | sort -u)
+bad=0; named=0
 tab=$(printf '\t')
-while read -r lref lsha rref rsha; do
+while read -r _ lsha rref _; do
   [ -n "$lsha" ] || continue
   case "$lsha" in *[!0]*) ;; *) continue ;; esac   # 지우기 push: 올릴 커밋 없음
   list=$(git log --format="%h${tab}%ae${tab}%ce" "$lsha" 2>/dev/null) || {
-    echo "[wintest 지킴이] $lref 의 기록을 못 읽어 멈춰요." >&2; exit 1; }
+    echo "[wintest 지킴이] 올릴 브랜치의 기록을 못 읽어 멈춰요." >&2; exit 1; }
   while IFS="$tab" read -r h ae ce; do
     [ -n "$h" ] || continue
     for pair in "작성자:$ae" "커밋한 사람:$ce"; do
       who=${pair%%:*}; mail=$(printf '%s' "${pair#*:}" | tr 'A-Z' 'a-z')
       case "$mail" in
         *@users.noreply.github.com) ;;
-        *) echo "[wintest 지킴이] $lref 커밋 $h: $who 메일이 GitHub noreply 가 아니에요." >&2; bad=$((bad + 1)) ;;
+        *) echo "[wintest 지킴이] 커밋 $h: $who 메일이 GitHub noreply 가 아니에요." >&2; bad=$((bad + 1)) ;;
       esac
     done
   done <<EOF
 $list
 EOF
+  # perl 이 git 을 직접 불러 읽는다. 끝 코드: 0 깨끗함, 1 이름이 있음, 그 밖은 검사를 못 함
+  THERE=$there perl - "$names" "$lsha" "$rref" <<'PL'
+use strict; no warnings;
+my ($list, $top, $rref) = @ARGV;
+binmode STDERR;
+sub stop { print STDERR "[wintest 지킴이] $_[0]\n"; exit 2 }
+my $full = eval { require Unicode::Normalize; 1 };
+sub flat {  # 풀어 쓴 한글을 붙여 쓴 한글로(반대로 하면 받침 없는 이름이 받침 있는 글자에 걸림: 「지우」와 「지운」), 영문은 소문자로
+  my $s = lc shift;
+  return Unicode::Normalize::NFC($s) if $full;
+  $s =~ s/([\x{1100}-\x{1112}])([\x{1161}-\x{1175}])([\x{11A8}-\x{11C2}]?)/chr(0xAC00 + ((ord($1) - 0x1100) * 21 + ord($2) - 0x1161) * 28 + (length $3 ? ord($3) - 0x11A7 : 0))/ge;
+  return $s;
+}
+sub apart {  # 붙여 쓴 한글을 풀어 쓴 바이트로(글자가 깨진 파일에서 찾을 때)
+  my $s = shift;
+  $s =~ s/([\x{AC00}-\x{D7A3}])/my $i = ord($1) - 0xAC00; my $t = $i % 28; chr(0x1100 + int($i \/ 588)) . chr(0x1161 + int(($i % 588) \/ 28)) . ($t ? chr(0x11A7 + $t) : '')/ge;
+  return $s;
+}
+sub git {
+  open(my $h, '-|', 'git', @_) or stop('git 을 못 불러 멈춰요.');
+  binmode $h; local $/; my $o = <$h>;
+  close($h) or stop('커밋 내용을 못 읽어 멈춰요.');
+  return defined $o ? $o : '';
+}
+open(my $f, '<', $list) or stop('이름 목록을 못 읽어 멈춰요.');
+binmode $f; my $raw = do { local $/; <$f> }; close $f;
+$raw = '' unless defined $raw;
+$raw =~ s/^\xEF\xBB\xBF//;
+stop('이름 목록이 UTF-8 이 아니라 멈춰요(메모장이면 UTF-8 로 다시 저장).') if $raw =~ /\x00/ or !utf8::decode($raw);
+my $enc = eval { require Encode; 1 };
+print STDERR "[wintest 지킴이] 이 perl 에 Encode 가 없어 CP949 로 저장한 파일은 못 봐요(나머지는 봄).\n" unless $enc;
+my (@text, @byte);
+for my $l (split /\r\n|\n|\r/, $raw) {
+  next if $l =~ /^\s*#/;
+  my ($w) = split /\t/, $l, 2;
+  $w = '' unless defined $w;
+  $w =~ s/^[\s\x{FEFF}]+|[\s\x{FEFF}]+$//g;
+  next unless length $w;
+  push @text, flat($w);
+  for my $u (my @two = ($w, apart($w))) { utf8::encode($u); push @byte, $u }
+  push @byte, join('', map { pack 'v', ord } split //, $w), join('', map { pack 'n', ord } split //, $w);
+  if ($enc) { my $c = eval { Encode::encode('cp949', $w, 1) }; push @byte, $c if defined $c && length $c }
+}
+stop('이름 목록이 비어 멈춰요.') unless @text;
+sub hits {  # 걸린 줄 수
+  my $b = shift; my $n = 0;
+  for my $l (split /\n/, $b) {
+    my $t = $l; next unless utf8::decode($t);
+    $t = flat($t);
+    $n++ if grep { index($t, $_) >= 0 } @text;
+  }
+  $n ||= grep { index($b, $_) >= 0 } @byte;
+  return $n;
+}
+# 압축 열기: 푸는 것은 gzip 명령 하나로(윈도우 Git 의 perl 에 압축 모듈이 없을 수 있음), tar · zip 의 짜임은 여기서 읽는다
+my ($MAX, $DEEP) = (1 << 30, 4);
+sub gunz {
+  my $what = pop; my $o = '';
+  open(my $w, '>', $ENV{W}) or stop('임시 파일을 못 써 멈춰요.'); binmode $w; print $w $_[0]; close($w) or stop('임시 파일을 못 써 멈춰요.');
+  open(my $h, '-|', 'gzip -dc < "$W" 2>/dev/null') or stop('gzip 을 못 불러 멈춰요.');
+  binmode $h; while (read($h, my $b, 1 << 20)) { $o .= $b; stop("$what: 풀면 너무 커서 멈춰요.") if length($o) > $MAX }
+  close($h) or stop("$what: 압축을 못 열어 멈춰요(깨졌거나 gzip 이 없음).");
+  return $o;
+}
+sub kind {  # $_[0] 내용, $_[1] 파일 이름
+  return 'gz' if substr($_[0], 0, 2) eq "\x1f\x8b";
+  return 'zip' if substr($_[0], 0, 4) =~ /^PK(?:\x03\x04|\x05\x06|\x07\x08)/;
+  return 'tar' if length($_[0]) > 262 and substr($_[0], 257, 5) eq 'ustar';
+  return 'other' if substr($_[0], 0, 8) =~ /^(?:BZh[1-9]|\xFD7zXZ|7z\xBC\xAF|\x28\xB5\x2F\xFD|Rar!|\x1f\x9d|\x04\x22\x4D\x18)/;
+  return '' if substr($_[0], 0, 4) eq "\0\x05\x16\x07";  # 맥 tar 가 끼우는 확장 속성(._이름.zip): 압축이 아님
+  return 'tar' if $_[1] =~ /\.tar$/i;
+  return 'other' if $_[1] =~ /\.(?:t?gz|zip|bz2|tbz2?|xz|txz|7z|zst|rar|lz4)$/i;  # 이름은 압축인데 내용이 아님: 깨진 것
+  return '';
+}
+sub untar {  # [이름 글, 내용] 들
+  my ($p, $n, $size, @e) = (0, '', undef); my $what = $_[1];
+  while ($p < length $_[0]) {
+    my $h = substr($_[0], $p, 512);
+    last if $h !~ /[^\0]/;
+    my $sum = length($h) == 512 ? unpack('%32C*', substr($h, 0, 148) . (' ' x 8) . substr($h, 156)) : -1;
+    my ($want) = substr($h, 148, 8) =~ /([0-7]+)/;
+    stop("$what: tar 를 못 읽어 멈춰요.") unless defined $want and oct($want) == $sum;
+    my $f = substr($h, 124, 12); my $k = substr($h, 156, 1);
+    my $s = 0; if (ord($f) & 0x80) { $s = $s * 256 + $_ for unpack 'C*', substr($f, 4) } else { $s = oct($f =~ /([0-7]+)/ ? $1 : 0) }
+    $s = $size if defined $size and $k !~ /[xgLK]/;
+    my $d = substr($_[0], $p + 512, $s);
+    stop("$what: tar 가 중간에 끊겨 멈춰요.") if length($d) != $s;
+    $p += 512 + int(($s + 511) / 512) * 512;
+    if ($k =~ /[xgLK]/) { $n .= "$d\n"; $size = $1 if $k eq 'x' and $d =~ /^\d+ size=(\d+)$/m; next }
+    (my $z = join "\n", substr($h, 345, 155), substr($h, 0, 100), substr($h, 157, 100), substr($h, 265, 32), substr($h, 297, 32)) =~ s/\0+//g;
+    push @e, ["$n$z", $d]; ($n, $size) = ('', undef);
+  }
+  return @e;
+}
+sub unzip {
+  my $what = $_[1]; my $no = sub { stop("$what: zip 을 못 열어 멈춰요($_[0]).") };
+  my $e = rindex($_[0], "PK\x05\x06"); $no->('목차가 없음') if $e < 0 or length($_[0]) < $e + 22;
+  my ($cnt, $csz, $coff) = unpack 'x10 v V V', substr($_[0], $e, 22);
+  $no->('너무 큰 방식') if $cnt == 0xFFFF or $coff == 0xFFFFFFFF;
+  my $p = $e - $csz; my $skew = $p - $coff; $no->('목차가 어긋남') if $p < 0 or $skew < 0;
+  my ($gz, @e, @len) = ('');
+  for (1 .. $cnt) {
+    my @c = unpack 'a4 v v v v v v V V V v v v v v V V', substr($_[0], $p, 46);
+    $no->('목차가 깨짐') if @c < 17 or $c[0] ne "PK\x01\x02";
+    my ($flag, $way, $crc, $cs, $us, $off) = @c[3, 4, 7, 8, 9, 16];
+    my $n = substr($_[0], $p + 46, $c[10] + $c[11] + $c[12]); $n = substr($n, 0, $c[10]) . "\n" . substr($n, $c[10]);
+    $p += 46 + $c[10] + $c[11] + $c[12];
+    $no->('암호가 걸림') if $flag & 1;
+    $no->('너무 큰 방식') if grep { $_ == 0xFFFFFFFF } $cs, $us, $off;
+    my $l = substr($_[0], $off + $skew, 30); $no->('파일 자리가 어긋남') if length($l) < 30 or substr($l, 0, 4) ne "PK\x03\x04";
+    my $d = substr($_[0], $off + $skew + 30 + unpack('x26 v', $l) + unpack('x28 v', $l), $cs); $no->('중간에 끊김') if length($d) != $cs;
+    if ($way == 0) { push @e, [$n, $d] }
+    elsif ($way == 8) { $gz .= "\x1f\x8b\x08\0\0\0\0\0\0\x03" . $d . pack('V V', $crc, $us); push @e, [$n, undef, $us] }  # gzip 조각으로 이어 한 번에 푼다
+    else { $no->('모르는 압축 방식') }
+  }
+  if (length $gz) {
+    my $o = gunz($gz, $what); my $q = 0;
+    for my $x (grep { !defined $_->[1] } @e) { $x->[1] = substr($o, $q, $x->[2]); $q += $x->[2] }
+    $no->('풀린 크기가 다름') if $q != length $o;
+  }
+  return (@e, [substr($_[0], $e + 22), '']);
+}
+sub look {  # 압축이면 열어서 걸린 곳 수. $_[0] 내용, $_[1] 파일 이름, $_[2] 화면에 찍을 이름, $_[3] 깊이
+  my (undef, $name, $what, $deep) = @_;
+  my $k = kind($_[0], $name) or return 0;
+  stop("$what: 이 압축은 열 줄 몰라 멈춰요(깨졌거나 다른 방식).") if $k eq 'other';
+  stop("$what: 압축이 너무 여러 겹이라 멈춰요.") if $deep > $DEEP;
+  if ($k eq 'gz') {
+    my $in = $name; $in =~ s/\.tgz$/.tar/i or $in =~ s/\.gz$//i;
+    my $o = gunz($_[0], $what);
+    my $n = hits(substr($_[0], 0, 512));  # 머리에 든 원래 파일 이름
+    return $n + (kind($o, $in) ? look($o, $in, $what, $deep + 1) : hits($o));
+  }
+  my $n = 0;
+  for my $e ($k eq 'tar' ? untar($_[0], $what) : unzip($_[0], $what)) {
+    my ($f) = grep { length } split /\n/, $e->[0];
+    $f = '' unless defined $f;
+    $n += hits($e->[0]) + hits($e->[1]);
+    $n += look($e->[1], $f, "$what 안의 " . (hits($f) ? '(이름 가림)' : $f), $deep + 1);
+  }
+  return $n;
+}
+my $bad = 0;
+sub say_bad { print STDERR "[wintest 지킴이] $_[0]: 이름 목록에 있는 글자가 $_[1] 곳에 있어요.\n"; $bad = 1 }
+my $n = hits($rref); say_bad('원격에 생길 브랜치 · 태그 이름', $n) if $n;
+my $o = $top;
+while (1) {  # 주석 태그: 글 · 단 사람 이름과 메일(태그가 태그를 가리키면 끝까지)
+  my $k = git('cat-file', '-t', $o); $k =~ s/\s+//g;
+  last if $k ne 'tag';
+  my $t = git('cat-file', 'tag', $o);
+  $n = hits($t); say_bad('태그 ' . substr($o, 0, 7), $n) if $n;
+  if ($t =~ /^tagger [^\n]*<([^>\n]*)>/m and lc($1) !~ /\@users\.noreply\.github\.com$/) {
+    print STDERR '[wintest 지킴이] 태그 ' . substr($o, 0, 7) . ": 태그 단 사람 메일이 GitHub noreply 가 아니에요.\n"; $bad = 1;
+  }
+  ($o) = $t =~ /^object ([0-9a-f]+)/ or stop('태그를 못 읽어 멈춰요.');
+}
+my @have = grep { /^[0-9a-f]{40,64}$/ && system("git cat-file -e $_ 2>/dev/null") == 0 } split /\s+/, $ENV{THERE} || '';
+my %done;
+for my $c (split /\s+/, git('rev-list', $top, '--not', @have)) {
+  my $s = substr($c, 0, 7);
+  $n = hits(git('cat-file', 'commit', $c)) || hits(git('show', '-s', '--no-color', '--encoding=UTF-8', '--format=%an%n%cn%n%B', $c));
+  say_bad("커밋 $s 의 글 · 작성자 이름", $n) if $n;
+  my @r = split /\0/, git('diff-tree', '-r', '-m', '--root', '--no-commit-id', '--no-renames', '--no-abbrev', '--diff-filter=d', '--raw', '-z', $c);
+  my (@path, %file);
+  while (@r) {  # ":옛모드 새모드 옛sha 새sha 상태" 와 경로가 번갈아 나옴
+    my ($m, $path) = splice @r, 0, 2;
+    my ($mode, $sha) = $m =~ /^:\d+ (\d+) [0-9a-f]+ ([0-9a-f]+) / or stop('바뀐 파일 목록을 못 읽어 멈춰요.');
+    push @path, $path; $file{$sha} = $path if $mode =~ /^100/ and !$done{$sha}++;
+  }
+  $n = hits(join "\n", @path);
+  say_bad("커밋 $s 의 파일 이름", $n) if $n;
+  if (%file) {  # 압축 파일은 통째로 열어 본다(한 번에 읽어 프로세스를 아낌)
+    open(my $w, '>', $ENV{W}) or stop('임시 파일을 못 써 멈춰요.'); print $w "$_\n" for sort keys %file; close $w;
+    open(my $h, '-|', 'git cat-file --batch < "$W"') or stop('git 을 못 불러 멈춰요.'); binmode $h;
+    my @zip;
+    while (defined(my $l = <$h>)) {
+      my ($sha, $size) = $l =~ /^([0-9a-f]+) blob (\d+)$/ or stop('파일 내용을 못 읽어 멈춰요.');
+      my $d = ''; while (length($d) < $size) { read($h, $d, $size - length($d), length($d)) or stop('파일 내용을 못 읽어 멈춰요.') }
+      read($h, my $nl, 1);
+      push @zip, [$file{$sha}, $d] if kind($d, $file{$sha});
+    }
+    close($h) or stop('파일 내용을 못 읽어 멈춰요.');
+    for my $z (@zip) {
+      my $what = "커밋 $s 의 압축 파일 " . (hits($z->[0]) ? '(이름 가림)' : $z->[0]);
+      $n = look($z->[1], $z->[0], $what, 1); say_bad($what, $n) if $n;
+    }
+  }
+  my ($in, $add) = (0, '');
+  for my $l (split /(?<=\n)/, git('show', '-m', '--text', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '-U0', '--format=', $c)) {
+    if ($l =~ /^diff --git /) { $in = 0 } elsif ($l =~ /^\@\@ /) { $in = 1 }
+    elsif ($in and $l =~ /^\+/) { $add .= substr($l, 1) }
+  }
+  $n = hits($add); say_bad("커밋 $s 의 더한 줄", $n) if $n;
+}
+exit $bad;
+PL
+  case $? in 0) ;; 1) named=$((named + 1)) ;; *) echo "[wintest 지킴이] 이름 검사를 끝내지 못해 아무것도 올리지 않았어요." >&2; exit 1 ;; esac
 done
+if [ "$named" -gt 0 ]; then
+  echo "[wintest 지킴이] 아무것도 올리지 않았어요. 예시 이름으로 바꾼 뒤 그 커밋을 고쳐 다시 올리세요(위에 새 커밋을 얹어도 옛 커밋이 같이 공개돼요)." >&2
+  exit 1
+fi
 if [ "$bad" -gt 0 ]; then
   echo "[wintest 지킴이] noreply 가 아닌 칸 $bad 곳: 아무것도 올리지 않았어요(공개 저장소라 올리면 실명 · 회사 메일이 드러나요)." >&2
   echo "  고치는 법: 사본에 setup 을 다시 돌린 뒤(user.email = kit-test@users.noreply.github.com)," >&2
