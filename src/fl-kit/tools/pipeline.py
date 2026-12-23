@@ -12,7 +12,7 @@ import common as C
 MODELS = {'scan': os.environ.get('FL_SCAN_MODEL', 'haiku'), 'verify': os.environ.get('FL_VERIFY_MODEL', 'opus'),
           'classify': os.environ.get('FL_CLASSIFY_MODEL', 'opus'), 'grade': 'opus'}
 BATCH = {'scan': 25, 'verify': 8, 'grade': 8}
-WORKERS = 4
+WORKERS = max(1, int(os.environ.get('FL_WORKERS') or 4))  # 한꺼번에 부르는 claude 수(낮에 손으로 돌릴 때는 FL_WORKERS=2)
 
 
 def _system(name, **kw):
@@ -247,9 +247,9 @@ def _ctx_texts(observe=(), rejected=(), issued=(), memories=()):
     return obs, rej, iss, mem
 
 
-def classify(conf, budget, log, observe=(), rejected=(), memories=(), max_props=10, issued=(), others=()):
-    """conf: [(msg, verify결과)]. 원인 · 고칠 안 JSON 을 돌려준다."""
-    bundle, files = rules_bundle([m.get('cwd', '') for m, _ in conf])
+def classify(conf, budget, log, observe=(), rejected=(), memories=(), max_props=10, issued=(), others=(), frozen=''):
+    """conf: [(msg, verify결과)]. 원인 · 고칠 안 JSON 을 돌려준다. frozen: 굳혀 둔 규칙 묶음(자기 고치기 채점만, 규칙 파일이 바뀌어도 같은 문제가 되게)."""
+    bundle, files = (frozen, []) if frozen else rules_bundle([m.get('cwd', '') for m, _ in conf])
     sizes = []
     for f in files:
         z = C.rule_size(f)
@@ -430,8 +430,8 @@ def judge_useful(props, b, log, msgs, phase='nightly-useful'):
     return C.strip_dashes(out)
 
 
-def grade_cause(conf, budget, log):
-    bundle, _ = rules_bundle([m.get('cwd', '') for m, _ in conf])
+def grade_cause(conf, budget, log, frozen=''):
+    bundle = frozen or rules_bundle([m.get('cwd', '') for m, _ in conf])[0]
     system = C.load_prompt('grade-cause.md') + '\n\n# 규칙 파일\n' + bundle
     out = {}
     for batch in _batches(conf, 15):

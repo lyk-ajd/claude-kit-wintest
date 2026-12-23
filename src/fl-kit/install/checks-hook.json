@@ -1,0 +1,39 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$HOME/orca/projects/feedback-loop/install/checks.mjs\"; if [ -f \"$f\" ] && command -v node >/dev/null 2>&1; then node \"$f\"; fi",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|SendMessage",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$HOME/orca/projects/feedback-loop/install/checks.mjs\"; if [ -f \"$f\" ] && command -v node >/dev/null 2>&1; then node \"$f\"; fi",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$HOME/orca/projects/feedback-loop/install/checks.mjs\"; if [ -f \"$f\" ] && command -v node >/dev/null 2>&1; then node \"$f\"; fi",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

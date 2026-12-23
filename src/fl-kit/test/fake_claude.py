@@ -35,16 +35,39 @@ def main():
     elif '**원인**을 가리고' in system:
         first, last = (ids[0], ids[-1]) if ids else ('', '')
         phase, out = 'classify', {
-            'items': [{'id': i, 'cause': '규칙없음', 'rule_ref': '', 'why': '시험'} for i in ids],
+            'items': [{'id': i, 'cause': os.environ.get('FEEDBACK_LOOP_FAKE_CAUSE') or '규칙없음', 'rule_ref': '', 'why': '시험'} for i in ids],
             'proposals': [
-                {'pid': 'P1', 'ids': [first], 'cause': '규칙없음', 'action': '줄더함', 'file': '~/.claude/CLAUDE.md', 'line': 2,
+                {'pid': 'P1', 'ids': [first], 'cause': os.environ.get('FEEDBACK_LOOP_FAKE_CAUSE') or '규칙없음', 'action': '줄더함', 'file': '~/.claude/CLAUDE.md', 'line': 2,
                  'old': '', 'new': '- 정리 형식은 사용자가 말한 대로 따른다(시험 안 1)', 'why': '시험 1번', 'directive': '', 'trim': {}},
-                {'pid': 'P2', 'ids': [last], 'cause': '규칙없음', 'action': '줄더함', 'file': '~/.claude/CLAUDE.md', 'line': 60,
+                {'pid': 'P2', 'ids': [last], 'cause': os.environ.get('FEEDBACK_LOOP_FAKE_CAUSE') or '규칙없음', 'action': '줄더함', 'file': '~/.claude/CLAUDE.md', 'line': 60,
                  'old': '', 'new': '- 고친 뒤에는 바뀐 줄을 먼저 보여 준다(시험 안 2)', 'why': '시험 1번', 'directive': '', 'trim': {}}],
             'observe': [], 'direction': [], 'again': [], 'memory_done': []}
     elif '규칙 파일 개선 안을 채점' in system:
         pids = re.findall(r'^## 안 (\S+)', user, re.M)
         phase, out = 'useful', [{'pid': p, 'verdict': 'useful', 'why': '시험'} for p in pids]
+    elif '# 규칙 목록' in system and '규칙 장부의 판정자' in system:  # 12-24 장부: 지적마다 첫 규칙과 같다고 답함
+        phase, out = 'recur', [{'id': i, 'blame': '시험', 'same': ['R1'], 'near': []} for i in re.findall(r'^(C\d+): ', user, re.M)]
+    elif '# 상황 목록' in system:
+        phase, out = 'expose', [{'id': i, 'r': ['R1']} for i in re.findall(r'^### (M\d+)$', user, re.M)]
+    elif '지금 어느 줄에 있는지 찾는' in system:
+        phase, out = 'locate', [{'key': k, 'line': 0} for k in re.findall(r'^- key (\S+):', user, re.M)]
+    elif '실제로 지적을 줄이는지 보고' in system:
+        phase, out = 'revise', [{'key': k, 'action': '검사로', 'file': '', 'line': 0, 'new': '시험 검사: 마지막 글에 표가 없으면 알림', 'drop': 0, 'why': '시험'}
+                                for k in re.findall(r'^## key (\S+)', user, re.M)]
+    elif re.search(r'^## key \S+\n갈래:', user, re.M):
+        phase, out = 'target', [{'key': k, 'target': 'Claude 가 정리 형식을 사용자가 말한 대로 하지 않았다', 'when': '정리 글을 쓸 때', 'guard': False}
+                                for k in re.findall(r'^## key (\S+)', user, re.M)]
+    elif '정답표를 만드는 채점자' in system and ids:
+        phase, out = 'grade', [{'id': i, 'label': 'Y', 'kind': '정정', 'sure': '높음', 'reason': '시험'} for i in ids]
+    elif '어긴 규칙끼리 묶는 사람' in system:
+        vs = re.findall(r'^(V\d+) \|', user, re.M)
+        phase, out = 'group', [{'g': '', 'ids': vs, 'rule': '정리 형식은 사용자가 말한 대로', 'ref': '~/.claude/CLAUDE.md:2', 'machine': 'yes', 'how': '시험'}]
+    elif '검사(정규식)를 짜는 사람' in system:
+        phase, out = 'check', {'id': 'sim-check', 'where': 'say', 'scope': '', 'any': ['정리'], 'all': [], 'not': [], 'say': '시험 검사'}
+    elif '정말 그 규칙을 어긴 것인지' in system:
+        phase, out = 'checkjudge', [{'id': i, 'v': 'Y', 'why': '시험'} for i in re.findall(r'^### (H\d+)$', user, re.M)]
+    elif '판정 지시문을 다듬는 사람' in system:
+        phase, out = 'self', {'why': '시험', 'edits': []}
     else:
         phase, out = 'other', []
     d = os.environ.get('FEEDBACK_LOOP_FAKE_DIR')

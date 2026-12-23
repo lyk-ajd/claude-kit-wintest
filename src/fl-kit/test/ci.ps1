@@ -155,8 +155,8 @@ try {
         if ($hi -gt 0) { Fail ('fake-claude.cmd 에 ASCII 밖 바이트 ' + $hi + '개'); return }
         $files = @()
         foreach ($f in @('run.ps1', 'install.ps1', 'README.md')) { $files += Get-Item -LiteralPath (Join-Path $Src $f) }
-        foreach ($d in @('win', 'test', 'tools', 'prompts')) {
-            $files += @(Get-ChildItem -LiteralPath (Join-Path $Src $d) -File | Where-Object { @('.ps1', '.py', '.md', '.cmd', '.mjs', '.html') -contains $_.Extension })
+        foreach ($d in @('win', 'test', 'tools', 'prompts', 'config')) {
+            $files += @(Get-ChildItem -LiteralPath (Join-Path $Src $d) -File | Where-Object { @('.ps1', '.py', '.md', '.cmd', '.mjs', '.html', '.json') -contains $_.Extension })
         }
         $dash = @()
         foreach ($f in $files) {
@@ -176,6 +176,20 @@ try {
     Check '잠금: 맥 · 윈도우 공용 file_lock(다른 프로세스가 쥔 동안 기다림, 네 프로세스 80줄 그대로)' {
         $r = Invoke-Py @((Join-Path (Join-Path $Src 'tools') 'lock_test.py')) 180
         if ($r.Code -ne 0) { Fail ('끝 코드 ' + $r.Code + ': ' + (Get-Tail ($r.Out + $r.Err) 4)) } else { Pass (Get-Tail $r.Out 3) }
+    }
+
+    Check '규칙 효과 장부 · 검사 꼴 · 자기 고치기: 경우 시험(모델 안 부름)' {
+        $r = Invoke-Py @((Join-Path $Here 'effect_test.py')) 300
+        $bad = @(([string]$r.Out -split "`r?`n") | Where-Object { $_ -match '^실패 \|' })
+        $n = @(([string]$r.Out -split "`r?`n") | Where-Object { $_ -match '^통과 \|' }).Count
+        if ($r.Code -ne 0 -or $bad.Count -gt 0 -or $n -lt 40) { Fail ('끝 코드 ' + $r.Code + ', 통과 ' + $n + ': ' + ($bad -join ' / ') + ' ' + (Get-Tail $r.Err 4)) } else { Pass ('통과 ' + $n) }
+    }
+
+    Check '키트 안전 장치: 지키는 규칙 지우기 · 되돌리기 안 버림, 사용자 예가 있는 검사만 켜짐, 훅 명령이 막음을 전함(모델 안 부름)' {
+        $r = Invoke-Py @((Join-Path $Here 'kit_guard_test.py'), $Src, (Join-Path $Root 'kitguard')) 300
+        $bad = @(([string]$r.Out -split "`r?`n") | Where-Object { $_ -match '^실패 \|' })
+        $n = @(([string]$r.Out -split "`r?`n") | Where-Object { $_ -match '^통과 \|' }).Count
+        if ($r.Code -ne 0 -or $bad.Count -gt 0 -or $n -lt 20) { Fail ('끝 코드 ' + $r.Code + ', 통과 ' + $n + ': ' + ($bad -join ' / ') + ' ' + (Get-Tail $r.Err 4)) } else { Pass ('통과 ' + $n) }
     }
 
     Check 'claude 명령: 윈도우 갈래는 시스템 글을 파일로(--system-prompt-file), 명령줄 32,767자 밑' {
@@ -217,6 +231,7 @@ os.makedirs(repo, exist_ok=True)
 subprocess.run(['git', 'init', '-q', repo], check=True)
 open(os.path.join(repo, 'CLAUDE.md'), 'w', encoding='utf-8').write('# 시험\n')
 fs = pipeline.project_rule_files(repo)
+nightly.OWNERS = {'~/.claude/docs/planning-docs.md': '시험 주인', '~/.claude/docs/messages.md': '시험 주인'}  # 주인은 PC 설정(config/local.json)에서 옴
 own = bool(nightly.owner('~\\.claude\\docs\\planning-docs.md')) and bool(nightly.owner('~/.claude/docs/messages.md'))
 same = nightly._same_file('~/.claude/CLAUDE.md', '~\\.claude\\CLAUDE.md')
 print(('ok' if len(fs) == 1 and own and same else 'bad') + ' 파일 ' + str(len(fs)) + ' 주인 ' + str(own) + ' 같은 파일 ' + str(same))
@@ -663,7 +678,7 @@ except subprocess.TimeoutExpired:
         Check 'install: .ps1 에 BOM 이 빠졌으면 복사 전에 멈춤' {
             $nb = Join-Path $Root 'nobom'
             New-Item -ItemType Directory -Path $nb -Force | Out-Null
-            foreach ($d in @('win', 'tools', 'prompts')) { Copy-Item -LiteralPath (Join-Path $Src $d) -Destination $nb -Recurse -Force }
+            foreach ($d in @('win', 'tools', 'prompts', 'config')) { Copy-Item -LiteralPath (Join-Path $Src $d) -Destination $nb -Recurse -Force }
             foreach ($f in @('install.ps1', 'README.md')) { Copy-Item -LiteralPath (Join-Path $Src $f) -Destination $nb -Force }
             $b = [System.IO.File]::ReadAllBytes((Join-Path $Src 'run.ps1'))
             [System.IO.File]::WriteAllBytes((Join-Path $nb 'run.ps1'), $b[3..($b.Length - 1)])
@@ -706,7 +721,7 @@ except subprocess.TimeoutExpired:
     } else {
         # 작업 스케줄러가 없는 곳(맥 미리 보기): 설치가 복사할 것만 손으로 옮겨 흐름 시험을 이어 감
         New-Item -ItemType Directory -Path $AgentDir -Force | Out-Null
-        foreach ($d in @('win', 'tools', 'prompts')) { Copy-Item -LiteralPath (Join-Path $Src $d) -Destination $AgentDir -Recurse -Force }
+        foreach ($d in @('win', 'tools', 'prompts', 'config')) { Copy-Item -LiteralPath (Join-Path $Src $d) -Destination $AgentDir -Recurse -Force }
         foreach ($f in @('run.ps1', 'install.ps1', 'README.md')) { Copy-Item -LiteralPath (Join-Path $Src $f) -Destination $AgentDir -Force }
         Check 'install: 작업 스케줄러 등록 · 두 번 설치 · BOM 검사' { Skip '작업 스케줄러 없음(윈도우가 아님), 파일만 손으로 옮김' }
     }
@@ -724,6 +739,7 @@ except subprocess.TimeoutExpired:
         if ($r.Code -ne 0) { Fail ('끝 코드 ' + $r.Code + ': ' + (Get-Tail ($log + "`n" + $r.Err) 4)); return }
         $rep = Join-Path (Join-Path $AgentDir 'reports') ($Day + '.md')
         if ((Read-Text $rep) -notmatch '정리 형식') { Fail '보고서가 없거나 한글이 깨짐'; return }
+        if ((Read-Text $rep) -notmatch '## 규칙 효과' -or (Read-Text $rep) -notmatch '## 안 지키는 규칙을 기계 검사로' -or (Read-Text $rep) -match '못 셈: |- 못 봄: |\*\*멈춤: 잠근') { Fail '보고서에 규칙 효과 · 검사 절이 없거나 실패로 적힘'; return }
         $d = (Read-Text (Join-Path (Join-Path $St 'nightly') ($Day + '.json'))) | ConvertFrom-Json
         $pids = @($d.classify.proposals | ForEach-Object { $_.pid })
         if (($pids -join ',') -ne 'P1,P2') { Fail ('밤 결과의 안: ' + ($pids -join ',')); return }
@@ -745,6 +761,35 @@ except subprocess.TimeoutExpired:
         $bs = @(Get-Lines (Join-Path $St 'board-send.log') | Where-Object { $_ -match '화면 알림 하나' })
         if ($bs.Count -ne 1 -or $bs[0] -notmatch '고칠 안 2개, 일을 맡기는 폴더에서 Claude 를 열고 첫 말을 하면 물어볼게요') { Fail ('화면 알림: ' + ($bs -join ' / ')); return }
         Pass ('가짜 claude ' + $calls.Count + '번(' + ($phases -join ' ') + '), 안 P1 · P2, Orca 없음 → 결정 요청은 남은 줄에만 · 거짓 위험 0 · 알림 하나')
+    }
+
+    Check '규칙 효과(이틀): 사용자 예 하나 → 다음 밤 장부에 그 규칙과 막으려던 지적, 안 지킴 두 번 → 검사 초안(켜지지는 않음)' {
+        $ag2 = Join-Path $Root 'agent2'
+        New-Item -ItemType Directory -Path $ag2 -Force | Out-Null
+        foreach ($d in @('win', 'tools', 'prompts', 'config')) { Copy-Item -LiteralPath (Join-Path $Src $d) -Destination $ag2 -Recurse -Force }
+        Copy-Item -LiteralPath (Join-Path $Src 'run.ps1') -Destination $ag2 -Force
+        $keep = $AgentDir
+        $env:FEEDBACK_LOOP_FAKE_CAUSE = '지켜지지않음'
+        try {
+            $script:AgentDir = $ag2
+            $env:AGENT_HOME = $ag2
+            $lk = Invoke-Py @((Join-Path $ag2 'tools\selfimp.py').Replace('\', [string][IO.Path]::DirectorySeparatorChar), 'lock')
+            $r1 = Invoke-Run @('--date', $Day)
+            $dc = Join-Path (Join-Path $ag2 'tools') 'decide.py'
+            $no = Invoke-Py @($dc, $Day, 'P1', 'yes', '시험')
+            $yes = Invoke-Py @($dc, $Day, 'P1', 'yes', '시험', '--by', '사용자')
+            $next = ([datetime]::ParseExact($Day, 'yyyy-MM-dd', $null)).AddDays(1).ToString('yyyy-MM-dd')
+            $r2 = Invoke-Run @('--date', $next)
+        } finally { $script:AgentDir = $keep; Set-Env 'AGENT_HOME' ''; Set-Env 'FEEDBACK_LOOP_FAKE_CAUSE' '' }
+        $s2 = Join-Path $ag2 'state'
+        if ($no.Code -eq 0 -or $yes.Code -ne 0) { Fail ('예 기록: 사용자 표시 없이 ' + $no.Code + '(0 이 아니어야), 사용자 예 ' + $yes.Code + ' ' + (Get-Tail $yes.Err 2)); return }
+        if ($lk.Code -ne 0 -or $r1.Code -ne 0 -or $r2.Code -ne 0) { Fail ('끝 코드 잠금 ' + $lk.Code + ' · 첫 밤 ' + $r1.Code + ' · 둘째 밤 ' + $r2.Code + ': ' + (Get-Tail (Read-Text (Join-Path $s2 'run.log')) 4)); return }
+        $rows = @(Get-Lines (Join-Path $s2 'ledger.jsonl') | ForEach-Object { $_ | ConvertFrom-Json })
+        if ($rows.Count -ne 1 -or $rows[0].group -ne 'rule' -or -not $rows[0].target) { Fail ('장부 줄 ' + $rows.Count + ': ' + (Get-Tail (Read-Text (Join-Path $s2 'nightly.log')) 4)); return }
+        $rep2 = Read-Text (Join-Path (Join-Path $ag2 'reports') ($next + '.md'))
+        if ($rep2 -notmatch '반영한 규칙 1개' -or $rep2 -match '못 셈: |- 못 봄: |\*\*멈춤: 잠근') { Fail '둘째 밤 보고서의 규칙 효과 절이 이상함'; return }
+        if (Test-Path -LiteralPath (Join-Path (Join-Path $s2 'checks') 'live.json')) { Fail '예 없이 검사가 켜짐'; return }
+        Pass ('장부 1줄, 검사 묶음 파일 ' + (Test-Path -LiteralPath (Join-Path (Join-Path $s2 'checks') 'groups.json')) + ', 켠 검사 0')
     }
 
     $Dec = Join-Path (Join-Path $AgentDir 'tools') 'decide.py'

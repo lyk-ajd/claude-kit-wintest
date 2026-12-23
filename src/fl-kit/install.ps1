@@ -41,9 +41,9 @@ if ($Uninstall) {
 
 # ── 복사할 파일: 실행에 필요한 것만(맥 전용 run.sh · install.sh · launchd · lib(맥 실행 파일 소스), 설계 · 리서치 · 시험은 뺌) ──
 $Files = @('run.ps1', 'install.ps1', 'README.md', 'win\wincommon.ps1')
-foreach ($sub in @('tools', 'prompts')) {
+foreach ($sub in @('tools', 'prompts', 'config')) {
     foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $Src $sub) -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
-        if (@('.py', '.md', '.mjs', '.html') -contains $f.Extension) { $Files += ($sub + '\' + $f.Name) }
+        if (@('.py', '.md', '.mjs', '.html', '.json') -contains $f.Extension) { $Files += ($sub + '\' + $f.Name) }
     }
 }
 $missing = @($Files | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Src $_)) })
@@ -90,6 +90,15 @@ if ($sameDir) {
         Say ('복사함: ' + $copied + '개(바뀐 것만)')
     }
     if ($backedUp -gt 0) { Say ('이 PC 의 옛 파일 ' + $backedUp + '개를 state\backup\' + $stamp + ' 에 남김') }
+}
+
+# 루프가 스스로 못 고치는 파일(채점 지시문 · 채점 묶음 · 기준 · 실행 코드)의 해시를 새로 적는다(install.sh 와 같음)
+if (-not $DryRun) {
+    if ($py) {
+        $env:AGENT_HOME = $AgentDir
+        $lk = Invoke-Native $py.Exe (@($py.Pre) + @('-X', 'utf8', '-I', (Join-Path $AgentDir 'tools\selfimp.py'), 'lock')) 120
+        Say (([string]$lk.Out).Trim())
+    } else { Say '알림: 파이썬이 없어 잠금 파일(locks.json)을 못 만듦. 파이썬 설치 뒤 install.ps1 을 다시 돌려 주세요(그 전에는 자기 지시문 고치기만 쉼)' }
 }
 
 # ── 작업 스케줄러 ───────────────────────────────────────────────────────

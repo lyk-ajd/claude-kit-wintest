@@ -504,6 +504,7 @@ def main():
     ap.add_argument('--line')
     ap.add_argument('--src', default=LINE, help='보낼 줄이 든 파일(첫 줄만)')
     ap.add_argument('--pending-only', action='store_true')
+    ap.add_argument('--ask', action='store_true', help='안을 정하는 탭으로(config 의 ask_tab, 비어 있으면 알림 탭)')
     ap.add_argument('--retries', type=int, default=3, help='창 열림 · 입력 중처럼 화면 사정이면 1분 간격으로 다시 볼 횟수')
     ap.add_argument('--done', action='store_true', help='남은 줄을 사용자에게 알렸으면 비움(--tab 이 없으면 모든 탭 몫)')
     ap.add_argument('--notify', action='store_true', help='Orca 없는 PC: 이번 실행에 새로 남긴 줄을 화면 알림 하나로(실행 한 번에 하나)')
@@ -512,6 +513,8 @@ def main():
         return done(a.tab)
     if a.notify:
         return notify_new()
+    if a.ask:  # 안의 예 · 아니오를 정하는 탭: 이 PC 설정(config/local.json 의 ask_tab), 없으면 알림 탭
+        a.tab = C.conf().get('ask_tab', '지휘자') or TAB
     a.tab = a.tab or TAB
     pend = pending_path(a.tab)
     old = read_lines(pend)

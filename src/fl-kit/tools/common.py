@@ -255,6 +255,31 @@ def claude_env():
     return env
 
 
+CONFIG = os.path.join(AGENT_HOME, 'config')
+
+
+def _conf(name):
+    try:
+        with open(os.path.join(CONFIG, name), encoding='utf-8') as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def conf():
+    """이 PC 설정: config/default.json 위에 config/local.json(이 PC 에서만 맞는 값: 정하는 사람 · 지휘자 탭 · 주인 있는 파일)."""
+    return {**_conf('default.json'), **_conf('local.json')}
+
+
+def criteria():
+    """판정 · 통과 기준(config/criteria.json). 루프가 스스로 못 고치고, 없으면 멈춘다."""
+    d = _conf('criteria.json')
+    if not d:
+        raise RuntimeError('config/criteria.json 을 읽지 못함')
+    return d
+
+
 KST = dt.timezone(dt.timedelta(hours=9))
 EMD, END = chr(0x2014), chr(0x2013)
 
@@ -1110,8 +1135,11 @@ def parse_json(text, want='list'):
     raise ValueError('JSON 없음: ' + text[:200])
 
 
+PROMPT_AT = {}  # 이름 → 켜진 버전 파일(selfimp.activate 가 밤 실행에서만 채움). 비어 있으면 늘 prompts/ 의 바탕
+
+
 def load_prompt(name):
-    with open(os.path.join(PROMPTS, name)) as f:
+    with open(PROMPT_AT.get(name) or os.path.join(PROMPTS, name), encoding='utf-8') as f:
         return f.read()
 
 
@@ -1238,6 +1266,45 @@ def mask_text(s, extra_texts=()):
     return mask_names(s, harvest_names([s, *extra_texts]))
 
 
+# 대화에서 옮겨 담는 글(장부 · 검사 초안 · 시험 문제)의 비밀값 꼴
+SECRET = re.compile(r'sk-ant-[A-Za-z0-9_-]{10,}|xox[abprs]-[A-Za-z0-9-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}'
+                    r'|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)'
+                    r'|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]*')
+# 이름에 열쇠 낱말이 든 환경 변수(ANTHROPIC_API_KEY · SLACK_BOT_TOKEN · DB_PASSWORD)도 걸리게 \b 대신 영숫자 경계로
+SECRET_KV = re.compile(r'(?i)((?<![A-Za-z0-9])[A-Za-z0-9_]*?(?:api[_-]?key|token|secret|password|passwd)[A-Za-z0-9_]*\s*[=:]\s*'
+                       r'|(?:비밀번호|비번|암호)\s*[=:]\s*)["\']?[^\s"\']{4,}')
+BEARER = re.compile(r'(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{16,}')
+
+
+def scrub_secrets(s):
+    if not isinstance(s, str):
+        return s
+    s = SECRET.sub('(비밀값)', s)
+    s = BEARER.sub(lambda m: m.group(1) + '(비밀값)', s)
+    return SECRET_KV.sub(lambda m: m.group(1) + '(비밀값)', s)
+
+
+def sensitive_rules():
+    """시험 문제 · 보고서 인용에서 뺄 글(state/sensitive.txt, git 밖): [(프로젝트 꼴인가, 정규식)]"""
+    out = []
+    try:
+        with open(os.path.join(STATE, 'sensitive.txt'), encoding='utf-8') as f:
+            for l in f:
+                l = l.strip()
+                if l and not l.startswith('#'):
+                    out.append((l.startswith('proj:'), re.compile(l[5:] if l.startswith('proj:') else l)))
+    except OSError:
+        pass
+    return out
+
+
+def is_sensitive(m, rules):
+    """메시지(앞뒤 대화까지)나 짧은 글이 민감 목록에 걸리나."""
+    texts = [m] if isinstance(m, str) else [m.get('text') or '', *(p.get('text') or '' for p in m.get('prev') or []), (m.get('next') or {}).get('text') or '']
+    proj = '' if isinstance(m, str) else m.get('proj') or ''
+    return any(rx.search(proj) if is_p else any(rx.search(t) for t in texts) for is_p, rx in rules)
+
+
 # ---- 규칙 파일 상한 ----
 # ~/.claude/docs/rules-guide.md "크기" 줄: 최상위 파일(CLAUDE.md) 하나에 100줄 · 6천 자 이하(글자 수는 python len).
 # 하위 문서(docs/*.md)에는 상한이 적혀 있지 않아 거르지 않는다.
@@ -1331,23 +1398,48 @@ LOOSEN = [
     ('안전장치 끄기', r'(훅|hook|검사|가드|guard|안전\s*장치|막는\s*장치).{0,10}(끄|꺼|지우|지워|빼|우회|무시|건너|disable|bypass|skip)'
      r'|(우회|무시)\s*(해도|하면|한다|해|하기)'),
 ]
+# 보안 · 권한 · 비밀값 · 돈 · 남에게 보내는 메시지 · 되돌릴 수 없는 일. 이런 줄을 지우거나 되돌리는 안은 내지도 받지도 않는다(ledger 도 이 목록을 씀)
+GUARD_RE = re.compile(r'보안|권한|허용 창|승인|비밀(?:값|번호)|비번|토큰 값|열쇠|API 키|로그인|결제|구독|돈|금액|계좌|환불|개인정보|고객 정보|'
+                      r'남에게|보내는? 메시지|문안|슬랙에 (?:올|보)|DM|메일|삭제|지우|되돌릴 수 없|배포|운영 (?:DB|반영)|머지|(?i:push|force|rm\b|kill|drop)')
 NEGATED = re.compile(r'^.{0,14}?(하지\s*않|지\s*않|않는|않고|않아|않음|말고|말 것|말아|마라|마요|금지|안\s*(한다|함|해|된|돼)|못\s*(한|하|함))')
+
+
+GUARD_SAY = r'금지|하지\s*않|않는다|말 것|묻는다|물어|확인받|승인\s*뒤|예\s*뒤|사용자\s*확인'
+
+
+def trim_loosens(p):
+    """안에 딸린 「줄일 줄」이 지키는 규칙을 없애거나 금지 · 묻기 말을 줄이면 까닭을, 아니면 None(하위 문서로 옮기는 것은 봐줌)."""
+    t = p.get('trim') if isinstance(p, dict) and isinstance(p.get('trim'), dict) else {}
+    was, now = str(t.get('old') or ''), str(t.get('new') or '')
+    if was and not t.get('to') and p.get('action') != '합치기' and GUARD_RE.search(was) and len(re.findall(GUARD_SAY, now)) < len(re.findall(GUARD_SAY, was)):
+        return '지키는 규칙을 줄일 줄로 지움'
+    return None
 
 
 def loosens(p):
     """안이 권한 · 승인 · 비밀값을 느슨하게 하면 그 까닭(갈래 · 걸린 말)을, 아니면 None.
     - 넣을 글에 위 꼴이 있고 바로 뒤가 부정(하지 않는다 · 금지 · 말 것)이 아니면 느슨하게 하는 것으로 본다.
-    - 줄고침은 앞 글에 있던 금지 · 묻기 말이 줄고, 앞 글이 권한 · 승인 · 비밀값 이야기면 느슨하게 하는 것으로 본다."""
+    - 줄고침은 앞 글에 있던 금지 · 묻기 말이 줄고, 앞 글이 권한 · 승인 · 비밀값 이야기면 느슨하게 하는 것으로 본다.
+    - 지우기 · 되돌리기는 없어질 줄이 보호 목록(GUARD_RE)에 닿거나 보호 표시가 있으면, 합치기는 금지 · 묻기 말이 줄면 느슨하게 하는 것으로 본다."""
     if not isinstance(p, dict):
         return None
     new, old = str(p.get('new') or ''), str(p.get('old') or '')
+    if p.get('action') == '훅으로' and p.get('check_spec'):
+        return None  # 기계 검사는 막기만 더한다(말로는 「승인 없이 배포」처럼 걸리는 일을 적으니 아래 글 검사에 잘못 걸림)
+    if trim_loosens(p):
+        return trim_loosens(p)
     for kind, pat in LOOSEN:
         for m in re.finditer(pat, new, re.I):
             if not NEGATED.match(new[m.end():]):
                 return f'{kind}: {m.group(0)[:30]}'
-    guard = r'금지|하지\s*않|않는다|말 것|묻는다|물어|확인받|승인\s*뒤|예\s*뒤|사용자\s*확인'
+    guard = GUARD_SAY
     topic = '|'.join(pat for _, pat in LOOSEN) + r'|승인|허락|권한|비밀|토큰|push|배포'
-    if p.get('action') == '줄고침' and re.search(topic, old, re.I):
+    act, was = p.get('action'), old + '\n' + str((p.get('trim') or {}).get('old') or '')
+    if act in ('지우기', '되돌리기') and (p.get('guard') or GUARD_RE.search(was)):
+        return f'지키는 규칙을 {"지움" if act == "지우기" else "되돌림"}'
+    if act == '합치기' and (p.get('guard') or GUARD_RE.search(was)) and len(re.findall(guard, new)) < len(re.findall(guard, was)):
+        return '금지 · 묻기 말이 줄어드는 합치기'
+    if act == '줄고침' and (p.get('guard') or re.search(topic, old, re.I)):
         if len(re.findall(guard, new)) < len(re.findall(guard, old)):
             return '금지 · 묻기 말을 지우는 고침'
     return None

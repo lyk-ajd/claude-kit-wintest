@@ -89,7 +89,7 @@ board_risk() {
 ask_fail() { board_risk '규칙 고칠 안 결정 요청을 지휘자 탭에 못 보냄(state/board-pending-지휘자.txt 에 남아 다음 밤에 다시 보냄)' '지휘자가 그 파일 줄과 state/board-send.log 보고 안 정하기'; }
 # board-send 끝 코드 4 = Orca 없는 PC 라 파일에만 남김: 위험이 아니라 ask_fail 을 부르지 않는다(거짓 위험 줄)
 ask_send() {
-  python3 -I "$AGENT_HOME/tools/board-send.py" --tab 지휘자 "$@" >> "$LOG" 2>&1
+  python3 -I "$AGENT_HOME/tools/board-send.py" --ask "$@" >> "$LOG" 2>&1
   local r=$?
   (( r == 0 || r == 4 )) || ask_fail
 }
@@ -115,13 +115,10 @@ night() {
     ask_send --src "$ST/ask-line.txt"
   elif (( r != 0 )); then
     # 실패(로그인 만료 · 멈춤 · 시간 초과)면 아침에 지휘자가 보도록 알림판 줄을 위험으로 덮어쓴다
-    # 「다음 실행이 다시 돌림」은 꺼져 끝난 때(142 · 143)만 맞다: 그 밖의 실패는 nightly 가 날짜를 다시 돌림 목록에 적기 전에 죽었을 수 있어
-    # (대화 기록 읽기 오류 · 인자 오류) 매일 같은 실패가 「손으로 할 것 없음」으로만 나가지 않게 로그를 보라고 한다
-    if (( r == 142 || r == 143 )); then
-      fix='다음 실행이 그 날짜를 먼저 다시 돌림(손으로 할 것 없음). 세 번 돌려도 안 되면 알림판에 따로 알림'
-    else
-      fix='지휘자가 state/run.log · state/nightly.log 보고 손으로 다시 돌리기(이 실패는 다시 돌림 목록에 안 남을 수 있음)'
-    fi
+    # 추천은 끝 코드로 짐작하지 않고 nightly --fail-rec 이 다시 돌림 목록 · 시도 수 · 그만둔 날짜를 보고 고른다.
+    # 목록에 적기 전에 죽은 실행(가져오기 · 인자 오류 등)은 --fail-rec 도 같이 실패해 아래 기본 문구가 된다
+    local fix=$(python3 -I "$AGENT_HOME/tools/nightly.py" --fail-rec "$@" 2>> "$LOG" | tail -1)
+    [[ -n $fix ]] || fix='지휘자가 state/run.log · state/nightly.log 보고 손으로 다시 돌리기(이 실패는 다시 돌림 목록에 안 남음)'
     board_risk "저녁 일괄 실패(rc $r): $what 실행이 $( (( r == 142 )) && echo '실제 시계 상한을 넘어 꺼져' || echo '중간에 멈춰') 그 날짜 보고 없음" "$fix"
   else
     python3 -I "$AGENT_HOME/tools/board-send.py" --pending-only >> "$LOG" 2>&1

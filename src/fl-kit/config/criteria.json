@@ -1,0 +1,23 @@
+{
+ "_": "통과 기준 · 판정 기준. 루프가 스스로 못 고친다(locks.json 해시로 확인). 바꾸려면 사람이 고치고 다시 설치한다. 결과를 보기 전에 정함.",
+ "effect": {
+  "before_days": 28,
+  "expo_min": 10,
+  "p": 0.1,
+  "up_min": 2,
+  "revise_min": 2,
+  "revise_max": 3,
+  "revise_gap_days": 14,
+  "settle_days": 60,
+  "recall_ratio": 0.7,
+  "_recall_ratio": "판정자가 반영 뒤 재발을 앞보다 덜 알아챔(작성자 시험: 뒤 22/56, 앞 101/180). 줄었음 판정에서 뒤 글 수를 이만큼 줄여 봄. 장부 판정을 보기 전에 정함"
+ },
+ "self": {
+  "weekday": "목",
+  "sample": 30,
+  "floor": 0.02,
+  "margin_x": 1.2,
+  "rollback_p": 0.1,
+  "need": 400000
+ }
+}

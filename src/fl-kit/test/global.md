@@ -10,6 +10,7 @@
 | `global/tools/claude-home` | `~/.claude/tools/claude-home` | Orca 에서 지금 고른 Claude 계정의 설정 폴더를 알려 주는 도구(정해진 시간에 도는 에이전트 · 업무 비서가 같은 계정으로 돌려고 부른다) |
 | `global/tools/msg-copy.py` | `~/.claude/tools/msg-copy.py` | 남에게 보낼 문안을 복사 버튼 페이지로 만드는 도구 |
 | `global/tools/cfg-snap.sh` | `~/.claude/tools/cfg-snap.sh` | `~/.claude` 의 규칙 · 문서 · 훅 · 도구 · 설정을 이 맥 안의 맨 저장소(`~/.local/share/claude-config.git`)에 스냅숏으로 쌓는 도구. 처음 부르면 저장소와 넣을 것 목록을 스스로 만들고, 원격은 없다. 규칙이 잘못 바뀌었을 때 되돌리는 용도 |
+| `global/tools/heavy-line.py` | `~/.claude/tools/heavy-line.py` | 무거운 시험 · 빌드를 한 줄로 세워 한 번에 하나만 돌리는 도구(맥 · 윈도우). 세션 여럿이 같은 때 돌려 시간 초과로 실패하는 것을 막음(`docs/review-step.md` 가 부름) |
 | `global/tools/docker-local.py` | `~/.claude/tools/docker-local.py` | Docker Desktop 의 컨테이너 포트를 이 컴퓨터(127.0.0.1 · [::1])에만 열게 하고 막혔는지 확인하는 도구(묶음 4, 맥 · 윈도우) |
 | `global/tools/sc-hook-check.py` | `~/.claude/tools/sc-hook-check.py` | 슬랙 지휘 봇의 키 지킴 훅이 설정 파일마다 정한 꼴로 걸렸는지 보는 읽기 도구(슬랙 지휘 봇 묶음 4절 6번이 깜, 그 묶음을 안 깔면 안 씀) |
 | `global/agents/code-reviewer.md` | `~/.claude/agents/code-reviewer.md` | 작업 끝 검토를 맡는 하위 에이전트 정의 |
@@ -132,11 +133,11 @@ for p in ~/Library/Application\ Support/orca/claude-profiles/*/home/CLAUDE.md; d
 
 묻지 않고 Claude 가 정하고 보고에 적는 것:
 - 언어: 한국어(그 사람이 한국어로 일하면 묻지 않는다).
-- 옛 전역에 그 사람이 직접 더한 규칙(작성자 옛 판에 없던 줄)은 버리지 않는다. 키트 판의 맞는 절에 한 줄로 더하거나, 맞는 절이 없으면 맨 끝에 `## 이 맥에서 더한 규칙` 절을 만들어 옮긴다. 키트 규칙과 정면으로 어긋나는 것(예: "push 도 묻지 마")만 사람에게 어느 쪽을 따를지 묻는다.
+- 옛 전역에 그 사람이 직접 더한 규칙(작성자 옛 판에 없던 줄)은 버리지 않는다. 키트 판의 맞는 절에 한 줄로 더하거나, 맞는 절이 없으면 맨 끝에 `## 이 맥에서 더한 규칙` 절을 만들어 옮긴다. 키트 규칙과 정면으로 어긋나는 것(예: "push 도 묻지 마")은 여기서 따로 묻지 않고, 마무리(INSTALL.md 5절 2번 「틀린 규칙 찾기」)에서 다른 어긋난 규칙과 한 번에 모아 추천과 함께 묻는다. 그때까지는 더 조심스러운 쪽을 따른다.
 - 옛 판에 있고 키트 판에 없는 작성자 규칙(옛 경로 · 옛 도구 이름)은 옮기지 않는다. 백업에 남는다.
 - "사용자는 자리를 비우고 모바일 원격으로 지켜볼 때가 있다" 줄은 그대로 둔다(원격을 안 써도 해가 없다).
 - 키트에 없는 `~/.claude/docs/*.md` 는 그대로 둔다. 전역 문서 지도에 없던 것이면 보고에 적는다.
-- 키트와 같은 이름의 문서가 이미 있고 내용이 다르면(그 사람이 만든 것) 덮어쓰지 않는다. 6의 명령이 그 사람 문서를 `<이름>-mine.md` 로 옮기고, 키트 판 끝에 함께 읽으라는 한 줄을 붙인다. 깐 뒤 `-mine.md` 를 읽고 키트 규칙과 정면으로 어긋나는 줄만 위 기준대로 사람에게 묻는다.
+- 키트와 같은 이름의 문서가 이미 있고 내용이 다르면(그 사람이 만든 것) 덮어쓰지 않는다. 6의 명령이 그 사람 문서를 `<이름>-mine.md` 로 옮기고, 키트 판 끝에 함께 읽으라는 한 줄을 붙인다. 깐 뒤 `-mine.md` 를 읽고 키트 규칙과 정면으로 어긋나는 줄은 위 기준대로 마무리에서 모아 묻는다.
 
 ### 6. 설치
 ```bash
@@ -145,7 +146,7 @@ python3 "$KIT/global/fill-templates.py" --out "$STAGE" --conductor "$CONDUCTOR" 
   --browser "Chrome" --browser-app "Google Chrome"          # 긴 줄표 규칙을 끄면 --no-emdash-rule 를 더한다
 ```
 - 종료 코드가 0 이고 "CLAUDE.md: ...자 · ...줄 (통과)" 가 나와야 한다. 남은 자리표시가 있다고 나오면 고친다. 본문의 `<프로젝트>`, `<브랜치>`, `<주제>` 같은 자리표시는 규칙 설명용이라 그대로 둔다.
-- 옛 전역에서 옮길 그 사람 규칙이 있으면 `$STAGE/CLAUDE.md` 에 넣는다(5의 기준). 채운 틀은 6천 자에 100자쯤 여유가 있다. 옮길 규칙이 세 줄을 넘거나 넣은 뒤 100줄 · 6천 자(python `len`)를 넘으면, 처음부터 `$STAGE/docs/my-rules.md` 에 `# 이 맥에서 더한 규칙` 으로 모으고 전역 문서 지도에 `| ~/.claude/docs/my-rules.md | 일하는 방식 · 말투 · 도구를 정할 때(이 맥에서 더한 규칙) |` 한 줄만 더한다.
+- 옛 전역에서 옮길 그 사람 규칙이 있으면 `$STAGE/CLAUDE.md` 에 넣는다(5의 기준). 채운 틀은 6천 자에 400자쯤 여유가 있다. 옮길 규칙이 세 줄을 넘거나 넣은 뒤 100줄 · 6천 자(python `len`)를 넘으면, 처음부터 `$STAGE/docs/my-rules.md` 에 `# 이 맥에서 더한 규칙` 으로 모으고 전역 문서 지도에 `| ~/.claude/docs/my-rules.md | 일하는 방식 · 말투 · 도구를 정할 때(이 맥에서 더한 규칙) |` 한 줄만 더한다.
 - 옮긴다:
 ```bash
 mkdir -p ~/.claude/docs
@@ -201,7 +202,7 @@ mv ~/.claude/docs ~/.Trash/claude-docs-kit-$(date +%H%M%S) && cp -Rp "$B/docs" ~
 | `rules-refresh.mjs` | SessionStart · UserPromptSubmit | 규칙 파일이 바뀌면 바뀐 절만, 대화가 10만 토큰 길어지면 전부 다시 넣기 |
 | `memory-to-rules.mjs` | PostToolUse(Edit · Write) | 지침 기억을 쓰면 규칙 파일로 올리라고 알림(지휘자 판정은 묶음 1 파일) |
 | `compact-guard.mjs` | PreCompact · SessionStart(compact) | 요약 전 기록을 `~/.claude/compact-notes/` 에 떠 두고 요약 직후 안내 |
-| `net-resume.mjs` | StopFailure | 연결 문제로 멈춘 Orca 탭을 연결이 돌아오면 이어 가게 함. 사용량 한도(5시간 · 주간)로 멈췄으면 풀리는 시각에 이어 감(결정 (자)) |
+| `net-resume.mjs` | StopFailure | 연결 문제로 멈춘 Orca 탭을 연결이 돌아오면 이어 가게 함(최대 24시간 기다림, 그 사이 직접 이어 갔거나 탭 · claude 가 바뀌면 안 보냄). 사용량 한도(5시간 · 주간)로 멈췄으면 풀리는 시각에 이어 감(결정 (자)) |
 | `korean-reminder.mjs` | UserPromptSubmit | 메시지마다 한국어 안내(긴 줄표 규칙을 켰으면 그 안내도) |
 | `korean-stop-guard.mjs` | Stop | 영어로 답을 끝내면 한국어로 다시 쓰게 함 |
 | `no-emdash.mjs` | PreToolUse · Stop | 긴 줄표 · 엔 대시를 새로 넣는 쓰기 · 명령 · 답을 막음 |
@@ -209,17 +210,18 @@ mv ~/.claude/docs ~/.Trash/claude-docs-kit-$(date +%H%M%S) && cp -Rp "$B/docs" ~
 | `rm-alone.mjs` | PreToolUse(Bash) | 승인 생략 모드에서 `rm` 이 다른 명령 · 변수 · `bash -c` · `xargs` 와 섞이면 실행 전에 거절하고 "rm 은 따로" 를 돌려줌(그대로 두면 허용 창이 떠 아무도 못 누르면 세션이 멈춤). 다른 모드에서는 아무것도 안 함. 단독 `rm` 이어도 루트(`/`) · 홈 폴더 자체(`~` · `$HOME`) · 홈 바로 아래 폴더 하나(`~/Documents` 같은, 파일이면 통과) · `.git` 폴더 · `*` 만 있는 꼴 · `/usr` 같은 시스템 최상위 폴더를 지우는 것은 거절하고 휴지통(`mv <경로> ~/.Trash/`)을 안내함. 끄기 `RM_ALONE_OFF=1` |
 | `zsh-flags-alone.mjs` | PreToolUse(Bash) | 승인 생략 모드에서 zsh 매개변수 확장 플래그(`${(f)…}` · `${(@f)…}` · `${(s:,:)…}`)가 든 명령을 실행 전에 거절하고 다른 꼴로 다시 쓰게 함(그대로 두면 셸 해석 경고 창이 떠 세션이 멈춤). 다른 모드에서는 아무것도 안 함. 끄기 `ZSH_FLAGS_ALONE_OFF=1` |
 | `cred-print-guard.mjs` | PreToolUse(Bash) | 토큰 · 비밀번호 · 키 값을 도구 출력(대화 기록)으로 꺼내는 명령(`gh auth token` · `git credential fill` · 키체인 `-w` · 자격 파일 통째 출력 · `env` 전체 출력 같은 것)을 실행 전에 거절하고 다른 꼴을 돌려줌. 집 폴더 바로 아래 값 파일(`~/.이름.env`)은 값이 보이는 읽기를, 레포 등 그 밖의 `.env*` 는 거르기 없는 통째 출력(`cat .env` · `head` · `git show REV:.env` · 주석만 빼는 `grep -v`)을 막고, `grep` · `awk` · `cut` 처럼 거르는 읽기와 예시 파일(`.env.example`)은 통과. 값을 변수 · 다른 명령 · `wc -c` 로 넘기기는 통과. 글 분석이라 보안 경계는 아니고 실수를 줄이는 장치. 끄기 `CRED_PRINT_GUARD_OFF=1`(Claude Code 를 띄운 환경에서만) |
-| `slack-type-guard.mjs` | PreToolUse · PostToolUse(브라우저 도구 `mcp__claude-in-chrome__*`) | 슬랙 웹 대화 탭에서 글자 입력 · 키 누르기(Enter 포함) · 입력 칸 값 넣기 · 파일 붙이기 · 쓰기 스크립트를 실행 전에 거절함(읽기 · 스크린샷 · 스크롤 · 클릭은 그대로). 어느 탭이 슬랙인지는 도구 결과의 탭 목록을 `~/.claude/hooks/state/chrome-tabs.json` 에 적어 앎. 설정 · 로그인 화면은 막지 않음. 끄기 `SLACK_TYPE_GUARD_OFF=1` |
+| `slack-type-guard.mjs` | PreToolUse · PostToolUse(브라우저 도구 `mcp__claude-in-chrome__*`) | 슬랙 웹 대화 탭에서 글자 입력 · 키 누르기(Enter 포함) · 입력 칸 값 넣기 · 파일 붙이기 · 쓰기 스크립트를 실행 전에 거절함(읽기 · 스크린샷 · 스크롤 · 클릭은 그대로). 워크스페이스 주소의 `/archives/` 같은 슬랙 링크를 브라우저로 열 때 데스크톱 Slack 앱이 그 채널로 넘어가지 않게 `app.slack.com/client` 주소로 바꿔 열거나 막음. 어느 탭이 슬랙인지는 도구 결과의 탭 목록을 `~/.claude/hooks/state/chrome-tabs.json` 에 적어 앎. 설정 · 로그인 화면은 막지 않음. 끄기 `SLACK_TYPE_GUARD_OFF=1` |
+| `favicon-guard.mjs` | PreToolUse · PostToolUse(Bash · PowerShell) | `git push` · `gh pr create` 전에, 올라갈 커밋이 바꾼 Next · Vite · CRA 앱의 탭 아이콘이 프레임워크 기본 아이콘이거나 없으면 거절하고 고칠 명령을 돌려줌. 정한 제품 아이콘(설정 `~/.claude/hooks/favicon-guard.json` 의 `brand`)이면 통과, 다른 그림은 알림만. 남이 만든 앱 · 저장소는 넘김. 새 앱 명령(`create-next-app` · `create vite` · `new-app`) 뒤에는 아이콘을 바꾸라는 한 줄. 규칙은 `docs/product-build.md`. 끄기 `FAVICON_GUARD_OFF=1` |
 | `agent-budget.mjs` | PreToolUse(Agent · Task) | 세션마다 하위 에이전트를 한 시간 · 하루 상한까지만 띄우게 함(결정 (카)). 작업 끝 검토는 하루 상한에서 뺌 |
 | `token-watch.mjs` + `token-budget.py` | PreToolUse(모든 도구) | 2분마다 뒤에서 사용량을 계산해 이상 사용을 `state/token-anomalies.jsonl` 에 적음. 아무것도 막지 않음. `python3 -I ~/.claude/hooks/token-budget.py --status` · `--why <세션>` |
-| `bg-stop-ok.mjs` | PreToolUse(Bash) | 일부러 끈 백그라운드 명령(개발 서버 등)이 빨간 "실패(143)"로 뜨지 않게 함. zsh 에서 따옴표 없는 `$변수` 낱말 나누기 함정은 되돌려 보냄 |
+| `bg-stop-ok.mjs` | PreToolUse(Bash · PowerShell) | 일부러 끈 백그라운드 명령(개발 서버 등)이 빨간 "실패(143)"로 뜨지 않게 함. zsh 에서 따옴표 없는 `$변수` 낱말 나누기 함정과, `pkill` · `killall` · `kill $(pgrep …)` · `taskkill /IM` · `Stop-Process -Name` 처럼 이름 · 패턴으로 프로세스를 끄는 명령은 되돌려 보냄 |
 | `msg-in-chat.mjs` | Stop | 남에게 보낼 문안을 채팅 코드 블록으로 내면 한 번 되돌려 복사 버튼 페이지로 다시 내게 함(결정 (파)) |
 | `msg-copy-check.py` | PreToolUse(Artifact 게시) | 손으로 짠 복사 버튼 페이지를 게시 직전에 막고 `msg-copy.py` 로 만들게 함(결정 (파)) |
 | `dictation-fix.mjs` + `dictation-fixes.json` | UserPromptSubmit | 음성 받아쓰기가 잘못 알아들은 말을 사전에서 찾아 원래 뜻을 Claude 에게 알림. 사전은 처음에 비어 있음(결정 (하)) |
 | `guard-push-deploy.selftest.py` | (시험용) | 배포 감지 훅의 시험 299건(긴 옵션 시간 시험, 맥 안 push · 사용자 부재 거절 · 운영 저장소 목록, 붙여 넣은 글 속 push 낱말 가르기 포함). 등록하지 않음 |
 | `rm-alone.selftest.py` | (시험용) | rm-alone 훅의 시험 122건. 등록하지 않음 |
 | `repo-harness.mjs` | PreToolUse(Bash · Read · Grep · Glob · Edit · Write 등) · PostToolUse(Bash · Read · Write · Edit) | 허브(시작 폴더) 안 `repos/<레포>` 의 `.claude/settings.json` 훅을 그 레포를 건드리는 도구에도 돌림(Claude Code 는 시작 폴더 훅만 읽어서, 허브에서 연 세션에서는 레포의 보안 · 비밀값 훅이 처음부터 안 돎). 막기(exit 2)는 그대로 막음. **신뢰 목록(`~/.claude/repo-harness-trust`, 줄마다 `github.com/<조직>`)에 있는 조직 · 계정의 레포만 돌림**(남의 레포를 받아 두기만 해도 그 레포의 명령이 도는 것을 막음. 목록 파일이 없거나 원격이 없거나 목록 밖이면 안 돌고 세션마다 한 번 알림. 결정 (거)). 끄기 `REPO_HARNESS_OFF=1`, 시험 `--selftest` |
-| `compact-window.mjs` | SessionStart | Orca 워크트리(`~/orca/workspaces/` 아래)에서 추적되는 규칙 파일 합이 15만 자를 넘으면 그 폴더 `.claude/settings.local.json` 에 요약 문턱 40만(40만 자 넘으면 50만)을 넣고 git 에서 뺌. 손으로 정한 값은 건드리지 않음. 다음에 열 때부터 먹고, pj 허브 틀의 워크트리 준비가 끝에서 한 번 불러 새 워크트리는 첫 세션부터 |
+| `compact-window.mjs` | SessionStart | Orca 워크트리(`~/orca/workspaces/` 아래) · 레포를 품은 프로젝트 main(`~/orca/projects/<이름>` 에 `repos/` 가 있음, 지휘자 빼고)에서 추적되는 규칙 파일 합이 15만 자를 넘으면 그 폴더 `.claude/settings.local.json` 에 요약 문턱 40만(40만 자 넘으면 50만)을 넣고 git 에서 뺌. 손으로 정한 값은 건드리지 않음. 다음에 열 때부터 먹고, pj 허브 틀의 워크트리 준비가 끝에서 한 번 불러 새 워크트리는 첫 세션부터 |
 | `docker-port-watch.mjs` | SessionStart(startup) | 맥에서 키트 도커 도구(`~/.claude/tools/docker-local.py`)가 있고 Docker Desktop 설정 파일에 컨테이너 포트를 이 컴퓨터에만 여는 키가 빠졌으면(업데이트로 빠질 수 있음) "도커 포트 확인해 줘"라고 말하라고 한 줄 알림. 읽기만 하고 아무것도 바꾸지 않음(묶음 4 짝), 끄기 `DOCKER_PORT_WATCH_OFF=1` |
 | `paused-targets.mjs` | PreToolUse(SendMessage) | `state/paused-targets.json` (`[{"match":"<세션 이름 일부>","why":"..."}]`)에 적은 멈춘 세션으로 가는 메시지를 막음(받은 세션은 한 줄에도 깨어나 큰 맥락을 다시 읽음). 지휘자 저장소는 막지 않음. 목록이 없으면 아무것도 안 함 |
 | `artifact-watch-stop.py` | SessionEnd | 세션이 끝날 때 아티팩트 댓글 감시를 대화 기록에 "꺼짐"으로 적어, 다시 열 때 감시마다 노란 경고가 찍히지 않게 함. 손으로 한 번에: `python3 -I ~/.claude/hooks/artifact-watch-stop.py --dry` |
@@ -319,7 +321,7 @@ find ~/orca/projects -mindepth 3 -maxdepth 3 -type d -path '*/repos/*' 2>/dev/nu
     printf '  (id %s)\n' "$(basename "$(dirname "$h")")"
   done
   ```
-  고른 계정은 그 번호 줄의 괄호 안 id 전체(번호 · 앞 몇 자 아님)를 `~/.claude/state/profile-links-skip.txt` 에 한 줄에 하나, 뒤에 주석 없이 적는다(밤 실행은 줄 전체를 id 로 본다). 맥이면 그 프로필은 (차)를 아니오로 본다(아래 6 의 링크 블록이 이 목록에 든 프로필을 건너뛰고, "(차)가 아니오인 프로필" 처리로 조각만 합친다):
+  고른 계정은 그 번호 줄의 괄호 안 id 전체(번호 · 앞 몇 자 아님)를 `~/.claude/state/profile-links-skip.txt` 에 한 줄에 하나, 뒤에 주석 없이 적는다(밤 실행은 앞 8자 · 주석도 알아듣지만, 아래 맥 링크 블록과 지휘자 규칙 점검은 줄 전체를 id 로 견준다). 맥이면 그 프로필은 (차)를 아니오로 본다(아래 6 의 링크 블록이 이 목록에 든 프로필을 건너뛰고, "(차)가 아니오인 프로필" 처리로 조각만 합친다):
   ```bash
   mkdir -p ~/.claude/state && echo '<고른 id>' >> ~/.claude/state/profile-links-skip.txt
   ```
@@ -375,10 +377,11 @@ find ~/orca/projects -mindepth 3 -maxdepth 3 -type d -path '*/repos/*' 2>/dev/nu
 - `rm-alone.mjs`: 묻지 않고 넣는다(승인 생략 모드가 아닌 세션은 건드리지 않고, `rm` 이 다른 명령과 섞였을 때만 "rm 은 따로" 로 되돌려 보낸다). 보고에 한 줄: "rm 이 다른 명령과 섞이면 허용 창이 떠 세션이 멈추므로, 창 대신 따로 실행하게 되돌리는 장치를 넣었습니다".
 - `zsh-flags-alone.mjs`: 묻지 않고 넣는다(rm-alone 과 같은 까닭, 승인 생략 모드가 아닌 세션은 건드리지 않음). 윈도우에서는 Git Bash 가 zsh 가 아니라 이 꼴을 쓸 일이 드물지만 넣어도 해가 없다.
 - `cred-print-guard.mjs`: 묻지 않고 넣는다(값을 화면에 찍을 때만 막고, 넘기기 · 개수 세기는 그대로). 보고에 한 줄: "토큰 · 비밀번호 값을 화면에 찍는 명령을 실행 전에 막는 장치를 넣었습니다. 값을 다른 명령에 넘기는 것은 그대로 됩니다".
-- `slack-type-guard.mjs`: 묻지 않고 넣는다(슬랙 웹 대화 탭에 쓰는 동작만 막고 읽기는 그대로, 브라우저 도구를 안 쓰면 아무것도 안 함). 보고에 한 줄: "Claude 가 슬랙 웹 화면에 글자를 치거나 Enter 를 눌러 글이 나가는 일을 막는 장치를 넣었습니다. 슬랙을 읽는 것은 그대로 됩니다".
-- `bg-stop-ok.mjs`: 묻지 않고 넣는다(승인 생략 모드가 아닌 세션은 건드리지 않고, zsh 낱말 나누기 검사는 zsh 를 쓰는 맥 · 리눅스에서만 켜진다). 보고에 한 줄: "개발 서버를 끈 것이 빨간 실패로 뜨는 일을 막는 장치를 넣었습니다".
+- `slack-type-guard.mjs`: 묻지 않고 넣는다(슬랙 웹 대화 탭에 쓰는 동작만 막고 읽기는 그대로, 브라우저 도구를 안 쓰면 아무것도 안 함). 보고에 한 줄: "Claude 가 슬랙 웹 화면에 글자를 치거나 Enter 를 눌러 글이 나가는 일을 막는 장치를 넣었습니다. 슬랙을 읽는 것은 그대로 됩니다. Claude 가 슬랙 링크를 열어도 쓰시던 슬랙 앱이 그 채널로 넘어가지 않게 했습니다".
+- `favicon-guard.mjs`: 묻지 않고 넣는다(push · PR 명령에서만 돌고, 제품 웹 앱이 아닌 저장소 · 남이 만든 앱은 건드리지 않음). 설정 파일은 만들지 않는다(없으면 프레임워크 기본 아이콘 · 아이콘 없음만 막음). 사람이 쓸 제품 아이콘을 정해 두고 싶다면 그 svg 를 `~/.claude/assets/` 에 두고 `{"brand":{"file":"~/.claude/assets/<그림>.svg","name":"<이름>"}}` 를 `kit-put.py put ~/.claude/hooks <설정 파일>` 로 놓는다. 보고에 한 줄: "제품 앱을 올릴 때 탭 아이콘이 프레임워크 기본 그림이거나 비어 있으면 먼저 바꾸게 하는 장치를 넣었습니다".
+- `bg-stop-ok.mjs`: 묻지 않고 넣는다(감싸기는 승인 생략 모드 세션만, zsh 낱말 나누기 검사는 zsh 를 쓰는 맥 · 리눅스에서만 켜진다. 이름으로 프로세스 끄기 막기는 모든 세션에서, 숫자 pid 로 끄는 것은 그대로). 보고에 한 줄: "개발 서버를 끈 것이 빨간 실패로 뜨는 일과, 이름으로 프로세스를 끄다 다른 프로그램까지 같이 꺼지는 일을 막는 장치를 넣었습니다".
 - `docker-port-watch.mjs`: 묻지 않고 넣는다(맥 · 키트 도커 도구가 있을 때만 읽고, 키가 그대로면 아무것도 안 한다). 보고는 묶음 4 줄로 대신한다.
-- `compact-window.mjs` · `paused-targets.mjs`: 묻지 않고 넣는다(큰 규칙 워크트리 · 멈춤 목록이 없으면 아무것도 안 한다). 보고에 한 줄: "규칙 파일이 큰 워크트리는 요약 문턱을 넓히고, 멈춘 세션에는 메시지를 못 보내게 하는 장치를 넣었습니다".
+- `compact-window.mjs` · `paused-targets.mjs`: 묻지 않고 넣는다(큰 규칙 워크트리 · 멈춤 목록이 없으면 아무것도 안 한다). 보고에 한 줄: "규칙 파일이 큰 워크트리 · 프로젝트 탭은 요약 문턱을 넓히고(떠 있는 탭은 다시 열 때부터 적용), 멈춘 세션에는 메시지를 못 보내게 하는 장치를 넣었습니다".
 - `repo-harness.mjs`: 훅 파일은 넣되 어느 레포의 훅을 돌릴지는 결정 (거)로 정한다(신뢰 목록 파일이 없으면 아무 레포도 안 돈다). 보고에 한 줄: "허브에서 연 세션에서도 안쪽 레포의 훅이 돌게 하되, 믿는 GitHub 조직 · 계정으로 적은 곳의 레포만 돌게 했습니다".
 - `artifact-watch-stop.py`(SessionEnd): 묻지 않고 넣고 보고에 한 줄 적는다: "세션을 다시 열 때 아티팩트 댓글 감시가 되살아나지 못해 노란 경고가 줄줄이 찍히는 것을 막으려고, 세션이 끝날 때 감시를 꺼짐으로 적습니다. 아티팩트 댓글로 일을 주고받으면 빼 달라고 하세요". 빼 달라면 `settings.json` 의 SessionEnd 항목만 지운다.
 - `statusline-tap.mjs`(작성자 맥의 상태줄 받아 적기)는 키트에 없다. Orca 가 관리하는 상태줄 스크립트를 감싸야 해서 Orca 판이 바뀌면 상태줄이 깨질 수 있고, 키트 `token-budget.py` 는 상태줄 값 없이 추정 기준으로만 판단한다. 작성자 맥에 있다는 이유로 사람에게 권하지 않는다.
@@ -395,7 +398,7 @@ python3 -I "$P" put --keep ~/.claude/hooks "$KIT/global/hooks/dictation-fixes.js
 # 결정 (파) 아니오: python3 -I "$P" trash ~/.claude/hooks/msg-in-chat.mjs ~/.claude/hooks/msg-copy-check.py
 # 결정 (하) 아니오: python3 -I "$P" trash ~/.claude/hooks/dictation-fix.mjs ~/.claude/hooks/dictation-fixes.json
 # 긴 줄표 규칙을 껐으면(결정 나): python3 -I "$P" trash ~/.claude/hooks/no-emdash.mjs  (키트에서 막 놓은 것)
-mkdir -p ~/.claude/tools && cp -p "$KIT/global/tools/claude-home" "$KIT/global/tools/msg-copy.py" "$KIT/global/tools/cfg-snap.sh" ~/.claude/tools/ && chmod 755 ~/.claude/tools/claude-home ~/.claude/tools/msg-copy.py ~/.claude/tools/cfg-snap.sh
+mkdir -p ~/.claude/tools && cp -p "$KIT/global/tools/claude-home" "$KIT/global/tools/msg-copy.py" "$KIT/global/tools/cfg-snap.sh" "$KIT/global/tools/heavy-line.py" ~/.claude/tools/ && chmod 755 ~/.claude/tools/claude-home ~/.claude/tools/msg-copy.py ~/.claude/tools/cfg-snap.sh
 # 첫 스냅숏은 여기서 찍지 않는다. 묶음을 다 깐 INSTALL.md 마무리에서 한 번 찍는다
 # 작업 끝 검토자(하위 에이전트 정의). 같은 이름 파일이 이미 있으면 diff 로 보고 그 사람 것을 먼저 살린다
 mkdir -p ~/.claude/agents
@@ -509,7 +512,8 @@ done
 ### 7. 확인
 ```bash
 for f in ~/.claude/hooks/*.mjs; do node --check "$f" || echo "실패 $f"; done
-node ~/.claude/hooks/net-resume.mjs --selftest | tail -1                      # "23 통과 · 0 실패"
+node ~/.claude/hooks/net-resume.mjs --selftest | tail -1                      # "41 통과 · 0 실패"
+python3 -I ~/.claude/tools/heavy-line.py --selftest | tail -1                 # "11 통과 · 0 실패"
 ~/.claude/tools/claude-home --env                                             # "unset CLAUDE_CONFIG_DIR" 또는 "export CLAUDE_CONFIG_DIR=..." 한 줄
 echo '{}' | node ~/.claude/hooks/korean-reminder.mjs                         # 한국어 안내 JSON(긴 줄표 규칙을 켰으면 그 문장도)
 printf '{"tool_input":{"command":"git push origin main"},"cwd":"%s"}' "$PWD" | node ~/.claude/hooks/guard-push-deploy.mjs   # permissionDecision "ask"
@@ -531,14 +535,16 @@ node ~/.claude/hooks/repo-harness.mjs --selftest | tail -1                    # 
 [ -f ~/.claude/repo-harness-trust ] && grep -v '^#' ~/.claude/repo-harness-trust   # 결정 (거)로 적은 조직 · 계정 줄(비었으면 아무 레포도 안 돎)
 node ~/.claude/hooks/zsh-flags-alone.mjs --selftest | tail -1                # "모두 통과 10건"
 T="$(mktemp -d)"; cp ~/.claude/hooks/cred-print-guard.mjs ~/.claude/hooks/cred-print-guard.test.mjs "$T/"; node "$T/cred-print-guard.test.mjs" "$T/cred-print-guard.mjs" | tail -1; mv "$T" ~/.Trash/   # "전체 틀림 0 / 416"(막을 때 남는 기록이 진짜 훅 옆에 쌓이지 않게 임시 사본으로)
-node ~/.claude/hooks/slack-type-guard.mjs --selftest | tail -1              # "시험 109건 통과"(상태는 임시 폴더에 쓰고 지움)
+node ~/.claude/hooks/slack-type-guard.mjs --selftest | tail -1              # "시험 143건 통과"(상태는 임시 폴더에 쓰고 지움)
+node ~/.claude/hooks/favicon-guard.mjs --selftest | tail -1                # "끝: 통과 70, 실패 0"(임시 폴더에 시험 저장소를 만들고 지움)
 T="$(mktemp -d)"; mkdir -p "$T/.claude"; echo x > "$T/.claude/CLAUDE.md"; HOME="$T" bash ~/.claude/tools/cfg-snap.sh "시험" | tail -1; mv "$T" ~/.Trash/   # "<해시> 시험" 한 줄(임시 홈에서만 돌려 진짜 ~/.claude 를 건드리지 않음)
-node ~/.claude/hooks/bg-stop-ok.mjs --selftest | grep -c 통과                    # 28 (실패 줄이 없어야 한다)
+node ~/.claude/hooks/bg-stop-ok.mjs --selftest | grep -c 통과                    # 160 (실패 줄이 없어야 한다)
 node ~/.claude/hooks/dictation-fix.mjs --test </dev/null                      # "통과 5 (사전이 비어 내장 예시로 시험함)"
 python3 -I ~/.claude/hooks/token-budget.py && python3 -I ~/.claude/hooks/token-budget.py --status   # 첫 줄 "속도 보통 · 지난 1시간 ○M · 오늘 ○M ..." (처음에는 대화 기록 읽느라 수 초~1분)
 echo '{"tool_name":"Agent","session_id":"kit-test-0000","cwd":"/tmp","tool_input":{}}' | node ~/.claude/hooks/agent-budget.mjs   # 아무것도 안 나옴(상한 안)
 python3 -I "$KIT/global/kit-put.py" trash ~/.claude/hooks/state/agent-budget/kit-test.json   # 시험 흔적 치우기(훅 자리라 mv 대신)
 echo '{"tool_name":"Bash","tool_input":{"command":"set -- $x"},"permission_mode":"default"}' | ZSH_SPLIT_FORCE=1 node ~/.claude/hooks/bg-stop-ok.mjs   # "permissionDecision":"deny" (zsh 낱말 나누기)
+echo '{"tool_name":"Bash","tool_input":{"command":"pkill -f next-server -n"},"permission_mode":"default"}' | node ~/.claude/hooks/bg-stop-ok.mjs   # "permissionDecision":"deny" (이름으로 프로세스 끄기)
 printf '# 시험\n## 받는 곳\n안녕하세요, **확인** 부탁드립니다.\n\n- 하나\n- 둘\n' > /tmp/kit-msg.md && python3 -I ~/.claude/tools/msg-copy.py /tmp/kit-msg.md /tmp/kit-msg.html && grep -c 'msg-copy v1' /tmp/kit-msg.html; mv /tmp/kit-msg.md /tmp/kit-msg.html ~/.Trash/   # 1
 python3 ~/.claude/hooks/msg-copy-check.py /tmp/none.html 2>&1 | tail -1      # 통과 (손으로 짠 복사 페이지를 만들어 넣으면 "막음")
 python3 -c 'import json;print(json.dumps({"last_assistant_message":"```\n안녕하세요 선생님, 일정 확인을 부탁드립니다. 가능하시면 내일까지 답해 주시면 감사하겠습니다. 항상 도움 주셔서 고맙습니다.\n```"}))' | env -u CLAUDE_CODE_ENTRYPOINT node ~/.claude/hooks/msg-in-chat.mjs   # {"decision":"block",...}
@@ -568,7 +574,7 @@ python3 -I "$P" copy "$B/settings.json" ~/.claude/settings.json            # 또
 python3 -I "$P" trash ~/.claude/state/kit-deny.json                         # 고치기 막기 기록도(남기면 다시 깔 때 키트 줄이 모두 「사람이 지운 줄」로 빠짐)
 [ -d "$B/hooks" ] && python3 -I "$P" trash ~/.claude/hooks && python3 -I "$P" tree "$B/hooks" ~/.claude/hooks   # 백업이 있을 때만 치운다(없으면 훅이 다 사라짐)
 ```
-(백업 전에 hooks 폴더가 없었으면 `python3 -I "$P" trash ~/.claude/hooks` 만 한다. 키트 도구는 `mv ~/.claude/tools/claude-home ~/.claude/tools/msg-copy.py ~/.claude/tools/cfg-snap.sh ~/.Trash/`(첫 스냅숏을 찍었다면 스냅숏 저장소도 `mv ~/.local/share/claude-config.git ~/.local/share/claude-config.ignore ~/.Trash/`), 검토자 정의는 `mv ~/.claude/agents/code-reviewer.md ~/.Trash/`, 백업에 `tools/` · `agents/` 가 있었으면 그것을 제자리로 복사한다. 사용량 기록 `~/.claude/hooks/state/` 는 훅이 만든 것이라 지워도 된다(휴지통으로). 링크하지 않은 프로필 설정은 프로필마다 `python3 -I "$P" copy "$B/profile-<id>-settings.json" "<프로필>/home/settings.json"` 로 제자리에 놓고 `python3 -I "$P" trash "<프로필>/home/state/kit-deny.json"` 로 그 기록도 치운다.)
+(백업 전에 hooks 폴더가 없었으면 `python3 -I "$P" trash ~/.claude/hooks` 만 한다. 키트 도구는 `mv ~/.claude/tools/claude-home ~/.claude/tools/msg-copy.py ~/.claude/tools/cfg-snap.sh ~/.claude/tools/heavy-line.py ~/.Trash/`(첫 스냅숏을 찍었다면 스냅숏 저장소도 `mv ~/.local/share/claude-config.git ~/.local/share/claude-config.ignore ~/.Trash/`), 검토자 정의는 `mv ~/.claude/agents/code-reviewer.md ~/.Trash/`, 백업에 `tools/` · `agents/` 가 있었으면 그것을 제자리로 복사한다. 사용량 기록 `~/.claude/hooks/state/` 는 훅이 만든 것이라 지워도 된다(휴지통으로). 링크하지 않은 프로필 설정은 프로필마다 `python3 -I "$P" copy "$B/profile-<id>-settings.json" "<프로필>/home/settings.json"` 로 제자리에 놓고 `python3 -I "$P" trash "<프로필>/home/state/kit-deny.json"` 로 그 기록도 치운다.)
 결정 (거)의 신뢰 목록은 `mv ~/.claude/repo-harness-trust ~/.Trash/`(지우면 허브 안 레포의 훅이 다시 안 돎).
 결정 (차)의 링크 되돌리기: 키트가 만든 링크 목록(`profile-links-made.txt`)만 푼다. 새 판이 링크할 이름을 더할 때마다 그때의 백업 폴더에 목록이 따로 생기니(10판 수정 2 의 `agents`) 백업 폴더를 모두 돈다. 링크는 휴지통으로(이름에 시각을 붙여 휴지통의 옛 링크를 따라 들어가지 않게), 그 목록이 있는 폴더에 백업이 있으면 제자리로 복사한다. 백업이 없는 이름은 링크 전에 프로필에 없던 것이라 링크만 치운다:
 ```bash
@@ -604,7 +610,7 @@ done
 ### 1. 무엇인가
 Docker Desktop 은 기본으로 컨테이너 포트(개발 DB 같은 것)를 모든 주소(0.0.0.0 · ::)에 열고, 맥 방화벽도 Docker 앱의 들어오는 연결을 허용한다. 그래서 같은 와이파이의 다른 기기가 기본 비밀번호로 띄운 개발 DB 에 닿을 수 있다. 이 묶음은 Docker Desktop 설정 하나(`PortBindingBehavior` 를 `local-only-port-binding` 으로)를 넣어 컨테이너 포트가 이 컴퓨터(127.0.0.1 · [::1])에만 열리게 한다. 설정 화면에는 아직 없는 항목이라 `global/tools/docker-local.py` 가 설정 파일에 넣는다. 보안이라 고르는 칸 없이 늘 하고, Docker Desktop 이 없으면 건너뛴다.
 - 맥 Docker Desktop 4.92 · 엔진 29.8 에서 확인했다.
-- 윈도우는 2026-12-02 GitHub Actions windows-latest 에 공식 Docker Desktop 4.101 을 깔아 자리(설치 폴더 · 설정 파일 · 실행 파일 이름)와 설정 키가 맥과 같은 것을 쟀고, 도구 · 지킴이의 모든 사례를 가짜 docker · netstat · tasklist 로 Windows PowerShell 5.1 · PowerShell 7 에서 돌렸다. 같은 러너에서 진짜 WSL2 엔진을 켜고 도구로 켜기 · 확인 · 되돌리기까지 돌려 막히는 것도 봤다(24 통과). 남은 처음 돌려 보고 확인은 맨 아래 「윈도우에서」.
+- 윈도우는 2026-12-02 GitHub Actions windows-latest 에 공식 Docker Desktop 4.101 을 깔아 자리(설치 폴더 · 설정 파일 · 실행 파일 이름)와 설정 키가 맥과 같은 것을 확인했고, 도구 · 감시 훅의 모든 사례를 가짜 docker · netstat · tasklist 로 Windows PowerShell 5.1 · PowerShell 7 에서 돌렸다. 같은 러너에서 진짜 WSL2 엔진을 켜고 도구로 켜기 · 확인 · 되돌리기까지 돌려 막히는 것도 봤다(24 통과). 남은 처음 돌려 보고 확인은 맨 아래 「윈도우에서」.
 - OrbStack · colima · Rancher Desktop 은 시험하지 않아 막지 않는다(도구가 건너뛰고 그렇게 알린다). 시험하지 않은 절차를 지어 대신하지 않는다.
 - `~/.docker/daemon.json` 의 `"ip"` 같은 값은 Docker Desktop 에서 먹지 않는다. 쓰지 않는다.
 
@@ -616,7 +622,7 @@ Docker Desktop 은 기본으로 컨테이너 포트(개발 DB 같은 것)를 모
 먼저 도구를 늘 복사한다(Docker Desktop 이 없어 건너뛰는 결과여도. 나중에 "도커 포트 막아 줘"를 들었을 때 쓴다).
 ```bash
 mkdir -p ~/.claude/tools && cp -p "$HOME/conductor-kit/global/tools/docker-local.py" ~/.claude/tools/ && chmod 755 ~/.claude/tools/docker-local.py
-python3 -I ~/.claude/tools/docker-local.py --check; echo "끝 코드 $?"
+python3 -I ~/.claude/tools/docker-local.py --check; echo "종료 코드 $?"
 ```
 - 아무것도 바꾸지 않는다. 끝 줄(`결과: …`)을 PROGRESS.md 에 적는다. "건너뜀"이면 이 묶음은 거기서 끝이고, 그 줄을 마지막 보고에 한 줄로 적는다.
 - "도커 켜짐 · 꺼짐" 줄을 본다. 6 의 알림은 켜져 있을 때만 한다. "끊긴 흔적이 있음" 줄이 보이면 지난 실행이 도커를 끈 채 끊긴 것이라 6 이 도커를 다시 켠다: 꺼짐이어도 켜짐으로 보고 알린다.
@@ -642,25 +648,25 @@ cp -p "$(cygpath -u "$APPDATA")/Docker/settings-store.json" "$B/docker-local/" 2
 - 도커가 꺼져 있으면 도구는 도커를 켜지 않고 설정 파일만 바꾼다(Docker Desktop 앱만 떠 있으면 먼저 끝냄). 알림은 하지 않는다.
 - 몇 분 걸릴 수 있어 Bash 도구의 timeout 을 600000 으로 준다. 중간에 끊기면 같은 명령을 한 번 더 돌린다(도구가 흔적을 보고 도커를 켜고 컨테이너를 다시 띄운 뒤 이어 간다).
 ```bash
-python3 -I ~/.claude/tools/docker-local.py; echo "끝 코드 $?"
+python3 -I ~/.claude/tools/docker-local.py; echo "종료 코드 $?"
 ```
-- 도구가 하는 일: 돌던 컨테이너를 적어 둠 → `docker desktop stop` → 설정 파일 복사 → 키 하나만 더해 씀(다른 값은 그대로) → `docker desktop start` → 다시 안 뜬 컨테이너만 `docker start`. 새 설정으로 켜지지 않으면 설정 파일을 원본으로 되돌리고 처음처럼 켠다. 이미 켜져 막히면 도커를 끄지 않는다(두 번 돌려도 같다). 켜면서 Docker Desktop 이 키를 지우면 한 번 더 돌리라고 끝난다(끝 코드 1).
-- 끝 코드 0 은 막힘 · 건너뜀, 1 은 막히지 않음, 2 는 바꾸지 못함(손대지 않았거나 되돌림), 3 은 설정은 넣었는데 남은 것이 있음(도커가 꺼져 확인 못 함, 다시 못 띄운 컨테이너, 평소 쓰는 도커가 Docker Desktop 이 아님). 1 · 2 · 3 은 끝 줄 그대로 마지막 보고의 "하지 못한 것"에 적는다.
+- 도구가 하는 일: 돌던 컨테이너를 적어 둠 → `docker desktop stop` → 설정 파일 복사 → 키 하나만 더해 씀(다른 값은 그대로) → `docker desktop start` → 다시 안 뜬 컨테이너만 `docker start`. 새 설정으로 켜지지 않으면 설정 파일을 원본으로 되돌리고 처음처럼 켠다. 이미 켜져 막히면 도커를 끄지 않는다(두 번 돌려도 같다). 켜면서 Docker Desktop 이 키를 지우면 한 번 더 돌리라고 끝난다(종료 코드 1).
+- 종료 코드 0 은 막힘 · 건너뜀, 1 은 막히지 않음, 2 는 바꾸지 못함(손대지 않았거나 되돌림), 3 은 설정은 넣었는데 남은 것이 있음(도커가 꺼져 확인 못 함, 다시 못 띄운 컨테이너, 평소 쓰는 도커가 Docker Desktop 이 아님). 1 · 2 · 3 은 끝 줄 그대로 마지막 보고의 "하지 못한 것"에 적는다.
 - "끄면 지워지는 컨테이너(--rm 으로 띄운 것)"로 멈추면 그 컨테이너를 멈추거나 지우지 않는다. 사람에게 그 일이 끝났는지 묻고, 끝났다고 하면 다시 돌린다.
 - "다시 만들기" 안내(설정 전에 모든 주소로 만든 컨테이너가 남음)가 나오면 그 컨테이너를 바로 지우거나 다시 만들지 않는다. 사람에게 묻는다(이름 없는 볼륨에 든 데이터는 다시 만들면 잃을 수 있다).
 
 ### 7. 확인
 ```bash
-python3 -I ~/.claude/tools/docker-local.py --check; echo "끝 코드 $?"   # 끝 줄 "결과: 막힘(설정 켜짐 · 확인 셋 통과)"
+python3 -I ~/.claude/tools/docker-local.py --check; echo "종료 코드 $?"   # 끝 줄 "결과: 막힘(설정 켜짐 · 확인 셋 통과)"
 ```
 - ③ 줄의 "port mappings denied: for local-only port binding, the host IP must be a loopback address" 가 막힌 증거다. 마지막 보고에 그 줄을 그대로 보인다.
-- 도커가 꺼져 있어 6 이 설정만 넣었으면(끝 코드 3) 여기서도 확인 셋은 못 한다. 도커를 일부러 켜지 않고, 9 의 "다음에 켠 뒤" 줄을 남긴다.
+- 도커가 꺼져 있어 6 이 설정만 넣었으면(종료 코드 3) 여기서도 확인 셋은 못 한다. 도커를 일부러 켜지 않고, 9 의 "다음에 켠 뒤" 줄을 남긴다.
 - 문법: `python3 -c "import ast,sys;ast.parse(open(sys.argv[1],encoding='utf-8').read())" ~/.claude/tools/docker-local.py`
 
 ### 8. 되돌리기
-사람이 원할 때만 한다(되돌리면 같은 와이파이에서 컨테이너 포트가 다시 열린다). 키 하나만 빼고 다른 설정은 그대로 둔다. 도커가 켜져 있으면 1~2분 껐다 켠다. Bash timeout 은 6 처럼 600000. 도구는 지우지 않는다: 되돌리면 도구가 설정 파일 옆 흔적 파일에 「되돌린 표시」를 남겨, 지킴이(`docker-port-watch.mjs`)는 알리지 않고 `--check` 는 「되돌린 상태」로 끝난다. 다시 막기(6, 옵션 없이)를 돌리면 표시가 지워진다.
+사람이 원할 때만 한다(되돌리면 같은 와이파이에서 컨테이너 포트가 다시 열린다). 키 하나만 빼고 다른 설정은 그대로 둔다. 도커가 켜져 있으면 1~2분 껐다 켠다. Bash timeout 은 6 처럼 600000. 도구는 지우지 않는다: 되돌리면 도구가 설정 파일 옆 흔적 파일에 「되돌린 표시」를 남겨, 감시 훅(`docker-port-watch.mjs`)는 알리지 않고 `--check` 는 「되돌린 상태」로 끝난다. 다시 막기(6, 옵션 없이)를 돌리면 표시가 지워진다.
 ```bash
-python3 -I ~/.claude/tools/docker-local.py --undo; echo "끝 코드 $?"   # 0 되돌림 · 3 되돌렸는데 다시 못 띄운 컨테이너 있음(끝 줄을 사람에게) · 2 바꾸지 못함
+python3 -I ~/.claude/tools/docker-local.py --undo; echo "종료 코드 $?"   # 0 되돌림 · 3 되돌렸는데 다시 못 띄운 컨테이너 있음(끝 줄을 사람에게) · 2 바꾸지 못함
 ```
 
 ### 9. 사람이 할 일
@@ -679,7 +685,7 @@ python3 -I ~/.claude/tools/docker-local.py --undo; echo "끝 코드 $?"   # 0 �
   - 처음 돌려 보고 확인할 것(Actions 로 못 봄): 윈도우 컨테이너 모드로 바꿔 쓰는 PC 에서 문맥 이름 · 설정 파일 자리가 같은지, 사용자 범위 설치(`%LOCALAPPDATA%\Programs\DockerDesktop`)에서 `Docker Desktop.exe` 가 폴더 바로 아래에 있는지(Actions 는 관리자 설치만 잼), 관리자가 아닌 계정에서 `docker desktop stop` · `start` 가 되는지. ③ 이 막히지 않으면 끝 줄을 사람에게 보이고 "컨테이너 포트를 열 때는 127.0.0.1: 을 붙여 열어 주세요(예: `-p 127.0.0.1:5432:5432`)"로 안내한다.
 - **지우기:** 윈도우에는 `~/.Trash` 가 없다. `kit-put.py trash` 는 스스로 `~/conductor-kit-backup/trash` 로 옮기니 그대로 쓴다. 이 명세의 `mv … ~/.Trash/` 는 `mkdir -p "$B/trash" && mv … "$B/trash/"` 로 바꾼다. 묶음 1 · 2 · 3 의 8 되돌리기를 이렇게 바꿔 Git Bash 에서 돌려 settings 가 깔기 전과 같아지고 훅 · 규칙 · 문서 · 도구가 남지 않는 것을 Actions 에서 봤다.
 - **묶음 2:** 규칙 파일 · 하위 문서는 그대로 깐다. `fill-templates.py` 의 `--browser-app` 에는 브라우저 이름만 넣고, 채운 `browser.md` 의 `open -a "<앱>" <주소>` 는 `cmd //c start "" "<주소>"`(기본 브라우저로 탭 열기)로 고친다.
-- **설정 조각 명령:** 등록 명령이 `f="$HOME/…"; [ -f "$f" ] && node "$f" || true` 꼴(sh 문법)이다. 깔고 나서 새 탭 하나를 열어 첫 메시지에 한국어 안내(`korean-reminder`)가 붙는지로 훅이 도는지 본다. 안 붙으면 명령을 `node "%USERPROFILE%\.claude\hooks\<파일>"` 꼴로 바꿔 다시 본다. doc-ds 검사 줄의 `python3` 는 그 PC 에서 되는 이름(`python` · `py -3`)으로 바꾼다.
+- **설정 조각 명령:** 등록 명령이 `f="$HOME/…"; [ -f "$f" ] && node "$f" || true` 꼴(sh 문법)이다. 깔고 나서 새 탭 하나를 열어 첫 메시지에 한국어 안내(`korean-reminder`)가 붙는지로 훅이 도는지 본다. 안 붙으면 명령을 `node "%USERPROFILE%\.claude\hooks\<파일>"` 꼴로 바꿔 다시 본다. doc-ds · adm 검사 줄의 `python3` 는 그 PC 에서 되는 이름(`python` · `py -3`)으로 바꾼다.
 - **훅 하나씩:** 7 의 확인 명령을 Git Bash 에서 훅마다 돌려 보고, 되면 넣고 안 되면 윈도우용으로 고치거나 넣지 않는다. Actions 에서는 settings 에 등록된 명령 줄을 빈 입력으로 모두 돌려 죽지 않는 것과, 막아야 할 것을 막는 것을 봤다. 훅별로:
   - `korean-reminder` · `korean-stop-guard` · `no-emdash` · `rules-refresh` · `compact-guard` · `guard-push-deploy`: node 와 git 만 써서 그대로 돌 가능성이 크다.
   - `orca-title`: 윈도우는 Orca 명령을 `%LOCALAPPDATA%\Programs\orca\resources\bin\orca.exe` 에서 찾고(같은 폴더 `orca.cmd` 는 쓰지 않음), 작업 폴더는 `\` 와 대소문자를 가리지 않고 견준다. Actions 에서 가짜 `orca.exe` 로 탭 이름 · 작업 폴더 찾기 둘 다 통과했다. 처음 돌려 보고 확인할 것: 진짜 Orca 탭 제목이 「프로젝트 - 탭」으로 바뀌는지.
@@ -690,10 +696,11 @@ python3 -I ~/.claude/tools/docker-local.py --undo; echo "끝 코드 $?"   # 0 �
   - `agent-budget` · `dictation-fix` · `msg-in-chat`(경로 구분을 `\` 도 알아보게 고침): node 와 파일만 써서 그대로 돌 가능성이 크다.
   - `token-watch` + `token-budget.py`: 윈도우에서는 `nice` 없이 `python` 으로 뒤에서 돌게 고쳐 두었다(`python` 이 PATH 에 있어야 한다). 대화 기록 폴더(`~/.claude/projects`)는 맥과 같지만 Orca 계정 폴더 위치를 `%APPDATA%\orca\claude-profiles` 로 짐작하므로, 7 의 `--status` 가 오류 없이 나오는지 보고 안 나오면 `token-watch.mjs` · `token-budget.py` 를 넣지 않는다(결정 (카) 중 상한 훅 `agent-budget.mjs` 만 넣어도 된다).
   - `cred-print-guard`: node 와 파일만 써서 그대로 돌 가능성이 크다. 시험은 가짜 홈을 `HOME` · `USERPROFILE` 둘 다로 잡고, 기록 파일 권한(600) 확인은 윈도우에서 건너뛴다. 키체인 · `security` 꼴은 윈도우에 없어 걸릴 일이 없고, gh 토큰 파일은 `%APPDATA%\GitHub CLI\hosts.yml` 도 알아본다.
-  - `bg-stop-ok`: Claude Code 의 Bash 도구가 Git Bash 라서 감싸기는 그대로 돈다. zsh 낱말 나누기 검사는 윈도우에서 자동으로 꺼진다(7 의 그 시험 줄은 건너뛴다).
+  - `bg-stop-ok`: Claude Code 의 Bash 도구가 Git Bash 라서 감싸기는 그대로 돈다. zsh 낱말 나누기 검사는 윈도우에서 자동으로 꺼진다(7 의 그 시험 줄은 건너뛴다). 이름으로 프로세스 끄기 막기는 윈도우판이다(등록 matcher `Bash|PowerShell`, Git Bash 의 `taskkill //IM` · PowerShell 의 `Stop-Process -Name` · `Get-Process … | Stop-Process` 도 판정).
   - `msg-copy-check.py` · `msg-copy.py`: python 만 쓴다. 등록 명령의 `python3` 는 doc-ds 검사 줄과 같이 그 PC 에서 되는 이름(`python` · `py -3`)으로 바꾼다. 7 의 `/tmp` 경로는 Git Bash 에서 된다.
   - `rm-alone` · `guard-push-deploy` · `cred-print-guard`: 윈도우판이다(PowerShell 도구 명령도 판정, 등록 matcher `Bash|PowerShell`). 자체 시험(`rm-alone.selftest.py` · `guard-push-deploy.selftest.py` · `cred-print-guard.test.mjs`)이 Actions 5.1 · 7 에서 모두 통과했다. 처음 돌려 보고 확인할 것: 윈도우 Claude Code 가 `rm` 섞인 명령에 허용 창을 띄우는지(창이 안 뜨면 `rm-alone` 은 넣지 않아도 됨).
   - `slack-type-guard`: node 와 파일만 쓴다. 상태 파일은 node 의 홈(`%USERPROFILE%`) 아래 `.claude/hooks/state/chrome-tabs.json` 이고, 바꿔 쓰기가 백신 · 다른 node 에 잡히면(EPERM · EACCES · EBUSY) 잠깐 쉬고 다시, 안 되면 바로 쓴다. 등록 명령 꼴(Git Bash) · 탭 주소 적기 · 슬랙 탭 입력 거절 · 자체 시험이 Actions 5.1 · 7 에서 통과했다(12-05 키트 전체 측정 각 97 · 실패 0). 처음 돌려 보고 확인할 것: 실제 슬랙 탭에서 글자 입력이 막히는지.
+  - `favicon-guard`: node 와 git 만 쓴다. Bash(Git Bash) 와 PowerShell 도구 명령을 둘 다 읽고(PowerShell 은 백틱이 이스케이프, `Set-Location` 을 따라감), Git Bash 의 `/c/...` 경로는 `C:/...` 로 바꿔 본다. 등록 matcher `Bash|PowerShell`. 자체 시험은 가짜 홈 git 설정만 읽는다.
   - `cfg-snap.sh`: bash 와 git 만 써서 Git Bash 에서 돈다.
   - `docker-port-watch.mjs`: 윈도우는 `Docker Desktop.exe` 가 든 앱 폴더(`%ProgramFiles%\Docker\Docker`, `%LOCALAPPDATA%\Programs\DockerDesktop`)와 `%APPDATA%\Docker\settings-store.json` 을 본다. node 와 파일만 쓴다(Actions 5.1 · 7 통과).
   - `repo-harness.mjs` · `compact-window.mjs` · `paused-targets.mjs`: node 만 쓴다. repo-harness 는 레포 훅을 Git Bash(`CLAUDE_CODE_GIT_BASH_PATH`, 없으면 `bash`)로 돌린다. `artifact-watch-stop.py` 는 grep 이 없으면 줄마다 읽는다(느리지만 같은 결과). 등록 명령의 `python3` 는 위처럼 바꾼다.

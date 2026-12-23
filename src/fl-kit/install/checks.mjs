@@ -1,0 +1,67 @@
+// 안 지키는 규칙을 잡는 검사 묶음. 설치할 때 등록하지 않음: 사용자가 첫 검사 안에 예라고 하면 지휘자가 붙인다(install/checks-hook.json).
+// 읽는 것은 사용자가 예라고 한 검사(state/checks/live.json)뿐이다. 밤마다 생기는 초안(checks.json)은 읽지 않는다.
+// 검사 꼴과 셈은 tools/checks.py 와 같다. 검사가 몇 개든 파일 하나를 한 번 읽는다.
+//
+// 쓰는 법 둘
+//  1) 이미 도는 훅 안에서: import { run } from '<설치 폴더>/install/checks.mjs'; const hits = run(hookInput)
+//     새 프로세스가 늘지 않는다.
+//  2) 따로 붙이기(키트 기본): install/checks-hook.json 의 세 항목을 설정에(표준 입력으로 훅 JSON 을 받음).
+// 「막음」 검사가 걸리면 끝 코드 2 와 까닭, 「알림」 검사는 맥락으로 한 줄만 넣는다. 무엇이 잘못돼도 막지 않고 0 으로 끝난다.
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const CAP = 20000
+const FILE = process.env.FEEDBACK_LOOP_CHECKS || join(homedir(), 'Agents', 'feedback-loop', 'state', 'checks', 'live.json')
+
+export function load(file = FILE) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')).map((s) => ({
+      ...s,
+      _scope: s.scope ? new RegExp(s.scope) : null,
+      _any: (s.any || []).map((p) => new RegExp(p)),
+      _all: (s.all || []).map((p) => new RegExp(p)),
+      _not: (s.not || []).map((p) => new RegExp(p)),
+    }))
+  } catch {
+    return []
+  }
+}
+
+export function hit(c, x) {
+  if (x.where !== c.where) return false
+  const text = String(x.text || '').slice(0, CAP)
+  if (c._scope && !c._scope.test(x.where === 'file' ? String(x.path || '') : text)) return false
+  return (!c._any.length || c._any.some((r) => r.test(text))) && c._all.every((r) => r.test(text)) && !c._not.some((r) => r.test(text))
+}
+
+// 훅 입력 → 볼 글. 답을 마칠 때(Stop)는 마지막 글, 명령은 실행 전, 파일은 저장 뒤
+export function items(h) {
+  const t = h.tool_input || {}
+  if (h.hook_event_name === 'Stop') return h.stop_hook_active ? [] : [{ where: 'say', text: h.last_assistant_message || '' }]
+  if (h.tool_name === 'Bash') return [{ where: 'cmd', text: t.command || '' }]
+  if (h.tool_name === 'SendMessage') return [{ where: 'cmd', text: `SendMessage ${t.to}\n${t.message || ''}` }]
+  if (['Write', 'Edit', 'MultiEdit'].includes(h.tool_name))
+    return [{ where: 'file', path: t.file_path || '', text: t.content || t.new_string || (t.edits || []).map((e) => e.new_string || '').join('\n') }]
+  return []
+}
+
+export function run(h, specs = load()) {
+  const xs = items(h)
+  return specs.filter((c) => xs.some((x) => hit(c, x)))
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const h = JSON.parse(readFileSync(0, 'utf8'))
+    const hits = run(h)
+    const stop = hits.filter((c) => c.mode === '막음')
+    if (stop.length) {
+      process.stderr.write(stop.map((c) => `[규칙 검사] ${c.say}`).join('\n') + '\n')
+      process.exitCode = 2
+    } else if (hits.length) {
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: h.hook_event_name, additionalContext: hits.map((c) => `[규칙 검사] ${c.say}`).join('\n') } }))
+    }
+  } catch {}
+}

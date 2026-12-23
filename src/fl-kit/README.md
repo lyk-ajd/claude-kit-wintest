@@ -8,6 +8,9 @@
 |---|---|---|
 | 실시간 | 사람이 친 글이 낱말 규칙에 걸리면 위치만 받은편지에 한 줄(원문 없음, Claude 에게 되돌려 넣지 않음) | `tools/record-hook.mjs` → `state/inbox.jsonl` |
 | 저녁 22:30 | 그날 사람 메시지(대화 기록 + 슬랙 지휘 봇 스레드의 사용자 글, 봇 폴더는 읽기만 · 봇 없는 PC 는 대화 기록만) → 1차 거름(Haiku, 메시지만) → 확정(Opus, 앞뒤 대화) → 원인 · 고칠 안(Opus, 규칙 파일 줄 번호와 함께 읽음, 확정이 많으면 프로젝트 묶음으로 나눔) → 이미 낸 안과 같은 안 거르기 → 쓸모 판정(Opus) → 안이 있으면 `[결정 요청]` 한 줄을 지휘자 탭으로, 위험이면 알림판 한 줄(안 0 · 위험 없는 밤은 `run.log` 에만)을 알림 탭으로. 못 보낸 줄은 남겨 두고 다음 밤에 먼저 보내되, 만든 지 30시간 넘은 줄은 탭 대신 그 밤 보고서에 「못 보낸 옛 줄 N개」로 묶음(결정 요청 줄에는 「다시 확인 필요」). 모델 부르기가 모두 실패한 밤(로그인 만료 등)은 요약에 「판정 못 함 N건(모델 부르기 실패: 로그인 필요)」을 넣어 알림판 위험 줄로 보내고 끝 코드 3. 끝까지 못 본 날짜(모델 부르기 실패 · 멈춤 · 상한 · 실행이 꺼짐)는 `state/redo.json` 에 남아 다음 정규 밤이 먼저 다시 돌림(세 번까지, 한 번에 둘까지). 실제 시계 상한 2시간(잠든 시간 포함), 연속 실패 8번이면 남은 모델 부르기를 멈춤 | `run.sh` → `tools/nightly.py`, `prompts/*.md`, `tools/board-send.py` |
+| 저녁, 원인 · 안 뒤 | 규칙 효과: 예로 받아 넣은 규칙마다 막으려던 지적이 다시 나왔는지(Opus)와 그 규칙이 쓰일 상황이 몇 번 있었는지(Haiku) 세어 줄었음 · 그대로 · 늘었음 · 노출 부족으로 판정. 그대로 · 늘었음은 고쳐 쓰기 · 지우기 · 자동 검사 · 되돌리기 안을 내고, 글이 늘어난 파일은 합치기 · 지우기 안을 하나. 보안 · 권한 · 돈 · 남에게 보내는 메시지처럼 지키는 규칙을 지우거나 약하게 하는 안은 코드가 버림 | `tools/ledger.py`, `prompts/target.md` · `recur.md` · `expose.md` · `revise.md` |
+| 저녁, 이어서 | 28일에 두 번 넘게 안 지킨 규칙은 글자로 가릴 수 있는지 보고 검사 초안을 만들어 지난 기록에 돌린 숫자(잡았을 지적 · 잘못 걸기)와 함께 안으로. 사용자가 예라고 한 검사만 켜짐 | `tools/checks.py`, `install/checks.mjs` · `checks-hook.json` |
+| 목요일 저녁 | 자기 지시문(찾기 · 확정 · 원인과 안) 하나를 고쳐 시험 문제에서 견주고, 정한 폭보다 오를 때만 새 버전으로. 실제 결과가 나빠지면 앞 버전으로. 시험 문제를 만들기 전에는 고치지 않음 | `tools/selfimp.py`, `config/criteria.json` |
 | 결정 요청 받음 | 지휘자가 보고서의 안마다 추천을 붙여 사람에게 원문과 함께 물음. 사람이 예라고 한 안만 줄 단위로 반영(`decide.py ... --by 사용자`), 아니오는 거절 보관(지휘자 혼자 정해도 됨, 근거가 늘면 그 안만 다시 물음) | `reports/<날짜>.md`, `tools/decide.py` |
 
 Orca 가 아예 없는 PC 는 탭으로 보내지 않고 `state/board-pending*.txt` 에만 남기고(위험으로 올리지 않음), 그 밤 새로 남긴 줄을 쉬운 말 화면 알림 하나로 띄웁니다(밤 실행 한 번에 하나). 아침에 지휘자(그 PC 의 Claude)가 남은 줄을 사람에게 알리고 `--done` 으로 비웁니다.
@@ -23,8 +26,15 @@ python3 -I tools/nightly.py --plan                    볼 메시지 수만(모�
 python3 -I tools/nightly.py --dry --date 2026-11-20   상태를 바꾸지 않는 시험 실행
 python3 -I tools/nightly.py --max-weight 3000000      하룻밤 가중 상한(usage-watch 식)
 python3 -I tools/decide.py --list                     답 없는 안
-python3 -I tools/decide.py 2026-11-20 P1 yes
+python3 -I tools/decide.py 2026-11-20 P1 yes "사유" --by 사용자
 python3 -I tools/decide.py 2026-11-20 P2 no "사유"
+python3 -I tools/ledger.py --report                    규칙 효과 장부를 화면에(모델 안 부름)
+python3 -I tools/ledger.py --backfill                  지난 밤 기록으로 장부를 거슬러 채움(모델 부름)
+python3 -I tools/checks.py --on 2026-12-20 P3          사용자가 예라고 한 검사 안 켜기(--off <검사 id> 끄기, --live 켠 것 보기)
+python3 -I tools/checks.py --scout --drafts 4          안 지키는 규칙의 검사 초안과 숫자(모델 부름)
+python3 -I tools/selfimp.py check                      루프가 못 고치는 파일의 잠금 확인
+python3 -I tools/selfimp.py build | noise | lock       시험 문제 만들기 · 통과 폭 · 잠금(사람이 예라고 한 뒤 한 번)
+python3 -I tools/export.py                             규칙과 효과를 남에게 줄 수 있는 파일로(보내지 않음, 개인정보 검사)
 ```
 
 같은 안에 두 번 답하면 마지막 답만 따릅니다(앞 답과 다르면 경고를 찍고 `overrides` 칸에 앞 답을 남김, `--list` 끝과 밤 보고 "경고" 절에 보임).
@@ -52,7 +62,37 @@ python3 -I tools/decide.py 2026-11-20 P2 no "사유"
 | `board-new.txt` · `board-notify-run.txt` | Orca 없는 PC: 그 실행에 새로 남긴 줄(끝의 `--notify` 가 알림 하나로 모으고 지움) · 화면 알림을 띄운 실행 번호(실행 한 번에 하나, 번호는 run.sh · run.ps1 의 FEEDBACK_LOOP_RUN_ID) |
 | `board-send.log` | 보낸 줄 · 못 보낸 이유 |
 | `redo.json` · `redo-gaveup.jsonl` | 끝까지 못 돈 날짜와 시도 수(`{"날짜": {"tries", "why", "first", "at"}}`, 모델을 부르기 전에 적어 실행이 꺼져도 남음) · 세 번 돌려도 못 끝내 그만둔 날짜(다음 실행 알림판 위험 줄로 한 번 알리고 지움) |
+| `ledger.jsonl` | 규칙 효과 장부. 한 줄에 규칙 하나: 번호 · 반영 날짜 · 파일 · 지금 자리(줄 번호가 아니라 글로 찾음) · 막으려던 지적 · 쓰일 상황 · 보호 표시 · 앞뒤 숫자(`stat`) · 판정. 아니오로 정한 안은 `group: control`(규칙을 안 넣었을 때와 견줄 것) |
+| `complaints.jsonl` · `exposure.jsonl` | 확정된 지적마다 같은 지적인 규칙 번호 · 본 메시지마다 쓰일 상황이던 규칙 번호 |
+| `checks/groups.json` · `checks/checks.json` · `checks/live.json` | 안 지킨 규칙 묶음 · 검사 초안과 숫자 · 사용자가 예라고 해 켠 검사(훅은 이 파일만 읽음) |
+| `exam/` | 자기 고치기 시험 문제: `dev.jsonl`(볼 때) · `test.jsonl`(채점만, 잠금) · `rules.txt` · `margin.json`(통과 폭, 잠금). 대화 원문이 들어 이 컴퓨터에만 |
+| `prompts/<이름>/vN.md` · `prompts/active.json` | 스스로 고친 지시문 버전과 켜진 버전. 바탕은 설치 폴더의 `prompts/` |
+| `self/weekly.jsonl` | 주 1회 실제 표본 숫자 · 고친 까닭 · 결과 |
+| `sensitive.txt` | 시험 문제 · 장부 글에서 뺄 이름(한 줄에 정규식 하나, `proj:` 는 프로젝트 폴더 이름, 없으면 `# 없음`) |
+| `backup/<때>/` | 설치기가 남긴 앞 설치본(코드 · 지시문 · 설정) |
 | `usage.jsonl` | 호출마다 단계 · 모델 · 가중 · 시간 |
+
+## 검사 켜기 (지휘자, 사용자가 검사 안에 예라고 한 뒤)
+
+검사는 같은 규칙을 두 번 넘게 어겼을 때 그 규칙을 글 대신 자동으로 확인하는 장치입니다. 켠 검사만 돌고, 밤마다 새로 생기는 초안은 저절로 켜지지 않습니다.
+
+1. 답을 남기고 켭니다: `decide.py <날짜> <P번호> yes "사유" --by 사용자` → `python3 -I ~/Agents/feedback-loop/tools/checks.py --on <날짜> <P번호>`.
+2. 처음 켜는 것이면 훅을 한 번만 붙입니다. `bash ~/.claude/tools/cfg-snap.sh "규칙 검사 훅 더하기 전"` 뒤, `install/checks-hook.json` 의 세 항목(Stop · PreToolUse · PostToolUse)을 `~/.claude/settings.json` 의 같은 이름 배열 끝에 더합니다(있던 훅은 그대로 둠, `checks.mjs` 가 이미 있으면 더하지 않음). 새로 여는 세션부터 돕니다. `node` 가 없는 컴퓨터는 붙이지 않고 사용자에게 한 줄로 알립니다.
+3. 엉뚱한 데 걸린다고 하면 바로 끕니다: `checks.py --off <검사 id>`(켠 것 보기 `--live`). 모두 빼려면 설정에서 `checks.mjs` 가 든 세 항목을 지웁니다.
+
+「막음」은 Claude 가 고치고 다시 하게 하고, 「알림」은 한 줄만 알려 줍니다. 훅은 무엇이 잘못돼도 일을 막지 않습니다.
+
+## 이 컴퓨터 설정 (`config/`)
+
+`default.json` 은 공통 기본값이고, 이 컴퓨터에서만 다른 값은 `local.json` 에 같은 이름으로 적습니다(없어도 됨, 다시 설치해도 남음).
+
+| 이름 | 뜻 | 적지 않으면 |
+|---|---|---|
+| `decider` | 안에 추천을 붙여 묻는 쪽. 보고서 · 결정 요청 글의 이름(예는 누가 묻든 사용자만) | 지휘자 |
+| `ask_tab` | 결정 요청을 보낼 Orca 탭. 빈 글(`""`)이면 알림 탭 | 지휘자(`~/.claude/conductor-project` 폴더의 탭) |
+| `owners` | 주인이 따로 있는 규칙 파일 → 넘길 곳 | 없음 |
+
+`criteria.json` 은 판정 · 통과 기준입니다. 루프가 스스로 못 고치고(해시로 확인), 바꾸려면 사람이 고친 뒤 다시 설치합니다.
 
 ## 설치 (지휘자 몫)
 

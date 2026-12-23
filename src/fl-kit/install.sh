@@ -34,8 +34,20 @@ done
 if [[ $1 == --uninstall ]]; then echo "$NAME 예약을 해제했어요. (폴더 $DEST 는 남겨둠)"; exit 0; fi
 
 mkdir -p "$DEST"
+# 되돌릴 앞 설치본: 바꾸기 전에 코드 · 지시문 · 설정만 남긴다(상태 · 보고서는 그대로라 뺌).
+#   되돌리기: rsync -a <남긴 폴더>/ ~/Agents/feedback-loop/ 뒤 python3 -I ~/Agents/feedback-loop/tools/selfimp.py lock
+if [[ -d $DEST/tools ]]; then
+  BK=$DEST/state/backup/$(date +%Y%m%d-%H%M%S)
+  mkdir -p "$BK"
+  for x in tools prompts config launchd run.sh README.md locks.json; do
+    [[ ! -e $DEST/$x ]] || rsync -a --exclude __pycache__ "$DEST/$x" "$BK/"
+  done
+  echo "앞 설치본: $BK"
+fi
 rsync -a "${EXCLUDES[@]}" "$SRC/" "$DEST/"
 chmod +x "$DEST"/*.sh(N) "$DEST"/tools/*.sh(N) 2>/dev/null || true
+# 루프가 스스로 못 고치는 파일(채점 지시문 · 채점 묶음 · 기준 · 실행 코드)의 해시를 새로 적는다. 사람이 설치할 때만 바뀐다
+AGENT_HOME=$DEST python3 -I "$DEST/tools/selfimp.py" lock
 
 # 전용 실행 파일: plist 가 __RUNNER__ 를 쓰면 에이전트별 실행 파일을 만든다 (macOS 권한을 이 에이전트에만 주기 위해).
 # 실행 파일이 바뀌면 macOS 가 준 권한이 풀리므로, 소스가 바뀌었을 때만 다시 만든다.
@@ -55,6 +67,7 @@ fi
 
 for tmpl in $DEST/launchd/*.plist(N); do
   label=$(plutil -extract Label raw "$tmpl")
+  mkdir -p ~/Library/LaunchAgents   # 새 맥에는 이 폴더가 없을 수 있다
   out=~/Library/LaunchAgents/$label.plist
   sed "s|__AGENT_HOME__|$DEST|g; s|__RUNNER__|$RUNNER|g" "$tmpl" > "$out"
   plutil -lint "$out" >/dev/null

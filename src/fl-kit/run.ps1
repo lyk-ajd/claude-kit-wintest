@@ -126,14 +126,14 @@ function Send-NightLines {
     } elseif (($Rc -eq 0 -or $Rc -eq 3) -and (Test-Path -LiteralPath $boardLine) -and ((Get-Item -LiteralPath $boardLine).LastWriteTime -ge $Since)) {
         # rc 3 = 끝까지 못 봄(모델 부르기 실패 · 멈춤 · 상한), 보고서 · 알림판 줄은 씀(run.sh 와 같음)
         $null = Send-Board
-        $r2 = Send-Board -BArgs @('--tab', '지휘자', '--src', $askLine)
+        $r2 = Send-Board -BArgs @('--ask', '--src', $askLine)
         # board-send 4 = Orca 없는 PC 라 파일에만 남김: 위험 아님
         if ($r2 -ne 0 -and $r2 -ne 4) { Send-AskFail }
     } elseif ($Rc -ne 0) {
         $null = Send-Board -BArgs @('--line', ('[알림판] 위험 | 피드백 루프 | ' + (Get-Date -Format 'MM-dd HH:mm') + ' ' + $Risk + ' | 추천: ' + $Fix + ' | 답 전할 곳: 지휘자'))
     } else {
         $null = Send-Board -BArgs @('--pending-only')
-        $r2 = Send-Board -BArgs @('--tab', '지휘자', '--pending-only')
+        $r2 = Send-Board -BArgs @('--ask', '--pending-only')
         if ($r2 -ne 0 -and $r2 -ne 4) { Send-AskFail }
     }
 }
@@ -148,11 +148,14 @@ function Invoke-NightOnce {
     Write-Log $Log ('끝 rc=' + $rc)
     $how = $(if ($rc -eq 142) { '실제 시계 상한을 넘어 꺼져' } else { '중간에 멈춰' })
     $risk = '저녁 일괄 실패(rc ' + $rc + '): ' + $What + ' 실행이 ' + $how + ' 그 날짜 보고 없음'
-    # 「다음 실행이 다시 돌림」은 꺼져 끝난 때(142)만 맞다: 그 밖의 실패는 nightly 가 날짜를 다시 돌림 목록에 적기 전에 죽었을 수 있다(run.sh 와 같음)
-    if ($rc -eq 142 -or $rc -eq 143) {
-        $fix = '다음 실행이 그 날짜를 먼저 다시 돌림(손으로 할 것 없음). 세 번 돌려도 안 되면 알림판에 따로 알림'
-    } else {
-        $fix = '지휘자가 state/run.log · state/nightly.log 보고 손으로 다시 돌리기(이 실패는 다시 돌림 목록에 안 남을 수 있음)'
+    # 추천은 끝 코드로 짐작하지 않고 nightly --fail-rec 이 다시 돌림 목록 · 시도 수 · 그만둔 날짜를 보고 고른다(run.sh 와 같음).
+    # 목록에 적기 전에 죽은 실행(가져오기 · 인자 오류 등)은 --fail-rec 도 같이 실패해 기본 문구가 된다
+    $fix = '지휘자가 state/run.log · state/nightly.log 보고 손으로 다시 돌리기(이 실패는 다시 돌림 목록에 안 남음)'
+    if ($rc -ne 0 -and -not $isTest) {
+        $fr = Invoke-Native $script:Py.Exe (@($script:Py.Pre) + @('-X', 'utf8', '-I', (Join-Path $Tools 'nightly.py'), '--fail-rec') + $NArgs) 120
+        if ($fr.Err) { Add-Utf8 $Log (([string]$fr.Err).TrimEnd() + "`n") }
+        $last = @(([string]$fr.Out -split "`r?`n") | ForEach-Object { $_.Trim() } | Where-Object { $_ }) | Select-Object -Last 1
+        if ($last) { $fix = [string]$last }
     }
     Send-NightLines -Rc $rc -Since $since -IsTest $isTest -Risk $risk -Fix $fix
     return $rc

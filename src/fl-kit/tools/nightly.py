@@ -8,6 +8,7 @@
   python3 -I tools/nightly.py --dry --limit 20       시험용: 앞 20건만
   python3 -I tools/nightly.py --redo-list            실행기용: 앞 실행이 끝까지 못 돈 날짜(먼저 다시 돌릴 것), 한 줄에 하나
   python3 -I tools/nightly.py --date 2026-11-20 --redo   실행기용: 그 날짜 다시 돌림(볼 메시지가 없으면 보고서 없이 목록에서 뺌)
+  python3 -I tools/nightly.py --fail-rec [같은 인자]      실행기용: 그 실행이 실패했을 때 알림판 실패 줄의 추천 한 줄(다시 돌림 목록 · 시도 수 · 그만둔 날짜를 보고 고름)
 
 규칙 파일은 고치지 않는다. 안은 reports/<날짜>.md 와 state/nightly/<날짜>.json 에만.
 """
@@ -24,8 +25,11 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import checks as K  # noqa: E402
 import common as C  # noqa: E402
+import ledger as G  # noqa: E402
 import pipeline as P  # noqa: E402
+import selfimp as S  # noqa: E402
 
 USAGE = os.path.join(C.STATE, 'usage.jsonl')
 DONE = os.path.join(C.STATE, 'done-ids.txt')
@@ -46,9 +50,10 @@ MAX_PROPS = 10
 MEM_PER_NIGHT = 12
 LOOKBACK = 2  # 그날 앞 며칠의 안 본 메시지도 같이(늦은 밤 메시지 · 상한으로 남은 것)
 # 주인이 따로 있는 규칙 파일: 예여도 지휘자가 바로 고치지 않고 그 프로젝트로 넘긴다(그 프로젝트가 점검 뒤 반영).
-# 어떤 문서를 한 프로젝트가 시험 · 점검한 뒤에만 넣기로 했으면 여기에 적는다.
-# 예: OWNERS = {'~/.claude/docs/planning-docs.md': '기획 문서 점검(~/orca/projects/<이름>)'}
-OWNERS = {}
+# 어떤 문서를 한 프로젝트가 시험 · 점검한 뒤에만 넣기로 했으면 config/local.json 의 owners 에 적는다.
+# 예: {"owners": {"~/.claude/docs/planning-docs.md": "기획 문서 점검(~/orca/projects/<이름>)"}}
+OWNERS = C.conf().get('owners') or {}
+WHO = C.conf().get('decider') or '지휘자'  # 안에 추천을 붙여 묻는 쪽. 지휘자가 없는 PC 는 사용자가 아침에 보고서를 직접 본다
 # 결정 기록 명령(보고서 · 결정 요청 줄). 윈도우에는 python3 · ~ 가 없어 이 PC 의 파이썬과 설치 경로를 그대로 적는다(12-02).
 # 받는 지휘자 세션은 Claude Code 의 Bash 도구로 돌리고, 그 도구는 윈도우에서 Git Bash 라(공식 문서) 따옴표 + / 경로 꼴(cmd 에서도 됨)
 DECIDE = ('python3 -I ~/Agents/feedback-loop/tools/decide.py' if not C.WIN
@@ -132,6 +137,24 @@ def redo_list(today):
     return sorted(k for k in d if k != today)[:MAX_REDO]
 
 
+def fail_rec(day, auto):
+    """실패한 실행의 알림판 줄 추천. 「손으로 할 것 없음」은 다음 실행이 그 날짜를 실제로 다시 돌릴 때만.
+    읽기에서 매번 죽으면 보고서(그만둠 알림 자리)에 닿지 못하니, 마지막 시도 · 그만둔 날짜는 이 줄에 싣는다(지울 때는 보고서가)."""
+    r = load_redo().get(day) if auto else None
+    n = int((r or {}).get('tries') or 0)
+    if r and n < REDO_TRIES:
+        rec = f'다음 실행이 그 날짜를 먼저 다시 돌림(손으로 할 것 없음, {n}/{REDO_TRIES}번째). 세 번 돌려도 안 되면 알림판에 따로 알림'
+    elif r:
+        rec = (f'{day} 대화는 {n}번 돌려도 못 끝내 다시 돌리기를 그만둠 → 지휘자가 state/run.log · state/nightly.log 로 까닭을 고친 뒤'
+               f' 손으로 run.sh --date {day}')
+    else:
+        rec = '지휘자가 state/run.log · state/nightly.log 보고 손으로 다시 돌리기(이 실패는 다시 돌림 목록에 안 남음)'
+    gave = sorted({g.get('day') for g in C.read_jsonl(REDO_GAVEUP) if g.get('day')} - {day}) if auto else []
+    if gave:
+        rec += f'. 앞서 다시 돌리기를 그만둔 날짜({", ".join(gave)})도 까닭을 고친 뒤 손으로 run.sh --date <날>'
+    return rec
+
+
 def night_spent():
     """실행기 한 번(앞 날짜 다시 돌리기 + 그날)이 이미 쓴 가중. 하룻밤 상한을 나눠 쓰게."""
     try:
@@ -207,8 +230,14 @@ def inbox_count(days):
     return n
 
 
+CUTS = ('지우기', '되돌리기', '합치기')  # 있는 줄을 없애는 안: 새 글이 비거나 같을 수 있어 옛 줄로 가른다
+
+
 def prop_key(p):
-    return hashlib.md5(f'{p.get("file")}|{p.get("action")}|{p.get("new")}'.encode()).hexdigest()[:10]
+    if p.get('check_of'):  # 같은 규칙의 검사 안은 어느 파일에 냈든 같은 안
+        return hashlib.md5(f'검사|{p["check_of"]}'.encode()).hexdigest()[:10]
+    t = f'{p.get("file")}|{p.get("action")}|{p.get("new")}' + (f'|{p.get("old")}' if p.get('action') in CUTS else '')
+    return hashlib.md5(t.encode()).hexdigest()[:10]
 
 
 def issued_props(day, dry=False):
@@ -275,6 +304,10 @@ def dup_of(p, prior):
         if not _same_file(p.get('file'), q.get('file')):
             continue
         pn, qn, po = _norm(p.get('new')), _norm(q.get('new')), _norm(p.get('old'))
+        if p.get('action') in CUTS or q.get('action') in CUTS:  # 지우는 안은 같은 갈래로 같은 줄을 건드릴 때만 같은 안
+            if p.get('action') == q.get('action') and po and po == _norm(q.get('old')):
+                return q
+            continue
         same_old = p.get('action') == q.get('action') == '줄고침' and po and po == _norm(q.get('old'))
         r = difflib.SequenceMatcher(None, pn, qn).ratio()
         if q.get('status') == '예':
@@ -645,7 +678,7 @@ def render_report(day, ctx, dry):
     cand = sum(1 for r in res.values() if r.get('stage') == 'verify')
     items = {i.get('id'): i for i in cls.get('items', [])}
     causes = collections.Counter(i.get('cause') for i in items.values())
-    props = cls.get('proposals', [])[:MAX_PROPS]
+    props = cls.get('proposals', [])  # 분류 단계 안은 sieve 가 MAX_PROPS 까지, 효과 없는 규칙 안은 그 뒤에 붙음
     kinds = collections.Counter(p.get('cause') for p in props)
     title = f'# 피드백 루프 아침 보고: {day} 대화' + (' (시험 실행)' if dry else '')
     rate = f'{len(conf) / len(msgs) * 100:.0f}%' if msgs else '0%'
@@ -697,7 +730,8 @@ def render_report(day, ctx, dry):
     # 알림판(사람)에는 위험 줄만 보낸다. 안 0 · 위험 없는 밤은 사람이 할 것도 정할 것도 없어 run.log 에만 남김
     # (알림판에는 끝 보고와 사람 몫만)
     summary = (f'{day} 정정 · 불만 {len(conf)}건, 규칙 고칠 안 {len(props)}개'
-               f'(지켜지지않음 {kinds.get("지켜지지않음", 0)} · 규칙없음 {kinds.get("규칙없음", 0)})')
+               f'(지켜지지않음 {kinds.get("지켜지지않음", 0)} · 규칙없음 {kinds.get("규칙없음", 0)}'
+               + (f' · 효과없음 {kinds["효과없음"]}' if kinds.get('효과없음') else '') + (f' · 파일 정리 {kinds["파일 정리"]}' if kinds.get('파일 정리') else '') + ')')
     if mf:
         summary = f'{day} 판정 못 함{mf_what}(모델 부르기 실패: {mf["why"]}), 정정 · 불만 · 고칠 안은 {say}'
     elif trouble:  # 일부만 못 본 밤: 「0건 · 0개」만으로는 왜 위험인지 몰라 까닭을 붙인다
@@ -722,6 +756,9 @@ def render_report(day, ctx, dry):
     for g in extra.get('gaveup') or []:  # 세 번 돌려도 못 끝낸 날짜: 그 날 메시지는 더 보지 않으니 지휘자가 알게
         risks.append(f'{g.get("day")} 대화는 {g.get("tries")}번 돌려도 끝까지 못 봐 다시 돌리기를 그만둠({g.get("why")})')
         fixes.append(f'지휘자가 state/nightly.log 로 까닭을 고친 뒤 손으로 run.sh --date {g.get("day")}')
+    if extra.get('lock_bad'):  # 루프가 못 고치게 잠근 파일(채점 지시문 · 묶음 · 기준 · 상한 · 실행 코드)이 설치 뒤 달라짐
+        risks.append(f'루프가 못 고치게 잠근 파일이 달라져 자기 고치기를 멈춤({", ".join(extra["lock_bad"][:3])})')
+        fixes.append('설치로 바꾼 것이면 install.sh 를 다시 돌려 잠금을 새로 만들고, 아니면 앞 설치본으로 되돌림')
     board = (f'[알림판] 위험 | 피드백 루프 | {day} ' + '. '.join(risks) + ' | 추천: ' + ' · '.join(fixes)
              + ' | 답 전할 곳: 지휘자') if risks else ''
     if not risks and not (props or reask):
@@ -733,7 +770,7 @@ def render_report(day, ctx, dry):
          f'- 사람 메시지 {len(msgs)}건{src} → 1차 후보 {cand}건' + (f'(그중 거름 답 없이 넘긴 {noscan}건)' if noscan else '')
          + f' → 확정 정정 · 불만 {len(conf)}건{csrc} (사람 메시지 중 {rate})',
          f'- 원인: 지켜지지않음 {causes.get("지켜지지않음", 0)} · 규칙없음 {causes.get("규칙없음", 0)} · 방향틀림 {causes.get("방향틀림", 0)}',
-         f'- 비용: 가중 {cost["w"] / 1e6:.2f}M (상한 {cost["cap"] / 1e6:.1f}M) · 호출 {cost["n"]}번 · {cost["secs"] / 60:.0f}분' +
+         f'- 비용: 가중 {cost["w"] / 1e6:.2f}M (상한 {cost["cap"] / 1e6:.1f}M' + (f', 규칙 효과 {cost["effect_w"] / 1e6:.2f}M' if cost.get('effect_w') else '') + (f', 자기 고치기 {cost["self_w"] / 1e6:.2f}M' if cost.get('self_w') else '') + f') · 호출 {cost["n"]}번 · {cost["secs"] / 60:.0f}분' +
          (' · **상한에 걸려 남은 메시지는 다음 밤으로**' if cost.get('stopped') else ''),
          *([f'- **판정 못 함{mf_what}: 모델 부르기가 모두 실패({mf["why"]}), {say}**'] if mf else
            [f'- **남은 모델 부르기 멈춤({halt}). 판정 못 한 메시지 {extra.get("undecided", 0)}건은 {say}**'] if halt else
@@ -741,6 +778,13 @@ def render_report(day, ctx, dry):
          f'- 기록 훅 받은편지: {extra.get("inbox", "없음(윈도우, 판정에는 영향 없음)" if C.WIN else "설치 전")} · 기록 파일 낱말 적중 {sum(1 for m in msgs if m["fam"] and m.get("via") != "slack")}건',
          *([f'- {extra["accounts"]}'] if extra.get('accounts') else []),
          '']
+    L += ['## 규칙 효과 (예로 받아 넣은 규칙마다 막으려던 지적이 다시 나왔나)', '']
+    L += [f'- **못 셈: {extra["ledger_err"]}**'] if extra.get('ledger_err') else []
+    L += (extra.get('ledger') or ['- 없음']) + ['']
+    if extra.get('checks'):
+        L += ['## 안 지키는 규칙을 기계 검사로', '', *extra['checks'], '']
+    if extra.get('self'):
+        L += ['## 루프가 자기 지시문을 고친 것 (주 1회)', '', *[f'- {t}' for t in extra['self']], '']
     L += ['## 고칠 안 (안마다 예 · 아니오, 사용자가 정함)', '']
     if not props:
         L.append('- 없음')
@@ -758,7 +802,16 @@ def render_report(day, ctx, dry):
         L.append('- 근거: ' + ' · '.join(ev))
         if p.get('old'):
             L.append(f'- 지금: {p["old"]}')
-        L.append(f'- 바꿀 글: {p.get("new")}')
+        L.append(f'- 바꿀 글: {p.get("new")}' if p.get('new') else '- 바꿀 글: (이 줄을 지움)')
+        if p.get('action') == '합치기' and p.get('trim'):
+            L.append(f'- 함께 지울 줄: {p["trim"].get("line")}줄 "{C._head(str(p["trim"].get("old") or ""), 400)}"')
+        if p.get('effect'):
+            e = p['effect']
+            L.append(f'- 효과: {e["from"]} 안의 규칙, 판정 {e["verdict"]}. 재발 반영 앞 {e["k0"]}번(사용자 글 {e["n0"]}개) → 뒤 {e["k1"]}번(글 {e["n1"]}개), 쓰일 상황 뒤 {e["e1"]}번')
+        if p.get('guard'):
+            L.append('- 보호: 보안 · 권한 · 돈 · 남에게 보내는 메시지 · 되돌릴 수 없는 일에 닿는 규칙. 막는 힘이 약해지지 않는지 먼저 볼 것')
+        for t in p.get('check_lines') or []:
+            L.append(t)
         L.append(f'- 왜: {p.get("why")}')
         j = p.get('judge') or {}
         L.append(f'- 쓸모 판정: {({"useful": "있음", "useless": "없음", "harmful": "해로움"}).get(j.get("verdict"), "못 함")}'
@@ -835,7 +888,10 @@ def render_report(day, ctx, dry):
         tips.append('가중 상한에 걸림: 상한을 올릴지, 1차 거름을 조일지 지휘자가 정함')
     L += [f'- {t}' for t in tips[:2]] or ['- 없음']
     L += ['', '## 알려진 한계', '', f'- {KNOWN_LIMITS}']
-    return C.strip_dashes('\n'.join(L)) + '\n', board, C.strip_dashes(ask)
+    rep, ask = C.strip_dashes('\n'.join(L)) + '\n', C.strip_dashes(ask)
+    if WHO != '지휘자':  # 지휘자가 없는 PC: 정하는 사람을 그 이름으로(가 · 에게 토씨가 같음)
+        rep, ask = [t.replace('(사용자 11-23 위임)', '').replace(', 사용자 11-23 위임', '').replace('지휘자', WHO) for t in (rep, ask)]
+    return rep, board, ask
 
 
 def main():
@@ -848,6 +904,7 @@ def main():
     ap.add_argument('--limit', type=int, default=0, help='시험용: 앞에서 N 건만')
     ap.add_argument('--redo', action='store_true', help='실행기가 붙임: 앞 실행이 끝까지 못 돈 날짜를 다시 돌림')
     ap.add_argument('--redo-list', action='store_true', help='실행기가 부름: 먼저 다시 돌릴 날짜를 한 줄에 하나')
+    ap.add_argument('--fail-rec', action='store_true', help='실행기가 부름: 실패한 실행의 알림판 줄 추천 한 줄')
     a = ap.parse_args()
     # 그날 날짜는 실행기 시작 때(FEEDBACK_LOOP_START)로 센다: 앞 날짜 다시 돌리기가 정오를 넘겨도 그 밤 날짜를 잡게
     try:
@@ -858,6 +915,9 @@ def main():
     if a.redo_list:
         os.makedirs(C.STATE, exist_ok=True)
         print('\n'.join(redo_list(day)))
+        return 0
+    if a.fail_rec:  # 읽기만(목록 · 그만둠 기록을 바꾸지 않음). 끝 코드로 짐작하지 않고 목록을 보고 고름
+        print(fail_rec(day, not (a.dry or a.plan)))
         return 0
     d0 = dt.date.fromisoformat(day)
     days = {(d0 - dt.timedelta(days=k)).isoformat() for k in range(LOOKBACK + 1)}
@@ -873,6 +933,14 @@ def main():
     # 하룻밤 상한은 실행기 한 번이 나눠 쓴다: 앞 날짜 다시 돌리기가 쓴 만큼 이 실행 상한에서 뺀다
     spent = 0.0 if (a.dry or a.plan) else night_spent()
     a.max_weight = max(0.0, a.max_weight - spent)
+    if a.redo and not a.dry and a.max_weight < REDO_MIN:  # 상한이 모자라 미루는 것은 시도로 치지 않음(목록 적기 앞에서)
+        log(f'다시 돌림 {day}: 하룻밤 상한이 {a.max_weight / 1e6:.2f}M 남아 다음 실행으로')
+        return 0
+    # 다시 돌림 목록에는 대화 기록을 읽기 전에 적는다(시도 +1): 읽기에서 죽거나 꺼져도(rc 1 · 142 · 143) 다음 실행이 이 날짜를
+    # 다시 돌리고, 매번 같은 곳에서 죽는 날짜도 시도 수가 올라 REDO_TRIES 번 뒤 그만둠(알림판 위험 줄)으로 간다.
+    redo_before = load_redo().get(day) if not (a.dry or a.plan) else None
+    if not (a.dry or a.plan):
+        redo_note(day, '끝까지 못 돎(실행이 중간에 꺼지거나 멈춤)', start=True)
     files = C.session_files(since_day=min(days))
     if not os.path.exists(DONE):  # 첫 밤: 그날만
         days = {day}
@@ -899,18 +967,12 @@ def main():
     if a.plan:
         print(json.dumps({'day': day, 'msgs': len(msgs), 'by_day': collections.Counter(m['day'] for m in msgs), 'slack': nsl}, ensure_ascii=False))
         return
-    redo_before = load_redo().get(day) if not a.dry else None
-    if a.redo and not a.dry:
-        if not msgs:  # 그 날짜 메시지를 뒤 실행이 이미 봄(앞 날 안 본 것도 같이 보므로). 빈 보고서를 남기지 않는다
-            log(f'다시 돌림 {day}: 볼 메시지 0건(뒤 실행이 이미 봄) → 다시 돌림 목록에서 뺌, 보고서 없음')
-            redo_clear(day)
-            return 0
-        if a.max_weight < REDO_MIN:
-            log(f'다시 돌림 {day}: 하룻밤 상한이 {a.max_weight / 1e6:.2f}M 남아 다음 실행으로')
-            return 0
-    if not a.dry:  # 모델을 부르기 전에 적어 둔다: 실행이 꺼져도(실제 시계 감시 · 재설치) 다음 실행이 이 날짜를 다시 돌림
-        redo_note(day, '끝까지 못 돎(실행이 중간에 꺼짐)', start=True)
+    if a.redo and not a.dry and not msgs:  # 그 날짜 메시지를 뒤 실행이 이미 봄(앞 날 안 본 것도 같이 보므로). 빈 보고서를 남기지 않는다
+        log(f'다시 돌림 {day}: 볼 메시지 0건(뒤 실행이 이미 봄) → 다시 돌림 목록에서 뺌, 보고서 없음')
+        redo_clear(day)
+        return 0
     tag = f'nightly-{day}' + ('-dry' if a.dry else '')
+    lock_bad = S.activate(log)  # 스스로 고친 지시문 버전 켜기. 잠근 파일이 달라졌으면 바탕 지시문으로 돌고 보고서 · 알림에 위험으로
     b1 = C.Budget(a.max_weight * 0.7, USAGE, tag)  # 원인 · 안 단계 몫을 남겨 둔다
     failed = []
     res = P.detect(msgs, 'full', b1, lambda s: (failed.append(s) if '실패' in s else None, log(s)))
@@ -968,6 +1030,11 @@ def main():
             gone.add(str(p.get('pid') or ''))
             dropped.append(p)
             continue
+        for k in ('check', 'check_spec', 'check_lines', 'guard', 'effect', 'parent'):  # 코드만 붙이는 칸: 모델 답에 있으면 버림
+            p.pop(k, None)
+        if C.trim_loosens(p):
+            log(f'줄일 줄 버림({C.trim_loosens(p)}): {p.get("file")}')
+            p['trim'] = {}
         why = C.loosens(p)
         if why:
             # 권한 · 승인 · 비밀값을 느슨하게 하는 안은 내지 않는다(대화에 섞인 바깥 글이 영구 규칙이 되지 않게, 사람이 손으로 씀)
@@ -985,6 +1052,20 @@ def main():
     since = last_run_at()
     mb = mem_bodies({i[4:] for p in (cls.get('proposals') or []) + list(cls.get('again') or []) if isinstance(p, dict)
                      for i in p.get('ids') or [] if isinstance(i, str) and i.startswith('mem:')})
+    # 장부 재료(판정한 글 · 지적)는 멈추거나 상한에 걸린 밤도 먼저 적는다. 그다음 안 지키는 규칙은 글을 더 쓰지 않고
+    # 기계 검사부터: 글 안을 검사 안으로 바꾸는 일은 같은 안 거르기(sieve) 앞에서 해야 이미 낸 안 · 아니오 받은 안과 견줘짐
+    bg = C.Budget(max(a.max_weight - b1.used - b2.used - JUDGE_MIN, 0), USAGE, tag)
+    led = {}
+    if not a.limit:
+        try:
+            comps, _ = G.record(msgs, res, cls, names, dry=a.dry)
+            if not C.HALT['why']:
+                span = [G.day_add(day, -k) for k in range(31)]
+                gs, led['checks'] = K.step(day, comps, lambda ids: G.fetch(ids, span, log), bg, log, dry=a.dry)
+                led['swapped'] = K.attach(cls, gs)
+        except Exception as e:
+            log(f'검사 만들기 실패(보고서는 그대로 냄): {type(e).__name__} {e}')
+            led['checks'] = [f'- 못 봄: {type(e).__name__} {C._head(str(e), 120)}']
     cls = cap_filter(cls, byid, log, mb, names)
     cls = sieve(cls, rejected, issued, log)
     cls = cap_again(cls, byid, mb, log, names)
@@ -997,15 +1078,69 @@ def main():
                  if isinstance(x, dict) and str(x.get('result') or '').startswith(('안 냄: 버림', '안 냄: 안 수 상한'))}
     for p in dropped + cls.pop('_cut', []):
         lost_mems |= {i[4:] for i in p.get('ids') or [] if isinstance(i, str) and i.startswith('mem:') and i not in covered}
-    bj = C.Budget(max(a.max_weight - b1.used - b2.used, JUDGE_MIN), USAGE, tag)  # 상한 판단(stopped)에는 넣지 않고 비용에만 더함
+    # 규칙 효과 장부: 오늘 지적 · 노출을 더해 판정하고, 효과 없는 규칙을 다시 고치는 안과 글이 는 파일을 줄이는 안을 뒤에 붙인다.
+    # 여기서 무엇이 잘못돼도 보고서와 안은 그대로 나간다. 상한은 하룻밤 상한에서 앞 단계가 쓰고 남은 몫(쓸모 판정 몫은 남김)
+    if not C.HALT['why'] and not a.limit:
+        try:
+            rows, comps, _ = G.night_step(day, msgs, res, cls, bg, log, names, dry=a.dry)
+            grow = collections.Counter()
+            for p in cls.get('proposals') or []:
+                grow[p.get('file')] += char_delta(p)[0]
+            grown = [f for f, n in grow.most_common(1) if n > 0]
+            more = C.mask_obj(C.strip_dashes(G.revise(rows, comps, day, bg, log, grown)), names)
+            # 이미 낸 안 · 아니오 받은 안과 같은 것은 빼고, 번호는 분류 단계 안 뒤에 잇는다
+            rej = [dict(r, status='아니오', night=r.get('day')) for r in rejected]
+            more = [p for p in more if not dup_of(p, issued) and not dup_of(p, rej)]
+            for p in list(more):  # 분류 단계 안과 같은 거르기: 지키는 규칙을 지우거나 약하게 하는 안은 내지 않는다
+                why = C.loosens(p)
+                if why:
+                    log(f'안 버림(권한 · 승인 · 비밀값을 느슨하게 함, {why}): {p.get("action")} {p.get("file")}')
+                    extra_loosen.append(p.get('file'))
+                    more.remove(p)
+            for p in list(more):  # 오늘 밤 새 안이 이미 그 줄을 고치면 안을 둘 내지 않고 효과 숫자만 그 안에 붙인다
+                q = next((q for q in cls.get('proposals') or [] if _same_file(q.get('file'), p['file']) and _norm(p.get('old')) and _norm(q.get('old')) == _norm(p['old'])), None)
+                if q:
+                    more.remove(p)
+                    q.setdefault('effect', p.get('effect'))
+                    q.setdefault('parent', p.get('parent'))
+                    log(f'효과 없는 규칙을 다시 고치는 안 하나는 같은 줄을 고치는 {q.get("pid")} 에 효과만 붙임')
+            k = len(cls.get('proposals') or [])
+            for n, p in enumerate(more, k + 1):
+                p['key'], p['pid'] = prop_key(p), f'P{n}'
+            cls['proposals'] = list(cls.get('proposals') or []) + more
+            if not a.dry:
+                G.save(G.LEDGER, rows)
+            led['ledger'] = G.report_lines(rows)
+        except Exception as e:
+            log(f'규칙 효과 장부 실패(보고서는 그대로 냄): {type(e).__name__} {e}')
+            led['ledger_err'] = f'{type(e).__name__} {C._head(str(e), 120)}'
+    bj = C.Budget(max(a.max_weight - b1.used - b2.used - bg.used, JUDGE_MIN), USAGE, tag)  # 상한 판단(stopped)에는 넣지 않고 비용에만 더함
     attach_judge(cls, bj, log, byid, names)
+    # 주 1회 자기 지시문 고치기: 하룻밤 상한에서 남은 몫 안에서만, 모자라면 다음 밤으로. 실패해도 보고서는 나간다
+    bs = C.Budget(max(a.max_weight - b1.used - b2.used - bg.used - bj.used, 0), USAGE, tag)
+    if lock_bad == ['locks.json 없음']:  # 아직 잠금을 만들지 않은 설치본(옛 설치 위에 파일만 얹음): 위험이 아니라 쉼
+        led['self'] = ['쉼: 잠금 파일이 없음(install.sh · install.ps1 이 설치할 때 만듦). 지시문은 바탕 그대로']
+    elif lock_bad:
+        led['lock_bad'] = lock_bad
+        led['self'] = [f'**멈춤: 잠근 파일이 달라짐**({", ".join(lock_bad[:6])}). 바탕 지시문으로 돌았고 자기 고치기는 하지 않음']
+    elif not C.HALT['why'] and not a.limit and not a.dry and not a.redo:
+        try:
+            if S.due(day):
+                if bs.limit < S.sc()['need']:
+                    led['self'] = [f'주 1회 차례이나 남은 상한 {bs.limit / 1e6:.2f}M 이 모자라 다음 밤으로']
+                else:
+                    led['self'], _ = S.weekly(day, bs, log)
+        except Exception as e:
+            log(f'자기 고치기 실패(보고서는 그대로 냄): {type(e).__name__} {e}')
+            led['self'] = [f'실패: {type(e).__name__} {C._head(str(e), 120)}. 지시문은 그대로']
     stopped = not b1.ok() or not b2.ok()
     undecided = sum(1 for r in res.values() if r.get('label') not in ('Y', 'N'))
-    cost = {'w': b1.used + b2.used + bj.used, 'cap': a.max_weight, 'n': b1.calls + b2.calls + bj.calls, 'secs': time.time() - t0, 'stopped': stopped}
+    cost = {'w': b1.used + b2.used + bg.used + bj.used + bs.used, 'cap': a.max_weight, 'n': b1.calls + b2.calls + bg.calls + bj.calls + bs.calls,
+            'secs': time.time() - t0, 'stopped': stopped, 'effect_w': bg.used, 'self_w': bs.used}
     ib = inbox_count(days)
     # 윈도우는 기록 훅을 걸지 않는다(node 가 없을 수 있음). 「설치 전」이면 안 깔린 것처럼 읽혀 따로 적는다(12-06 지휘자 F2)
     extra = {'inbox': f'{ib.get(day, 0)}건' if os.path.exists(INBOX) else ('없음(윈도우, 판정에는 영향 없음)' if C.WIN else '설치 전'), 'failed': len(failed), 'undecided': undecided,
-             'dropped': len(extra_dropped), 'loosen': len(extra_loosen), 'conflicts': conflicts, 'slack': sinfo}
+             'dropped': len(extra_dropped), 'loosen': len(extra_loosen), 'conflicts': conflicts, 'slack': sinfo, **led}
     # 모델 부르기가 한 번도 성공하지 못한 밤: 보고서 · 알림판 요약에 까닭을 넣고 끝 코드 3
     all_failed = C.CALLS['fail'] > 0 and C.CALLS['ok'] == 0
     if all_failed:
@@ -1062,7 +1197,8 @@ def main():
             f.write(f"{os.environ.get('FEEDBACK_LOOP_RUN_ID') or ''}\t{rpath}\n")
     machine = {'day': day, 'dry': a.dry, 'cost': cost, 'board': board, 'ask': ask,
                'confirmed': [{'id': m['id'], 'sid': m['sid'], 'line': m['line'], 'proj': m['proj'], 'kind': v.get('kind'),
-                              'cause': next((i.get('cause') for i in cls.get('items', []) if i.get('id') == m['id']), '')}
+                              'cause': next((i.get('cause') for i in cls.get('items', []) if i.get('id') == m['id']), ''),
+                              'lesson': v.get('lesson'), 'claude_did': v.get('claude_did')}  # 장부를 거슬러 채울 때 씀
                              for m, v in conf_pairs],
                'counts': {'msgs': len(msgs), 'slack': sum(1 for m in msgs if m.get('via') == 'slack'), 'cand': sum(1 for r in res.values() if r.get('stage') == 'verify'),
                           'confirmed': len(conf_pairs)},
@@ -1081,6 +1217,7 @@ def main():
             redo_note(day, left)
         else:
             redo_clear(day)
+    if not a.dry:  # 윈도우도(12-21 부터 다시 돌림 목록과 한 묶음에 들어가 윈도우는 본 글을 안 적었음: 앞날 못 본 글을 놓침)
         # 확정(Y)은 원인 · 안 단계가 성공했을 때만 본 것으로 둔다. 실패 · 상한이면 다음 밤에 다시(앞 날들도 LOOKBACK 안에서 다시 뽑힘)
         add_set(DONE, [i for i, r in res.items() if r.get('label') == 'N' or (r.get('label') == 'Y' and classify_ok)])
         today_obs = [{'lesson': o.get('lesson'), 'ids': o.get('ids', []), 'first_day': day, 'count': len(o.get('ids', [])) or 1}
