@@ -1118,7 +1118,7 @@ def weekly(kb):
     if suspect > 0.05 and s['vad_threshold'] < 0.6:
         changes.update(core.save_settings({'vad_threshold': round(s['vad_threshold'] + 0.05, 2)}, f'환각 의심 {suspect:.1%} > 5%', kb.root))
     if changes:
-        ok, detail = regress(kb)
+        ok, detail = regress(kb, s)      # s = 바꾸기 직전 설정
         if not ok:      # 회귀 시험이 나빠지면 되돌린다
             if shutil.which('git'):
                 subprocess.run(['git', '-C', str(kb.root), 'checkout', '--', 'settings.json'])
@@ -1656,7 +1656,21 @@ def voice_check(kb, thr):
                      f' 묶음 중심은 기준 + 0.05)')
 
 
-def regress(kb):
+def synth_score(out, s):
+    """합성 녹음의 평균 화자 정확도. 저장된 받아쓰기 글과 화자 설정(emb_model · cluster_threshold)으로만 나온다."""
+    accs = []
+    for d in evaluate.build(core.STATE / 'synth'):
+        tr = json.loads((d / 'truth.json').read_text())
+        words = core.parse_whisper(out / d.name / f"stt-{core.WHISPER_MODELS[0]}.json")
+        x = core.read_wav(out / d.name / 'mono.wav')
+        segs = core.diarize(x, s, -1)
+        accs.append(evaluate.speaker_score(core.assign_speakers(words, segs), tr['segments'])[0])
+    return sum(accs) / len(accs)
+
+
+def regress(kb, was=None):
+    """회귀 시험: 지금 설정이 바꾸기 직전 설정(was)보다 나빠졌나. 손으로 부를 때(was 없음)는 처음 기본 설정 · 지금 설정의 채점 기록 중 높은 쪽과 견준다.
+    모든 설정 가운데 최고 점수와 견주면, 화자 점수에 안 들어가는 설정(voice_match · vad_threshold)만 바꿔도 처음부터 최고가 아니던 PC 는 늘 떨어졌다."""
     out = core.STATE / 'eval'
     synth = evaluate.can_synth() or (out / 'eval.json').exists()   # 합성 목소리가 없는 PC(윈도우)는 합성 화자 채점을 건너뛴다
     if synth:
@@ -1667,16 +1681,12 @@ def regress(kb):
     if not synth:
         detail['합성 화자 정확도'] = '건너뜀(이 PC 에 합성 목소리 없음)'
     if base:
-        accs = []
-        for d in evaluate.build(core.STATE / 'synth'):
-            tr = json.loads((d / 'truth.json').read_text())
-            words = core.parse_whisper(out / d.name / f"stt-{core.WHISPER_MODELS[0]}.json")
-            x = core.read_wav(out / d.name / 'mono.wav')
-            segs = core.diarize(x, s, -1)
-            accs.append(evaluate.speaker_score(core.assign_speakers(words, segs), tr['segments'])[0])
-        now = sum(accs) / len(accs)
-        ref = max(sum(r['acc'] for r in v.values()) / len(v) for k, v in base['diar'].items() if '|' in k and not k.endswith('n2'))
-        detail['합성 화자 정확도'] = f'{now:.1f} (기준 최고 {ref:.1f})'
+        now = synth_score(out, s)
+        key = lambda c: f"{c['emb_model']}|{float(c['cluster_threshold'])}"
+        rec = {k: sum(r['acc'] for r in v.values()) / len(v) for k, v in base['diar'].items() if '|' in k and not k.endswith('n2')}
+        # 채점 기록에 없는 설정(예: 0.55)이면 그 설정으로 한 번 계산한다
+        ref = max(rec[key(c)] if key(c) in rec else synth_score(out, c) for c in ([was] if was else [{**s, **{k: core.DEFAULTS[k] for k in ('emb_model', 'cluster_threshold')}}, s]))
+        detail['합성 화자 정확도'] = f'{now:.1f} ({"바꾸기 전" if was else "기준"} {ref:.1f}, 참고: 모든 설정 최고 {max(rec.values()):.1f})'
         ok = now >= ref - 3
     for t in sorted((core.STATE / 'regress').glob('*/rec.json')):
         rec = json.loads(t.read_text()); a = json.loads((t.parent / 'analysis.json').read_text())

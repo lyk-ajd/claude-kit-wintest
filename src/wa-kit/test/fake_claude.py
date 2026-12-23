@@ -17,15 +17,15 @@ system = Path(sysfile).read_text(encoding='utf-8') if sysfile else (opt('--syste
 
 def record():
     labels = re.findall(r'(?m)^- (\S+): 말한 시간', text) or ['A']
-    names = ['나', '김민기', '박서연', '이도현']
+    names = ['나', '홍길동', '김영희', '김철수']
     ts = re.findall(r'(?m)^\[(\d{1,2}:\d\d(?::\d\d)?)\] ', text) or ['00:01']
     return {'title': '협력사 연동 회의', 'kind': '회의', 'areas': [], 'projects': [],
             'speakers': [{'label': l, 'name': names[i] if i < len(names) else '미상', 'confidence': '추정', 'basis': '시험'} for i, l in enumerate(labels)],
             'summary': ['연동 방식을 정함', '문서는 다음 주까지 받기로 함'],
             'decisions': [{'text': '연동은 API 로 한다', 'by': labels[0], 'ts': ts[0], 'project': None, 'supersedes': None}],
-            'actions': [{'text': '연동 문서 초안 보내기', 'owner': '나', 'owner_confidence': '추정', 'requested_by': '김민기', 'due': '2026-11-12', 'ts': ts[0],
+            'actions': [{'text': '연동 문서 초안 보내기', 'owner': '나', 'owner_confidence': '추정', 'requested_by': '홍길동', 'due': '2026-11-12', 'ts': ts[0],
                          'project': None, 'type': '회신·확인', 'mine': True, 'match': {'id': None, 'relation': '새 일'}},
-                        {'text': '테스트 계정 만들기', 'owner': '박서연', 'owner_confidence': '추정', 'requested_by': None, 'due': None, 'ts': ts[-1],
+                        {'text': '테스트 계정 만들기', 'owner': '김영희', 'owner_confidence': '추정', 'requested_by': None, 'due': None, 'ts': ts[-1],
                          'project': None, 'type': '회신·확인', 'mine': False, 'match': {'id': None, 'relation': '새 일'}}],
             'facts': [{'text': '협력사는 두 곳', 'ts': ts[0]}], 'ideas': [], 'open_questions': [{'text': '비용은 누가 내나', 'ts': ts[-1], 'project': None}],
             'resolves': [], 'entities': [], 'closes': [], 'candidates': [], 'sensitive': False}

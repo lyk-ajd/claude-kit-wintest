@@ -82,6 +82,7 @@ for tmpl in "$DEST"/launchd/*.plist(N); do
     [[ -e $DEST/state/iphone ]] || continue
     [[ -x $VMCOPY ]] || { echo "건너뜀: $label (전용 실행 파일 없음)"; continue; }
   fi
+  mkdir -p ~/Library/LaunchAgents   # 새 맥에는 이 폴더가 없을 수 있다
   out=~/Library/LaunchAgents/$label.plist
   sed "s|__AGENT_HOME__|$DEST|g; s|__VMCOPY__|$VMCOPY|g" "$tmpl" > "$out"
   plutil -lint "$out" >/dev/null

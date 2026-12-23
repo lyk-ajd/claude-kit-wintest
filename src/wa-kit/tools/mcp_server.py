@@ -324,7 +324,7 @@ TOOLS = [
       'source': {'type': 'string', 'description': 'memo·meeting·call (또는 메모·회의·통화) 중 하나만 (선택)'}}, []),
     ('my_todos', t_my_todos, '사용자 본인의 할 일 목록(회의·통화에서 자동으로 모임): 기한·요청자·근거 회의.', {}, []),
     ('get_entity', t_entity, '사람·조직·주제·시스템 페이지: 열린 할 일 · 결정 이력 · 타임라인(이 이름이 나온 기록 목록).',
-     {'name': {'type': 'string', 'description': '이름 또는 별칭 (예: 김민기, 상담 대시보드)'}}, ['name']),
+     {'name': {'type': 'string', 'description': '이름 또는 별칭 (예: 홍길동, 상담 대시보드)'}}, ['name']),
     ('list_entities', t_list_entities, '알고 있는 사람·프로젝트·조직·주제·시스템 이름 목록.',
      {'type': {'type': 'string', 'description': 'people·projects·orgs·topics·systems (선택)'}}, []),
     ('views', t_views, "모아 보기: '할일'(모든 사람의 열린 할 일) · '결정'(프로젝트별, 대체된 것 표시) · '미결'(미결 질문).",

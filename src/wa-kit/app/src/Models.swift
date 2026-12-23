@@ -111,7 +111,7 @@ struct TodoMeta {
 // ── 엔티티 페이지 · 리포트 ──────────────────────────────────
 struct EntityPage: Identifiable, Hashable {
     var id: String { rel }
-    let rel: String          // people/김민기 (확장자 없음)
+    let rel: String          // people/홍길동 (확장자 없음)
     let folder: String       // people · projects · orgs · topics · systems
     let name: String
     let aliases: [String]
@@ -223,7 +223,7 @@ enum Parse {
                       mdPath: "records/\(y)/\(m)/\(id).md", blob: blob)
     }
 
-    // todo.md 한 줄: "- [ ] 문구 📅 2026-11-07 ⏫ #개인 (요청: 김민기) [[records/…|근거]] 00:19 (담당 추정) (언급 2번) <!-- t-0004 -->"
+    // todo.md 한 줄: "- [ ] 문구 📅 2026-11-07 ⏫ #개인 (요청: 홍길동) [[records/…|근거]] 00:19 (담당 추정) (언급 2번) <!-- t-0004 -->"
     static let lineRe = try! NSRegularExpression(pattern: #"^- \[( |x|X)\] (.*?)\s*<!-- (t-\d+) -->\s*$"#)
     static let newRe = try! NSRegularExpression(pattern: #"^- \[ \] (.+)$"#)
 
