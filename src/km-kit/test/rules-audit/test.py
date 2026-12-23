@@ -223,8 +223,8 @@ g0, a0 = rd(gm), rd(am)
 mg = {'lines': [ln(gm, 3, '가 규칙이었다'), ln(am, 3, '라 규칙이다')], 'edits': [{'id': 'CLAUDE.md.3', 'new': '가와 라 규칙이다'}, {'id': 'a.md.3', 'new': ''}]}
 rc, o, e = ap([mg], {'1': 'rec'}, 'half')
 ck('합치기의 한쪽이 그 사이 바뀌었으면 다른 쪽도 지우지 않음', rc == 0 and rd(gm) == g0 and rd(am) == a0 and '넣지 않음' in o, o + e)
-for k, v in (('1', '그대로'), ('1', False), ('*', 'Keep'), ('9', 'rec'), ('1', {'text': ' '})):
-    rc, o, e = ap([mg], {k: v}, f'odd{k == "*"}{str(v)[:4]}{k}'.replace(' ', '_').replace('{', '').replace("'", ''))
+for q, (k, v) in enumerate((('1', '그대로'), ('1', False), ('*', 'Keep'), ('9', 'rec'), ('1', {'text': ' '}))):
+    rc, o, e = ap([mg], {k: v}, f'odd{q}')
     ck(f'모르는 답 {k}={v!r} 이면 아무것도 고치지 않고 멈춤', rc != 0 and rd(gm) == g0 and rd(am) == a0, (rc, o + e))
 kt = {'lines': [ln(gm, 3, '가 규칙이다', kit=True)], 'wrong': 'CLAUDE.md.3', 'edits': []}
 rc, o, e = ap([kt], {'1': {'text': '새 글'}}, 'kit')
@@ -241,6 +241,14 @@ pk = json.load(open(os.path.join(F, 'w7', 'packet.json'), encoding='utf-8'))
 by = {f['id']: f['path'] for f in pk['files']}
 dd = [(os.path.basename(os.path.dirname(by[x['line'].split('.')[0]])), x['token']) for x in pk['dead']]
 ck('그 프로젝트가 가진 스킬은 없는 것으로 짚지 않음', ('solo', 'deploy-beta') not in dd and ('.claude', 'deploy-beta') in dd, dd)
+# 업데이트 중에는 키트 폴더 안 작업 자리에 그 사람 규칙과 합친 사본이 있다: 그것을 키트 원문으로 읽으면 그 사람 줄이 모두 「기본」이 된다
+KT = os.path.join(F, 'kit')
+for r_, t_ in (('global/a.md', '- 키트가 넣은 줄이다\n'), ('.update/plan.json.d/038-CLAUDE.md', rd(gm)), ('PROGRESS.md', '- 가와 라 규칙이다\n'), ('.update/made-new/b.md', '- 가와 라 규칙이다\n')):
+    os.makedirs(os.path.dirname(os.path.join(KT, r_)), exist_ok=True)
+    open(os.path.join(KT, r_), 'w', encoding='utf-8').write(t_)
+kn = M.kit_lines([KT])
+ck('업데이트 작업 자리 · 진행 기록은 키트 원문으로 읽지 않음', M.norm('키트가 넣은 줄이다') in kn and M.norm('가와 라 규칙이다') not in kn, kn)
+ck('따로 넘긴 작업 폴더(채운 새 판)는 읽음', M.norm('가와 라 규칙이다') in M.kit_lines([os.path.join(KT, '.update', 'made-new')]))
 two = [x for x in pk['dead'] if x['token'].startswith('~/none/')]
 L = {u['id']: u for u in pk['lines']}
 its = [M.settle({'id': f'S{i}', 'kind': 'dead', 'ids': [x['line']], 'src': '기계', 'why': '', 'token': x['token']}, {'ok': True, 'why': '없음', 'wrong': x['line'], 'edits': []}, L, {f['id']: f for f in pk['files']}) for i, x in enumerate(two)]
