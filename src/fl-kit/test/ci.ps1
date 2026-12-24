@@ -685,7 +685,7 @@ except subprocess.TimeoutExpired:
         Check 'install: .ps1 에 BOM 이 빠졌으면 복사 전에 멈춤' {
             $nb = Join-Path $Root 'nobom'
             New-Item -ItemType Directory -Path $nb -Force | Out-Null
-            foreach ($d in @('win', 'tools', 'prompts', 'config')) { Copy-Item -LiteralPath (Join-Path $Src $d) -Destination $nb -Recurse -Force }
+            foreach ($d in @('win', 'tools', 'prompts', 'config', 'install')) { Copy-Item -LiteralPath (Join-Path $Src $d) -Destination $nb -Recurse -Force }
             foreach ($f in @('install.ps1', 'README.md')) { Copy-Item -LiteralPath (Join-Path $Src $f) -Destination $nb -Force }
             $b = [System.IO.File]::ReadAllBytes((Join-Path $Src 'run.ps1'))
             [System.IO.File]::WriteAllBytes((Join-Path $nb 'run.ps1'), $b[3..($b.Length - 1)])

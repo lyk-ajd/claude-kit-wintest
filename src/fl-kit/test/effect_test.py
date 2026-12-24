@@ -378,9 +378,9 @@ def kit_cases():
         sp = {'id': 'a', 'where': 'say', 'mode': '막음', 'any': ['막을말'], 'say': 'x'}
         with open(os.path.join(h, 'live.json'), 'w', encoding='utf-8') as f:
             json.dump([{**sp, 'id': 'broken', 'any': ['(?i)x']}, sp], f)
-        js = 'const m = await import(process.argv[2]); console.log(m.load(process.argv[3]).map((s) => s.id).join())'
+        js = 'const { pathToFileURL } = await import("node:url"); const m = await import(pathToFileURL(process.argv[2]).href); console.log(m.load(process.argv[3]).map((s) => s.id).join())'
         r = subprocess.run(['node', '--input-type=module', '-e', js, 'x', os.path.join(REPO, 'install', 'checks.mjs'), os.path.join(h, 'live.json')], capture_output=True, text=True)
-        ok('깨진 검사 하나가 섞여도 나머지 검사는 돎', r.stdout.strip(), 'a')
+        ok('깨진 검사 하나가 섞여도 나머지 검사는 돎', r.stdout.strip() or r.stderr.strip()[-300:], 'a')
         live, K.LIVE = K.LIVE, os.path.join(h, 'on.json')
         K.jsave(K.LIVE, [{**sp, 'from': ['2026-12-20', 'P1'], 'key': 'k1'}, {**sp, 'id': 'b', 'from': ['2026-12-20', 'P2'], 'key': 'k2'}])
         got = K.drop_live('k1', ('2026-12-20', 'P1')), [x['id'] for x in K.jload(K.LIVE)]
