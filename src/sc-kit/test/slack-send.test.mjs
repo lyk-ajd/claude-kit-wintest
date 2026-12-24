@@ -71,7 +71,7 @@ const BLOCK = [
   { text: '결과 올리기', cmd: 'curl -X POST https://slack.com/api/chat.postMessage -d @msg.json' },
   { text: '결과 공지 올리기', cmd: "python3 -c 'from slack_sdk import WebClient; WebClient().chat_postMessage(channel=c, text=t)'" },
   { text: 'x', cmd: 'curl https://slack.com/api/chat.postMessage && curl https://slack.com/api/chat.deleteScheduledMessage' },
-  { text: '보안팀장님께 슬랙 DM 보내기', cmd: 'cd ~/Agents/hold-weekly/ && node send.mjs --to U1' },
+  { text: '보안팀장님께 슬랙 DM 보내기', cmd: 'cd ~/Agents/report-weekly/ && node send.mjs --to U1' },
   { text: '보안팀장님께 검토 요청 보내기', context: '받는 곳: 보안팀장님 슬랙 DM 수정안 스레드(Aside 로 입력)' },
   { text: '**결정: 보안팀 채널에 검토 요청 글 올리기**\n- 문안은 페이지로 만들었어요\n- 올려도 될까요?', ask: true },
   { text: '**보안팀장님 DM 으로 검토 요청 보내기**\n- 예 · 아니오로 답해 주세요', ask: true },
@@ -117,7 +117,7 @@ const BLOCK = [
 ];
 // 걸리면 안 되는 꼴: 슬랙 밖 · 지휘 봇 대화 · 설치 · 규칙 · 정기 게시 · 봇 동작 · 꾸미는 꼴 · 남이 보냄 · 사용자에게 드림 · 사용자가 보내는 안내
 const PASS = [
-  { text: '빠진 두 주 보류 주간 보고를 팀 채널에 올려요(11월 16일 주 · 11월 23일 주)', cmd: "cd '/x/hold-bot' && zsh ~/Agents/hold-weekly/run.sh" },
+  { text: '빠진 두 주 주간 보고를 팀 채널에 올려요(11월 16일 주 · 11월 23일 주)', cmd: "cd '/x/report-bot' && zsh ~/Agents/report-weekly/run.sh" },
   { text: '보안검토 프로젝트 규칙 한 줄 바꿈: 보안 구멍 · 대응 상세도 이 슬랙 스레드와 비공개 아티팩트로 보냄', cmd: 'git commit -F m' },
   { text: '슬랙 지휘 봇 고친 판 설치(지휘자 글이 슬랙에 안 나가는 문제)', cmd: 'zsh install.sh' },
   { text: 'main 에 올리기', cmd: 'git push origin main' },

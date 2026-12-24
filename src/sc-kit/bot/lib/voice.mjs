@@ -620,7 +620,7 @@ const SEND_TODO_LINE = /^보낼\s*것\s*[:：]/u;
 const RECV = /^(?:받는|보낼|올릴)\s*(?:곳|사람|분|대화|채널|스레드)\s*[:：]/u;
 //   명령: 슬랙 글을 올리는 API · 웹훅 · 파이썬 slack_sdk. 채널에 들었는지 보는 「먼 미래 예약 뒤 곧바로 지우기」(slack.md)는 예약만 쓰는 명령일 때만 뺌
 const SLACK_API = /chat[._](?:postMessage|post_message|postEphemeral|post_ephemeral|scheduleMessage|schedule_message|meMessage|me_message|update)\b|files[._](?:upload(?:V2|_v2)?|completeUploadExternal|complete_upload_external)\b|hooks\.slack\.com\//gi;
-//   설치한 에이전트의 실행 파일(run.sh)을 손으로 돌리는 명령(빠진 주 보류 주간 보고를 팀 채널에 올림)은 정기 게시라 규칙 밖. DM 은 정기 게시가 아님
+//   설치한 에이전트의 실행 파일(run.sh)을 손으로 돌리는 명령(빠진 주 주간 보고를 팀 채널에 올림)은 정기 게시라 규칙 밖. DM 은 정기 게시가 아님
 const AGENT_RUN = /(?:~|\$HOME|\/Users\/[^/\s'"]+)\/Agents\/[\w.-]+\/run\.(?:sh|mjs|js|py)(?![\w.])/;
 const own = (x) => String(x || '').replace(SLACK_OWN, ' ').replace(/\s+/gu, ' ').trim();
 // 줄 다듬기: 줄 앞 「#이름」은 채널이라 남김(마크다운 제목은 「# 」처럼 빈칸이 뒤따름)

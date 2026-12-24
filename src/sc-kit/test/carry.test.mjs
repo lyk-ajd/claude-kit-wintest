@@ -450,6 +450,7 @@ test('sc goal done 은 사용자가 연 대화(목표 아님)도 닫음: 슬랙�
   assert.ok(existsSync(join(P.thread(N3), 'in-001.md')));
   // 결과만 올라간 대화는 닫힌 것이 아니라 다음 날 이어 엶, sc goal done 으로 닫은 줄기는 안 엶
   st().threads[N3].status = 'done';
+  writeFileSync(P.bot(), JSON.stringify(st()));  // sc 는 다른 프로세스라 파일을 읽음. 안 쓰면 봇이 우연히 저장한 때만 통과해 설치가 멈출 수 있음
   assert.equal(await sc(['show', N3], CONDUCTOR.handle, SID_C).then((r) => /결과만 올라감, 안 닫힘/.test(r.out)), true);
   assert.equal((await sc(['goal', 'done', N3], CONDUCTOR.handle, SID_C)).code, 0);
   assert.ok(st().threads[N3].closedAt);
@@ -1315,7 +1316,7 @@ test('봇이 이어 연 오늘 대화에 지휘자 탭이 처음 다는 답 글 
   const NEW2 = st().threads[OLD2].carry.ts;
   // 지휘자가 쓰는 대화 링크 꼴([이름](app.slack.com …/thread/<채널>-<글 번호>)). 맨 주소는 [이름](주소) 로 바뀌어 길어짐
   const links = (n) => Array.from({ length: n }, (_, i) => `- [${i + 1}번](https://app.slack.com/client/T03TEST/${CHANNEL}/thread/${CHANNEL}-17977${String(i).padStart(5, '0')}.800009)`).join('\n');
-  const bare = (n) => Array.from({ length: n }, (_, i) => `- 문서 ${i + 1}: https://claude.ai/artifact/RZomKpHwUTLmH1eh8U${i}`).join('\n');
+  const bare = (n) => Array.from({ length: n }, (_, i) => `- 문서 ${i + 1}: https://claude.ai/artifact/EXAMPLEexampleEXAM${i}`).join('\n');
   const long = `**아침 상황 2, 오늘 현재 상황과 정하실 것이에요.**\n${links(40)}`;
   assert.ok(long.length > 1500 && long.length < 8000, String(long.length));
   const say = (args, tab = CONDUCTOR.handle) => sc(['notify', '답', ...args], tab, tab === CONDUCTOR.handle ? SID_C : SID_W, tab === CONDUCTOR.handle ? CONDUCTOR_DIR : WORK_DIR);
