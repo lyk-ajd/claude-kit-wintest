@@ -161,6 +161,15 @@ function Invoke-NightOnce {
     return $rc
 }
 
+# 명령줄 한도 때문에 파일로 넘긴 시스템 글(tools\common.py _win_cmd)을 지운다. 끝에만 지우면 도중에 꺼진 밤의 글이 다음 밤 끝까지 남아서, 시작할 때도 부른다
+function Clear-SystemFiles {
+    $work = Join-Path $St 'work'
+    if (Test-Path -LiteralPath $work) {
+        Get-ChildItem -LiteralPath $work -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'sys-*.txt' -or $_.Name -like 'sys-*.tmp' } |
+            ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 function Invoke-Night {
     $script:Py = Find-Python39
     if (-not $script:Py) {
@@ -207,26 +216,32 @@ function Invoke-Night {
         $rc = Invoke-NightOnce -UntilAt ((Get-Epoch) + $daySecs) -What '그날' -NArgs $NightArgs
     }
     # 대화 인용은 30일 뒤 지운다(보고서 지움 · 밤 기록과 지적 장부의 인용 칸 비움, 맥 run.sh 와 같은 파일)
-    $td = Invoke-Native $script:Py.Exe (@($script:Py.Pre) + @('-X', 'utf8', '-I', (Join-Path $Tools 'tidy.py'))) 120
-    foreach ($o in @($td.Out, $td.Err)) { if ($o) { Add-Utf8 $Log (([string]$o).TrimEnd() + "`n") } }
+    # 끄려면 config\local.json 에 "tidy": false. 시험 실행(--dry · --plan)은 지우지 않는다
+    $tidyOn = $false
+    foreach ($cf in @('default.json', 'local.json')) {
+        try {
+            $cj = [System.IO.File]::ReadAllText((Join-Path (Join-Path $AgentHome 'config') $cf)) | ConvertFrom-Json
+            if ($cj.PSObject.Properties['tidy']) { $tidyOn = (($cj.tidy -is [bool]) -and $cj.tidy) }
+        } catch {}
+    }
+    if ($tidyOn -and -not $isTest) {
+        $td = Invoke-Native $script:Py.Exe (@($script:Py.Pre) + @('-X', 'utf8', '-I', (Join-Path $Tools 'tidy.py'))) 120
+        foreach ($o in @($td.Out, $td.Err)) { if ($o) { Add-Utf8 $Log (([string]$o).TrimEnd() + "`n") } }
+    }
     # Orca 없는 PC: 이 밤에 파일에만 남긴 줄을 쉬운 말 화면 알림 하나로(실행 한 번에 하나). Orca 있는 PC 는 아무것도 안 함
     if (-not $isTest) { $null = Send-Board -BArgs @('--notify') }
-    # 명령줄 한도 때문에 파일로 넘긴 시스템 글(tools\common.py _win_cmd)은 밤마다 지운다
-    $work = Join-Path $St 'work'
-    if (Test-Path -LiteralPath $work) {
-        Get-ChildItem -LiteralPath $work -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'sys-*.txt' -or $_.Name -like 'sys-*.tmp' } |
-            ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
-    }
     return $rc
 }
 
 $rc = 1
 try {
+    try { Clear-SystemFiles } catch { }
     $rc = Invoke-Night
 } catch {
     Write-Log $Log ('실행기 오류: ' + $_.Exception.Message)
     $rc = 1
 } finally {
+    try { Clear-SystemFiles } catch { }
     Exit-Lock $lock
 }
 exit $rc

@@ -23,6 +23,7 @@ import os
 import re
 import sys
 import time
+import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import checks as K  # noqa: E402
@@ -35,8 +36,8 @@ USAGE = os.path.join(C.STATE, 'usage.jsonl')
 DONE = os.path.join(C.STATE, 'done-ids.txt')
 OBSERVE = os.path.join(C.STATE, 'observe.jsonl')
 REJECTED = os.path.join(C.STATE, 'rejected.jsonl')
-MEM_SEEN = os.path.join(C.STATE, 'memory-seen.txt')
 MEM_RETRY = os.path.join(C.STATE, 'memory-retry.txt')  # 안이 버려져 한 번 더 볼 기억(두 번째도 버려지면 본 것으로)
+MEM_SEEN = os.path.join(C.STATE, 'memory-seen.txt')
 INBOX = os.path.join(C.STATE, 'inbox.jsonl')
 DECISIONS = os.path.join(C.STATE, 'decisions.jsonl')
 NIGHTLY = os.path.join(C.STATE, 'nightly')
@@ -45,7 +46,7 @@ ISSUED_IN_PROMPT = 40  # 지시문에는 답 전 안 모두와 최근 40개(안 
 DUP_RATIO = 0.6  # 같은 파일에서 바꿀 글이 이만큼 닮으면 같은 안(작성자 맥에서 이틀 동안 낸 안 8개끼리 최대 0.37)
 YES_RATIO = 0.9  # 예로 받은 안은 반영 전 밤에 거의 같은 글이 다시 나올 때만 같은 안
 ADD_NEAR, ADD_RATIO = 5, 0.45  # 줄더함끼리는 넣을 자리가 5줄 안이고 0.45 닮으면 같은 안(재생 61개: 헛잡음 0, 0.40 이면 헛잡음 2)
-DEFAULT_MAX = 3_000_000  # 11-20 시험: 30건에 0.22M, 하루 최대 205건(11-12)이어도 약 1.5M
+DEFAULT_MAX = 3_000_000  # 11-20 시험: 30건에 0.22M, 하루 최대 205건이어도 약 1.5M
 MAX_PROPS = 10
 MEM_PER_NIGHT = 12
 LOOKBACK = 2  # 그날 앞 며칠의 안 본 메시지도 같이(늦은 밤 메시지 · 상한으로 남은 것)
@@ -54,12 +55,13 @@ LOOKBACK = 2  # 그날 앞 며칠의 안 본 메시지도 같이(늦은 밤 메�
 # 예: {"owners": {"~/.claude/docs/planning-docs.md": "기획 문서 점검(~/orca/projects/<이름>)"}}
 OWNERS = C.conf().get('owners') or {}
 WHO = C.conf().get('decider') or '지휘자'  # 안에 추천을 붙여 묻는 쪽. 지휘자가 없는 PC 는 사용자가 아침에 보고서를 직접 본다
-# 결정 기록 명령(보고서 · 결정 요청 줄). 윈도우에는 python3 · ~ 가 없어 이 PC 의 파이썬과 설치 경로를 그대로 적는다(12-02).
+# 결정 기록 명령(보고서 · 결정 요청 줄). 윈도우에는 python3 · ~ 가 없어 이 PC 의 파이썬과 설치 경로를 그대로 적는다.
 # 받는 지휘자 세션은 Claude Code 의 Bash 도구로 돌리고, 그 도구는 윈도우에서 Git Bash 라(공식 문서) 따옴표 + / 경로 꼴(cmd 에서도 됨)
 DECIDE = ('python3 -I ~/Agents/feedback-loop/tools/decide.py' if not C.WIN
           else '"{}" -X utf8 -I "{}"'.format(sys.executable.replace('\\', '/'),
                                              os.path.join(C.AGENT_HOME, 'tools', 'decide.py').replace('\\', '/')))
 JUDGE_MIN = 200_000  # 쓸모 판정 몫: 앞 단계가 상한을 거의 썼어도 이만큼은 쓴다(안 10개에 약 0.1M, 추천의 질이 먼저라 앞 단계가 상한을 써도 남김)
+WHO_AT, LOGIN_AT = '@@WHO@@', '@@LOGIN@@'  # 우리가 쓰는 안내 문장에서 정하는 사람 이름 자리. 다 만든 글에서 「지휘자」를 바꾸면 규칙 글 · 근거 · 경로까지 바뀐다
 REPORT_AT = '@@REPORT@@'  # 결정 요청 줄의 보고서 자리(같은 날 두 번째 실행이면 파일 이름이 -2 라서 저장할 때 채움)
 # 끝까지 못 돈 날짜(모델 부르기 실패 · 멈춤 · 상한 · 실행이 꺼짐)는 다음 실행이 먼저 다시 돌린다
 # (실패한 밤 뒤 아무도 다시 돌리지 않으면 그 날짜 메시지가 며칠째 판정 없이 남는다).
@@ -67,10 +69,22 @@ REDO = os.path.join(C.STATE, 'redo.json')
 REDO_GAVEUP = os.path.join(C.STATE, 'redo-gaveup.jsonl')  # 그만둔 날짜: 다음 진짜 실행의 알림판 위험 줄로 한 번
 REDO_TRIES = 3  # 처음 실행 + 다시 돌림 두 번까지. 그래도 못 끝내면 그만두고 알림판으로
 MAX_REDO = 2  # 한 실행에서 다시 돌릴 날짜 수(오래된 것부터). 남으면 다음 실행
-REDO_MIN = 500_000  # 하룻밤 상한이 이만큼도 안 남으면 다시 돌리기는 다음 실행으로(하루 치를 도는 데 보통 쓰는 양)
-# 먼저 다시 돌리기는 실행기(run.sh · run.ps1)가 한다
-REDO_SAY = '다음 실행이 이 날짜를 먼저 다시 돌려 봄'
-RUN_SECS = 7200  # 실행기가 마감(FEEDBACK_LOOP_DEADLINE)을 안 주면(손으로 돌릴 때) 시작부터 2시간(실행기 상한과 같음)
+REDO_MIN = 500_000  # 하룻밤 상한이 이만큼도 안 남으면 다시 돌리기는 다음 실행으로(하루 치를 도는 데 보통 0.4~0.5M)
+# 먼저 다시 돌리기는 실행기가 한다(맥 run.sh · 윈도우 run.ps1). 실행기 글을 보고, 안 하는 옛 실행기면 목록을 적지 않고 예전처럼
+# 「다음 밤에 다시 봄」(앞 2일 안)으로 적는다. 하지 않을 일을 보고서 · 알림판에 약속하지 않게
+def _runner_redo():
+    try:
+        with open(os.path.join(C.AGENT_HOME, 'run.ps1'), encoding='utf-8-sig') as f:
+            return '--redo-list' in f.read()
+    except (OSError, ValueError):
+        return False
+
+
+AUTO_REDO = not C.WIN or _runner_redo()
+REDO_SAY = '다음 실행이 이 날짜를 먼저 다시 돌려 봄' if AUTO_REDO else '다음 밤에 다시 봄(앞 2일 안)'
+RUN_SECS = 7200  # 실행기가 마감(FEEDBACK_LOOP_DEADLINE)을 안 주면(손으로 · 윈도우) 시작부터 2시간(run.ps1 상한과 같음)
+BY_USER = C.conf().get('decider') == '사용자'  # 이 PC 는 모든 안을 사용자가 정함(지휘자는 묻기만)
+USER_YES = ' "사유" --by 사용자' if BY_USER else ''
 NIGHT_AT = '@@NIGHT@@'  # decide 명령의 밤 자리: 같은 날 두 번째 실행이면 <날짜>-2 (안 번호가 P1 부터 다시라 날짜만 쓰면 첫 실행 안에 답이 붙음)
 
 
@@ -82,7 +96,7 @@ MARK = re.compile(r'^> (CLAUDE\.md 로 옮김|MD 로 올릴 것|기억에 둠)',
 
 
 def log(s, out=None):
-    line = f'{dt.datetime.now():%F %H:%M:%S} {s}'
+    line = f'{dt.datetime.now():%F %H:%M:%S} {C.safe(str(s))}'
     print(line, flush=True, file=out or sys.stdout)
     os.makedirs(C.STATE, exist_ok=True)
     with open(os.path.join(C.STATE, 'nightly.log'), 'a') as f:
@@ -102,7 +116,7 @@ def save_redo(d):
     os.makedirs(os.path.dirname(REDO), exist_ok=True)
     tmp = REDO + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(d, f, ensure_ascii=False, indent=1, sort_keys=True)
+        json.dump(C.safe(d), f, ensure_ascii=False, indent=1, sort_keys=True)
     os.replace(tmp, REDO)
 
 
@@ -130,7 +144,7 @@ def redo_list(today):
     if gave:
         with open(REDO_GAVEUP, 'a', encoding='utf-8') as f:
             for k in gave:
-                f.write(json.dumps({'day': k, 'tries': d[k].get('tries'), 'why': d[k].get('why')}, ensure_ascii=False) + '\n')
+                f.write(json.dumps(C.safe({'day': k, 'tries': d[k].get('tries'), 'why': d[k].get('why')}), ensure_ascii=False) + '\n')
                 # 표준 출력은 실행기가 날짜 목록으로 읽으니 기록 줄은 표준 오류로
                 log(f'다시 돌리기 그만둠: {k} {d[k].get("tries")}번 돌려도 못 끝냄({d[k].get("why")}) → 다음 실행 알림판 위험 줄로', sys.stderr)
                 d.pop(k)
@@ -191,7 +205,12 @@ def add_set(path, items):
             f.write(i + '\n')
 
 
+RAW = {}  # 잘라 쓴 기억 글 → 원래 앞 2,500자의 해시(본 기억 목록과 어긋나지 않게)
+
+
 def mem_hash(body):
+    if body in RAW:
+        return RAW[body]
     return hashlib.md5(body.encode()).hexdigest()[:12]
 
 
@@ -211,7 +230,9 @@ def untreated_memories(seen):
             continue
         if not re.search(r'^\s*type:\s*feedback\b', body, re.M) or MARK.search(body):
             continue
-        out.append((os.path.getmtime(f), key, body[:2500]))
+        cut = C._head(body, 2500)
+        RAW.setdefault(cut, mem_hash(body[:2500]))
+        out.append((os.path.getmtime(f), key, cut))
     out.sort(reverse=True)
     uniq, seen_body = [], set()
     for _, k, b in out:  # 프로젝트를 옮기며 같은 기억이 두 폴더에 복사된 것은 하나만
@@ -246,7 +267,7 @@ def issued_props(day, dry=False):
     오늘 밤 같은 교훈이 다시 나와도 사용자가 같은 안에 두 번 답하지 않게 분류에 넘기고 코드로도 거른다.
     진짜 실행은 날짜와 상관없이 낸 안을 모두 넣고(앞 날짜를 다시 돌려도 사용자가 본 뒤 밤 안이 다시 나가지 않게),
     시험 실행은 그날과 뒤 날짜를 뺀다(진짜 실행 뒤 같은 날 시험해도 모든 안이 이미 낸 안이 되지 않게)."""
-    ans = {k: r.get('answer') for k, r in C.last_answers(C.read_jsonl(DECISIONS))[0].items()}  # 두 번 답한 안은 마지막 답
+    ans = {k: r.get('answer') for k, r in C.last_answers(C.said(DECISIONS))[0].items()}  # 두 번 답한 안은 마지막 답
     texts = {}
 
     def applied(p):
@@ -273,7 +294,7 @@ def issued_props(day, dry=False):
             k = p.get('key') or prop_key(p)
             if ans.get(k) == 'no':
                 continue  # 거절 보관으로 따로 넘긴다
-            out.append({x: p.get(x) for x in ('pid', 'cause', 'action', 'file', 'line', 'old', 'new')}
+            out.append({x: p.get(x) for x in ('pid', 'cause', 'action', 'file', 'line', 'old', 'new', 'trim', 'held', 'guard')}
                        | {'night': name, 'key': k, 'status': '예' if ans.get(k) == 'yes' or applied(p) else '답 전'})
     return out
 
@@ -308,15 +329,16 @@ def dup_of(p, prior):
         if not _same_file(p.get('file'), q.get('file')):
             continue
         pn, qn, po = _norm(p.get('new')), _norm(q.get('new')), _norm(p.get('old'))
+        olds = {po, _norm((p.get('full') or {}).get('said'))} - {''}  # 옛 버전이 낸 안에는 모델이 적은 글이 남아 있음
         if CHECK_NEW.search(str(p.get('new') or '')) or CHECK_NEW.search(str(q.get('new') or '')):  # 검사 안은 초안까지 같을 때만 같은 안
             if pn == qn:
                 return q
             continue
         if p.get('action') in CUTS or q.get('action') in CUTS:  # 지우는 안은 같은 갈래로 같은 줄을 건드릴 때만 같은 안
-            if p.get('action') == q.get('action') and po and po == _norm(q.get('old')):
+            if p.get('action') == q.get('action') and _norm(q.get('old')) in olds:
                 return q
             continue
-        same_old = p.get('action') == q.get('action') == '줄고침' and po and po == _norm(q.get('old'))
+        same_old = p.get('action') == q.get('action') == '줄고침' and _norm(q.get('old')) in olds
         r = difflib.SequenceMatcher(None, pn, qn).ratio()
         if q.get('status') == '예':
             if p.get('action') == '줄고침' and po and po == qn:
@@ -347,7 +369,13 @@ def add_again(again, q, ids, new, by):
     g['ids'] += [i for i in ids if isinstance(i, str) and i not in g['ids']]
     # 새 글 후보는 답 전인 안에만. 예로 받은 안에 붙이면 사용자가 본 적 없는 글이 그대로 반영된다
     if q.get('status') != '예' and isinstance(new, str) and new.strip() and not g['new'] and _norm(new) != _norm(q.get('new')):
-        g['new'] = new
+        c = C.with_lines({**{k: q.get(k) for k in ('action', 'file', 'line', 'old', 'trim', 'held', 'guard')}, 'new': new})
+        if c.get('full'):
+            c['full']['why'] = ''  # 이미 답한 안의 줄은 파일에서 바뀌었을 수 있다: 못 찾은 것만으로 빼지 않음
+        if C.gate(c)[0]:
+            g['cut'] = True  # 지키는 규칙에 닿는 새 글은 「지휘자가 둘 중 나은 글로 반영」에 실리지 않게 뺀다
+        else:
+            g['new'] = new
     if by not in g['by']:
         g['by'].append(by)
 
@@ -371,9 +399,9 @@ def model_again(rows, issued, log):
 
 def live_rejected():
     """거절 보관 가운데 그 안의 마지막 답이 아직 아니오인 것만. 다시 물어 예로 바뀐 안을 아니오로 다루지 않게."""
-    last = {k: r.get('answer') for k, r in C.last_answers(C.read_jsonl(DECISIONS))[0].items()}
+    last = {k: r.get('answer') for k, r in C.last_answers(C.said(DECISIONS))[0].items()}
     # 같은 안에 아니오를 두 번 하면 옛 판은 거절 보관에 같은 열쇠 줄이 겹쳐 있다. 열쇠마다 마지막 줄만
-    rows = {C.answer_key(r): r for r in C.read_jsonl(REJECTED)}
+    rows = {C.answer_key(r): r for r in C.said(REJECTED)}
     return [r for k, r in rows.items() if last.get(k, 'no') == 'no']
 
 
@@ -381,7 +409,7 @@ def answer_conflicts(since=''):
     """같은 안에 앞뒤 다른 답이 적힌 것: [(안 이름, 마지막 답, 답 순서)]. 보고서와 로그에 경고로 남긴다.
     since(앞 밤 실행 시각, iso) 뒤에 마지막 답이 적힌 것만. 한 번 알린 엇갈림이 밤마다 되풀이되지 않게."""
     out = []
-    for _, rows in C.last_answers(C.read_jsonl(DECISIONS))[1]:
+    for _, rows in C.last_answers(C.said(DECISIONS))[1]:
         if since and str(rows[-1].get('at') or '') < since:
             continue
         out.append((f'{rows[-1].get("day")} {rows[-1].get("pid")}', rows[-1].get('answer'),
@@ -402,7 +430,7 @@ def mem_bodies(names):
         b = os.path.basename(f)
         if b in names and b not in out:
             try:
-                out[b] = open(f, errors='ignore').read()[:2500]
+                out[b] = C._head(open(f, errors='ignore').read(), 2500)
             except OSError:
                 pass
     return out
@@ -426,7 +454,7 @@ def directive_evidence(p, byid, mems, names=()):
     bodies = [mems[i[4:]] for i in ids if i.startswith('mem:') and i[4:] in mems]
     for i in ids:
         if i in byid and C.is_directive(byid[i]['text']):
-            return f'원문 "{C._head(byid[i]["text"].replace(chr(10), " "), 60)}"'
+            return f'원문 "{C.clip(byid[i]["text"].replace(chr(10), " "), 60)}"'
     for i in ids:
         if i.startswith('mem:') and C.is_directive(mem_core(mems.get(i[4:], ''))):
             return f'지침 기억 {i[4:]}'
@@ -436,10 +464,10 @@ def directive_evidence(p, byid, mems, names=()):
     # 안 글은 이름을 가린 뒤라 사용자 말도 같은 이름 목록으로 가려 맞춘다
     parts = C.quote_parts_in(q, [C.mask_names(m['text'], names) for m in byid.values()]) if q else None
     if parts and C.is_directive(' '.join(x for x in parts if len(x) > 4)):
-        return f'모델 지침 인용 "{C._head(q, 60)}"(그날 사용자 말에 있음)'
+        return f'모델 지침 인용 "{C.clip(q, 60)}"(그날 사용자 말에 있음)'
     if ids and not texts and not bodies:
         # 근거 글을 하나도 못 찾으면(그 밤 메시지 밖 id) 지침인지 가릴 수 없다. 사용자 지침을 거르는 쪽이 더 나빠 남긴다
-        return '근거 글을 못 찾아 지침인지 못 가림(남김, 지휘자가 근거 확인)'
+        return f'근거 글을 못 찾아 지침인지 못 가림(남김, {WHO}가 근거 확인)'
     return ''
 
 
@@ -483,7 +511,7 @@ def char_delta(p, used=None):
     - 줄고침의 old 가 파일에 없으면 그 줄 번호의 실제 줄 길이, 그것도 없으면 0(새 줄처럼 셈).
     - 줄일 줄은 파일에 있고, 고치는 줄과 서로 포함되지 않고, 같은 밤 같은 파일에서 아직 안 쓴 줄이어야 센다.
     used: (파일, 줄일 줄) 집합. 센 줄일 줄을 넣는다."""
-    text = _file_text(p.get('file'))
+    p, text = C.applied(p), _file_text(p.get('file'))  # 안에 일부만 적었어도 실제로 바뀔 줄 전체로 센다
     wt = _ws(text)
     new, old = _ws(p.get('new')), _ws(p.get('old'))
     if p.get('action') == '줄고침':
@@ -566,7 +594,7 @@ def sieve(cls, rejected, issued, log):
     # 거절 보관 · 이미 낸 안과 같은 안은 새로 묻지 않는다(모델이 놓쳐도). 거절과 같은 것은 버리고,
     # 이미 낸 것과 같은 것은 그 안의 근거로 더한다. 같은 줄을 다르게 고친 글은 후보로 붙인다(재생 13밤에 걸린 7개 중 3개는 뒤 글이 정답에 더 가까웠음)
     # 거절한 안과 같은 안은 새로 내지 않고 그 안에 근거로 더한다. 근거가 늘면 그 안만 다시 묻는다
-    rej = [{x: r.get(x) for x in ('key', 'action', 'file', 'line', 'old', 'new', 'pid', 'reason')}
+    rej = [{x: r.get(x) for x in ('key', 'action', 'file', 'line', 'old', 'new', 'pid', 'reason', 'trim', 'held', 'guard')}
            | {'status': '아니오', 'night': r.get('day')} for r in rejected]
     again = model_again(cls.get('again'), list(issued) + [q for q in rej if q.get('night') and q.get('pid')], log)
     fresh, renum, n_rej, n_iss, n_same = [], {}, 0, 0, 0
@@ -601,8 +629,8 @@ def sieve(cls, rejected, issued, log):
         log(f'새 안에서 뺌: 거절 보관과 같음 {n_rej} · 이미 낸 안과 같음 {n_iss} · 같은 밤 안과 합침 {n_same}')
     for p in fresh[MAX_PROPS:]:
         renum[p.get('pid')] = '안 냄: 안 수 상한'
-    cls['proposals'], cls['again'] = fresh[:MAX_PROPS], list(again.values())
     cls['_cut'] = fresh[MAX_PROPS:]  # 상한에 걸려 잘린 안: 그 기억은 다음 밤에 한 번 더 본다(main 이 꺼내 씀)
+    cls['proposals'], cls['again'] = fresh[:MAX_PROPS], list(again.values())
     for k, p in enumerate(cls['proposals'], 1):
         renum[p.get('pid')] = f'안 P{k}'
         p['key'] = prop_key(p)
@@ -623,9 +651,29 @@ KNOWN_LIMITS = ('고칠 안이 규칙 늘리기 쪽으로 기울 수 있음(작�
                 '상한 넘은 최상위 CLAUDE.md 에는 사용자 지침이 아닌 줄더함을 내지 않음. 하위 문서(docs/*.md)는 상한이 정해져 있지 않아 거르지 않음.')
 
 
+def shut_again(cls, log):
+    """아니오였던 안을 다시 묻기 전에 답할 때(decide.py)와 같은 함수로 가린다: 예를 받을 수 없는 안은 묻지 않고, 「사용자만」은 표시한다."""
+    for g in reasked(cls):
+        night, _, pid = str(g.get('prev') or '').partition(' ')
+        try:
+            with open(os.path.join(C.STATE, 'nightly', f'{night}.json'), encoding='utf-8') as f:
+                p = next(p for p in json.load(f)['classify']['proposals'] if p.get('pid') == pid)
+        except (OSError, ValueError, KeyError, StopIteration):
+            p = {**{k: g.get(k) for k in ('action', 'file', 'line', 'old')}, 'new': g.get('text')}
+        p = p if 'full' in p else C.with_lines(p)
+        step, why = C.gate(p)
+        if 'old' in p:
+            g['change'] = {k: p.get(k) for k in ('action', 'file', 'line', 'old', 'new', 'trim', 'full')}  # 보고서에 바뀔 줄을 모두 보임
+        if step == '버림':
+            g['shut'] = why
+            log(f'다시 묻지 않음({why}): {g.get("prev")}')
+        elif step:
+            g['guard'], g['guard_why'] = True, why
+
+
 def reasked(cls):
     """아니오였던 안에 근거가 늘어 다시 정할 줄(again 가운데 status 가 그대로 아니오인 것)."""
-    return [g for g in cls.get('again') or [] if isinstance(g, dict) and g.get('status') == '아니오']
+    return [g for g in cls.get('again') or [] if isinstance(g, dict) and g.get('status') == '아니오' and not g.get('shut')]
 
 
 def recommend(props, reask=()):
@@ -641,26 +689,173 @@ def recommend(props, reask=()):
     return ' · '.join(f'{k} {(", " if any(" " in x for x in v) else " ").join(v)}' for k, v in out.items() if v) or '없음'
 
 
-def mark_guard(cls, log):
-    """새 안 가운데 지키는 규칙에 닿는 것: 지키는 줄을 줄일 줄로 지우는 몫은 떼어 내고, 권한 · 승인 · 비밀값을 느슨하게 하거나
-    장부의 보호 규칙 줄을 고치는 안은 「사용자만 결정」으로 표시한다(버리지 않음: 사용자가 직접 한 말일 수 있음)."""
+CODE_KEYS = ('check', 'check_spec', 'check_lines', 'check_of', 'guard', 'guard_why', 'held', 'guard_gone', 'full', 'effect', 'parent')  # 코드만 붙이는 칸
+
+
+def own_files(cls, log):
+    """안의 파일은 규칙 파일만: 이번에 읽은 것, 홈 안 프로젝트의 CLAUDE.md(지침 기억에서 나온 안), ~/.claude/docs/*.md. 뺀 안을 돌려준다.
+    대화 속 글에 끌려 settings.json · 셸 설정 · 훅 코드 같은 다른 파일을 고치자는 안이 나가지 않게."""
+    allowed = {os.path.realpath(os.path.expanduser(f)) for f in cls.get('_rule_files') or [] if f.endswith('.md')}
+    home = os.path.realpath(C.HOME) + os.sep
+    docs = os.path.realpath(os.path.join(C.HOME, '.claude', 'docs')) + os.sep
+
+    def rule_file(f):
+        if f in allowed:
+            return True
+        if not os.path.isfile(f) or not f.startswith(home) or f'{os.sep}node_modules{os.sep}' in f or f'{os.sep}.git{os.sep}' in f:
+            return False
+        return os.path.basename(f) == 'CLAUDE.md' or (f.startswith(docs) and f.endswith('.md') and os.sep not in f[len(docs):])
+    kept, out = [], []
+    for p in [p for p in cls.get('proposals') or [] if isinstance(p, dict)]:
+        if not rule_file(os.path.realpath(os.path.expanduser(str(p.get('file') or '')))) or p.get('action') not in ('줄고침', '줄더함', '훅으로'):
+            log(f'안 버림(읽은 규칙 파일이 아니거나 갈래가 틀림): {p.get("action")} {p.get("file")}')
+            out.append(p)
+            continue
+        for k in CODE_KEYS:  # 모델 답에 있으면 버림
+            p.pop(k, None)
+        p['trim'] = C.one_trim(p)  # 모델이 목록이나 글로 내도 뒤 단계가 멈추지 않게
+        p['ids'] = [i for i in p['ids'] if isinstance(i, str)] if isinstance(p.get('ids'), list) else []
+        kept.append(p)
+    if 'proposals' in cls or kept:
+        cls['proposals'] = kept
+    return out
+
+
+def gone_note(cls, gone):
+    """버린 안을 가리키는 기억 결과는 sieve 가 새 번호로 바꾸지 않게 먼저 적어 둔다."""
+    pids = {str(p.get('pid') or '') for p in gone}
+    for x in cls.get('memory_done') or []:
+        m = re.fullmatch(r'\s*안\s*(P\d+)\s*', str(x.get('result') or '')) if isinstance(x, dict) else None
+        if m and m.group(1) in pids:
+            x['result'] = '안 냄: 버림(다음 밤에 다시 봄)'
+
+
+def mask_rule(p, names):
+    """안 하나의 이름 가리기. 지금 줄 · 바꿀 줄 · 줄일 줄은 규칙 파일에 들어갈 글이라 그 파일에 이미 있는 이름은 두고, 비밀값은 고쳐 쓰지 않는다(든 안은 drop_secret 이 버림)."""
+    if not isinstance(p, dict):
+        return C.mask_obj(p, names)
+    text = C.rule_text(p.get('file'))
+    rule = lambda d: {k: C.mask_names(d[k], names, text) for k in ('old', 'new') if k in d}  # noqa: E731
+    q = {**C.mask_obj({k: v for k, v in p.items() if k not in ('file', 'old', 'new', 'trim')}, names), **{k: p[k] for k in ('file',) if k in p}, **rule(p)}
+    if 'trim' in p:
+        t = C.one_trim(p)
+        q['trim'] = {**C.mask_obj({k: v for k, v in t.items() if k not in ('old', 'new')}, names), **rule(t)}
+    return q
+
+
+def mask_cls(cls, names):
+    keep = ('proposals', 'again', '_rule_files')
+    out = {**cls, **C.mask_obj({k: v for k, v in cls.items() if k not in keep}, names)}
+    return {**out, **{k: [mask_rule(p, names) for p in cls[k]] for k in keep[:2] if isinstance(cls.get(k), list)}}
+
+
+def drop_secret(props, log):
+    """진짜 비밀값이 든 안은 가려서 내지 않고 뺀다(가린 글이 규칙 파일에 들어가지 않게). 뺀 안의 자리만 돌려준다.
+    줄 전체(full)를 붙인 뒤에 한 번 더 부른다: 안에는 일부만 적혀 있어도 그 줄 나머지에 값이 있으면 보고서에 실린다."""
+    out = []
+    for p in list(props):
+        f = (p.get('full') or {}) if isinstance(p, dict) else {}
+        if isinstance(p, dict) and any(C.has_secret(d.get(k)) for d in (p, C.one_trim(p), f, f.get('trim') or {}) for k in ('old', 'new', 'real')):
+            log(f'안 버림(비밀값으로 보이는 글이 듦): {p.get("action")} {p.get("file")}:{p.get("line")}')
+            props.remove(p)
+            out.append(p)
+    return out
+
+
+def _touch(rule, old):
+    a, b = _norm(rule), _norm(old)
+    return bool(a and b) and (a == b or (min(len(a), len(b)) >= 8 and (a in b or b in a)))
+
+
+def mark_guard(cls, log, props=None):
+    """안마다 누가 정하나(common.gate): 지키는 줄을 줄일 줄로 지우는 몫은 떼어 내고, 「사용자만」이면 표시하고, 「버림」이면 빼서 돌려준다.
+    느슨하게 하는 글은 criteria.json 의 loosen 이 「사용자만」이면 버리지 않고 표시만 한다: 사용자가 직접 한 말일 수 있음."""
     held = [r for r in C.read_jsonl(G.LEDGER) if r.get('group') == 'rule' and r.get('guard') and not r.get('settled')]
-    for p in cls.get('proposals') or []:
+    props = cls.get('proposals') or [] if props is None else props
+    cut = []
+    for p in list(props):
         if not isinstance(p, dict) or p.get('check'):  # 검사 안은 막기만 더함(켜는 것은 따로 사용자가 정함)
             continue
-        p.pop('guard', None)  # 코드만 붙이는 칸
-        if C.trim_loosens(p):
-            log(f'줄일 줄 뗌({C.trim_loosens(p)}): {p.get("file")}')
-            p['trim'] = {}
-        why = C.loosens(p)
-        if not why and p.get('action') == '줄고침' and any(_same_file(r['file'], p.get('file')) and _norm(r['new']) == _norm(p.get('old')) for r in held):
-            why = '장부의 보호 규칙 줄'
-        if not why and p.get('action') in ('줄고침', '합치기') and C.GUARD_RE.search(str(p.get('old') or '')) and C.holds(p.get('old')):
-            why = '막거나 묻게 하는 줄을 고침'
-        if not why and C.tier(C.one_trim(p).get('old')) and not C.moved_to(p):
-            why = '줄일 줄이 보호 주제'
-        if why:
+        try:
+            q, bad = C.applied(C.with_lines(p)), ''
+            if C.trim_loosens(q) or (p.get('action') != '합치기' and p.get('full', {}).get('trim', {}).get('how') == '없음'):  # 파일에 없는 줄일 줄도 뗀다(셀 수도 지울 수도 없음)
+                log(f'줄일 줄 뗌({C.trim_loosens(q) or "파일에 없는 글"}): {p.get("file")}')
+                bad = '줄일 줄을 지키는 줄 번호로 잘못 적음' if p['full']['trim']['how'] == '다름' else ''
+                p['trim'] = {}
+                q = C.applied(C.with_lines(p))
+            step, why = C.gate(p)
+            if not step and any(_same_file(r['file'], p.get('file')) and _touch(r['new'], x) for r in held for x in (q.get('old'), C.one_trim(q).get('old'))):
+                step, why = '사용자만', '장부의 보호 규칙 줄'
+            if not step and bad:
+                step, why = '사용자만', bad
+        except Exception as e:  # 모양이 이상한 안 하나 때문에 밤이 멈추지 않게, 못 가린 안은 느슨한 쪽이 아니라 사용자에게
+            log(f'지키는 규칙 검사 실패({type(e).__name__} {e}): {p.get("file")}')
+            step, why = '사용자만', '자동으로 가리지 못함'
+        if step == '버림':
+            log(f'안 버림({why}): {p.get("action")} {p.get("file")}')
+            props.remove(p)
+            cut.append(p)
+        elif step:
             p['guard'], p['guard_why'] = True, why
+    return cut
+
+
+def settle_all(cls, log, props=None):
+    """안마다 보고서에 보일 것과 저장할 것을 하나로 맞춘다(common.settle). 글자 수에 넣지 않은 줄일 줄(상한을 안 넘은 파일 · 글이 줄지 않음 · 같은 밤 다른 안이 씀)은
+    보고서에 안 보이던 것이라 떼고, 뗀 안은 남은 글만으로 누가 정할지 다시 가린다. 다시 가려 버린 안을 돌려준다."""
+    props, cut = cls.get('proposals') or [] if props is None else props, []
+    for p in list(props):
+        if not isinstance(p, dict) or p.get('check'):
+            continue
+        t = C.one_trim(p)
+        if t and not (p.get('action') == '합치기' or (p.get('action') in ('줄더함', '줄고침') and (p.get('cap') or {}).get('trim_ok'))):
+            p['trim'] = {}
+            if t.get('old') or t.get('line'):
+                log(f'줄일 줄 뗌(상한 계산에 안 쓰임): {p.get("file")}:{t.get("line")}')
+                for k in ('guard', 'guard_why'):
+                    p.pop(k, None)
+                one = [p]
+                if mark_guard(cls, log, one):
+                    props.remove(p)
+                    cut.append(p)
+                    continue
+        C.settle(p)
+    return cut
+
+
+def show(s, n=1500):
+    """보고서에 적을 규칙 줄. 아주 긴 줄만 자르고, 자르면 줄 전체가 바뀐다고 적는다."""
+    s = str(s or '')
+    return s if len(s) <= n else f'{C.cut(s, 0, n)}…(전체 {len(s):,}자, 줄 전체가 바뀜)'
+
+
+def change_lines(p, rule):
+    """안 하나를 반영하면 바뀌는 줄을 모두 적는다: 지금 줄 · 바꿀 줄 · 더할 자리 · 줄일 줄. 모두 full(실제로 바뀔 줄)에서 만든다."""
+    f, act, L = p.get('full') or {}, p.get('action'), []
+    was = lambda x, d: x.get('real') if x.get('how') == '다름' else x['old'] if 'old' in x else d.get('old')  # noqa: E731
+    now = lambda x, d: x['new'] if 'new' in x else d.get('new')  # noqa: E731
+    if act == '훅으로':
+        L += [f'- 관련 규칙 줄(바꾸지 않음): {rule(show(p["old"]))}'] if p.get('old') else []
+        return L + [f'- 훅으로 할 일(규칙 파일은 안 바뀜): {rule(show(p.get("new")))}']
+    if act == '줄더함':
+        L += [f'- 더할 자리: {p.get("line") or "파일 끝"}줄 뒤' if p.get('line') else '- 더할 자리: 파일 끝']
+    elif was(f, p):
+        L.append(f'- 지금: {rule(show(was(f, p)))}')
+    new = now(f, p) if act != '줄더함' else p.get('new')
+    L.append(f'- 바꿀 글: {rule(show(new))}' if str(new or '').strip() else '- 바꿀 글: (지움)')
+    if f.get('how') == '일부':
+        L.append(f'- 안에는 {f.get("line")}줄의 일부만 적혀 있어 줄 전체를 적음(적힌 글: {rule(show(f.get("said", p.get("old")), 300))})')
+    elif f.get('how') == '다름':
+        L.append(f'- 「지금」 글이 파일에 없어 {f.get("line")}줄로 봄(안에 적힌 글: {rule(show(f.get("said", p.get("old")), 300)) if f.get("said", p.get("old")) else "없음"})')
+    elif f.get('how') == '없음':
+        L.append('- 「지금」 글이 파일에 없음: 이대로는 바뀔 줄이 없음')
+    t, x = C.one_trim(p), f.get('trim') or {}
+    if was(x, t):
+        gone, to = str(now(x, t) or '').strip(), str(t.get('to') or '').strip()
+        L.append(f'- {"함께 지울 줄" if act == "합치기" else "줄일 줄"}: {x.get("line") or t.get("line")}줄 "{rule(show(was(x, t)))}" → '
+                 + (f'"{rule(show(now(x, t)))}"' if gone else f'하위 문서 {rule(to)} 로 옮김(이 파일에서는 지움)' if C.moved_to(p) else '지움' + (f'(옮길 곳으로 적힌 {rule(to)} 은 없는 문서)' if to else ''))
+                 + ('. 이 글이 파일에 없어 반영하면 바뀔 줄이 없음' if x.get('how') == '없음' else ''))
+    return L
 
 
 def attach_judge(cls, b, log, byid, names, judge=None):
@@ -675,7 +870,7 @@ def attach_judge(cls, b, log, byid, names, judge=None):
         items.append({'pid': f'R{k}', 'action': g.get('action'), 'file': g.get('file'), 'line': g.get('line'),
                       'old': g.get('old'), 'new': g.get('text'), 'ids': g.get('ids') or [],
                       # 앞 밤 P 번호는 넣지 않는다. 판정자가 그 번호로 답하면 같은 밤 새 안 판정을 덮는다
-                      'note': f'{str(g.get("prev") or "")[:10]} 밤에 낸 안을 지휘자가 아니오로 정했음(이유: {g.get("reason") or "적지 않음"}). '
+                      'note': f'{str(g.get("prev") or "")[:10]} 밤에 낸 안을 {WHO}가 아니오로 정했음(이유: {g.get("reason") or "적지 않음"}). '
                               '그 뒤 근거가 늘어 다시 정하는 안이고, 근거 대화는 늘어난 근거만'
                               + (f'. 새 글 후보: {g["new"]}' if g.get('new') else '')})
     if not items:
@@ -720,7 +915,7 @@ def render_report(day, ctx, dry):
     csl = sum(1 for m in conf if m.get('via') == 'slack')
     csrc = f'(슬랙 {csl})' if src else ''
     # 알림판 종류(지휘자 docs/inbox.md 2절): 이 에이전트는 위험만 보낸다(안은 지휘자 탭, 안 0 밤은 run.log 에만).
-    # 판정 · 원인 단계 실패 · 미판정 · 상한이면 위험(로그인 만료처럼 모두 실패해도 rc 0 이라 여기서 드러내야 함, 11-21 작업 끝 검토)
+    # 판정 · 원인 단계 실패 · 미판정 · 상한이면 위험(로그인 만료처럼 모두 실패해도 rc 0 이라 여기서 드러내야 함)
     # 모델 부르기가 모두 실패한 밤(로그인 만료 등)은 「0건 · 0개」만 보면 왜 위험인지 몰라 까닭을 요약에 넣는다(키트 Orca 없는 맥 시험).
     # 대화 없이 지침 기억만 본 밤도 위험으로 올린다: 지금은 원인 단계 실패가 failed 로 잡히지만, 거기 안 잡히는 길이 생겨도 알림판 줄이 비지 않게
     mf = extra.get('model_fail')
@@ -728,14 +923,14 @@ def render_report(day, ctx, dry):
     trouble = extra.get('classify_failed') or extra.get('failed') or extra.get('undecided') or cost.get('stopped') or mf or halt
     say = REDO_SAY if extra.get('redo') else '다음 밤에 다시 봄(앞 2일 안)'  # 목록에 남지 않은 밤(가벼운 누락 · 윈도우)은 앞 2일 안에서
     redo = f'못 본 것은 {say}'
-    fix = f'지휘자가 state/nightly.log 확인. {redo}'
+    fix = f'{WHO_AT}가 state/nightly.log 확인. {redo}'
     # 무엇을 못 봤는지: 메시지 N건, 없으면 지침 기억 N개(괄호를 겹치지 않게, 보고서 줄이 「0건」이 되지 않게)
     mf_what = (f' {mf["n"]}건' if mf['n'] else f' 지침 기억 {mf["mems"]}개' if mf['mems'] else '') if mf else ''
     calls = extra.get('calls') or {}
     nf, nok = int(calls.get('fail') or 0), int(calls.get('ok') or 0)
     heavy = bool(mf or halt or (nf and nf * 5 >= nf + nok))  # 부르기의 20% 넘게 실패
-    fixmap = {'로그인 필요': f'지휘자가 사용자에게 Claude 다시 로그인을 부탁(터미널에서 claude 를 열고 /login). {redo}',
-              '결제 · 구독 문제': f'지휘자가 밤 실행 계정(이 PC 의 기본 Claude 로그인)의 결제 · 구독을 확인. {redo}',
+    fixmap = {'로그인 필요': f'{LOGIN_AT}(터미널에서 claude 를 열고 /login). {redo}',
+              '결제 · 구독 문제': f'{WHO_AT}가 밤 실행 계정(이 PC 의 기본 Claude 로그인)의 결제 · 구독을 확인. {redo}',
               '네트워크 끊김': f'네트워크(VPN · DNS) 끊김이라 손으로 할 것 없음. {redo}'}
     if mf:
         fix = fixmap.get(mf['why'], fix)
@@ -751,15 +946,17 @@ def render_report(day, ctx, dry):
     if props or reask:
         ask = (f'[결정 요청] 피드백 루프 {day} 규칙 고칠 안 {len(props)}개'
                + (f' · 아니오였던 안 {len(reask)}개에 근거가 늘어 다시 정함(' + ' · '.join(g['prev'] for g in reask) + ')' if reask else '')
-               + ' 추천을 붙여 사용자에게 물어 주세요(반영은 사용자 예 뒤에만) | 추천(쓸모 판정): ' + recommend(props, reask)
-               + (' | 지키는 규칙에 닿는 안(막는 힘이 약해지지 않는지 먼저 볼 것): ' + ' · '.join(str(p.get('pid')) for p in props if p.get('guard')) if any(p.get('guard') for p in props) else '')
+               + (' 추천을 붙여 사용자에게 물어 주세요(반영은 사용자 예 뒤에만)' if BY_USER else ' 예 · 아니오를 정해 반영해 주세요(「사용자만」 안은 사용자에게)') + ' | 추천(쓸모 판정): ' + recommend(props, reask)
+               + (' | 사용자만 정할 것: ' + ' · '.join([str(p.get('pid')) for p in props if p.get('guard')] + [str(g.get('prev'))[5:] for g in reask if g.get('guard')]) if any(p.get('guard') for p in [*props, *reask]) else '')
                + f' | 보고서: {REPORT_AT}'
-               + (f' | 기록: {DECIDE} {NIGHT_AT} <P번호> yes "사유" --by 사용자 또는 no "사유"' if props else '')
+               + (f' | 기록: {DECIDE} {NIGHT_AT} <P번호> yes{USER_YES} 또는 no "사유"' if props else '')
                + (' | 다시 정할 안은 앞 밤 날짜와 번호로 decide(보고서 끝 명령)' if reask else '')
                + (' | 주인 있는 파일의 예는 decide 를 yes 로 적고 그 프로젝트로 넘김' if any(owner(p.get('file')) for p in list(props) + reask) else '')
                + (f' | 일부 실패: {fix}' if trouble else ''))
-    # 알림판(사람)에는 위험 줄만 보낸다. 안 0 · 위험 없는 밤은 사람이 할 것도 정할 것도 없어 run.log 에만 남김
-    # (알림판에는 끝 보고와 사람 몫만)
+    if extra.get('sens_ask'):  # 안이 없는 밤에도 사용자에게 가야 하는 물음(보고서에만 남아 아무도 못 봄)
+        ask = (ask or f'[결정 요청] 피드백 루프 {day}') + f' | 사용자에게 여쭐 것: {S.SENS_ASK}' + ('' if props or reask else f' | 보고서: {REPORT_AT}')
+    # 알림판(사용자)에는 위험 줄만 보낸다. 안 0 · 위험 없는 밤은 사용자가 할 것도 정할 것도 없어 run.log 에만 남김
+    # (알림판에는 끝 보고와 사용자 몫만)
     summary = (f'{day} 정정 · 불만 {len(conf)}건, 규칙 고칠 안 {len(props)}개'
                f'(지켜지지않음 {kinds.get("지켜지지않음", 0)} · 규칙없음 {kinds.get("규칙없음", 0)}'
                + (f' · 효과없음 {kinds["효과없음"]}' if kinds.get('효과없음') else '') + (f' · 파일 정리 {kinds["파일 정리"]}' if kinds.get('파일 정리') else '') + ')')
@@ -786,15 +983,23 @@ def render_report(day, ctx, dry):
         fixes.append('Claude 계정 목록을 보고 그 줄을 맞는 계정으로 고칠까요?(예 / 아니오, 없어진 계정이면 그 줄을 지움)')
     for g in extra.get('gaveup') or []:  # 세 번 돌려도 못 끝낸 날짜: 그 날 메시지는 더 보지 않으니 지휘자가 알게
         risks.append(f'{g.get("day")} 대화는 {g.get("tries")}번 돌려도 끝까지 못 봐 다시 돌리기를 그만둠({g.get("why")})')
-        fixes.append(f'지휘자가 state/nightly.log 로 까닭을 고친 뒤 손으로 run.sh --date {g.get("day")}')
+        fixes.append(f'{WHO_AT}가 state/nightly.log 로 까닭을 고친 뒤 손으로 run.sh --date {g.get("day")}')
     if extra.get('lock_bad'):  # 루프가 못 고치게 잠근 파일(채점 지시문 · 묶음 · 기준 · 상한 · 실행 코드)이 설치 뒤 달라짐
         risks.append(f'루프가 못 고치게 잠근 파일이 달라져 자기 고치기를 멈춤({", ".join(extra["lock_bad"][:3])})')
         fixes.append('설치로 바꾼 것이면 install.sh 를 다시 돌려 잠금을 새로 만들고, 아니면 앞 설치본으로 되돌림')
+    if extra.get('sens_bad'):
+        risks.append('빼야 할 이름 목록을 못 읽어 자기 고치기를 쉼')
+        fixes.append(extra['sens_bad'])
     board = (f'[알림판] 위험 | 피드백 루프 | {day} ' + '. '.join(risks) + ' | 추천: ' + ' · '.join(fixes)
-             + ' | 답 전할 곳: 지휘자') if risks else ''
-    if not risks and not (props or reask):
+             + f' | 답 전할 곳: {WHO_AT}') if risks else ''
+    if not risks and not ask:
         ctx['quiet'] = f'알림판 안 보냄(안 0 · 위험 없음, 사용자 할 것 없음): {summary}'
     noscan = sum(1 for r in res.values() if r.get('noscan'))  # 1차 거름 답이 없어 후보로 넘긴 것(거름이 고른 것이 아님)
+    rules = []
+
+    def rule(s):  # 규칙 글 · 파일 경로 자리. 한 글자도 바뀌지 않게 다 만든 뒤 끼운다
+        rules.append(str(s if s is not None else ''))
+        return f'\ue000{len(rules) - 1}\ue001'
     rb = extra.get('redo_before')
     L = [title, '', *([board, ''] if board else []), *([ask, ''] if ask else []), '## 한눈에', '',
          *([f'- 다시 돌림: 앞 실행이 끝까지 못 돈 날짜({rb.get("why")}), 이번이 {int(rb.get("tries") or 0) + 1}번째'] if rb else []),
@@ -816,26 +1021,25 @@ def render_report(day, ctx, dry):
         L += ['## 안 지키는 규칙을 기계 검사로', '', *extra['checks'], '']
     if extra.get('self'):
         L += ['## 루프가 자기 지시문을 고친 것 (주 1회)', '', *[f'- {t}' for t in extra['self']], '']
-    L += ['## 고칠 안 (안마다 예 · 아니오, 사용자가 정함)', '']
+    L += [f'## 고칠 안 (안마다 예 · 아니오, {WHO_AT}가 정함)', '']
     if not props:
         L.append('- 없음')
+    if extra.get('secret'):
+        L.append(f'- 비밀값으로 보이는 글이 들어 버린 안 {len(extra["secret"])}개(글은 남기지 않음, 그 줄에 진짜 값이 있으면 지울 것): ' + ' · '.join(f'{p.get("action")} {rule(p.get("file"))}:{p.get("line")}' for p in extra['secret']))
     for p in props:
-        L.append(f'### {p.get("pid")} [{p.get("cause")} → {p.get("action")}] {p.get("file")}:{p.get("line")}')
+        full = p.get('full') or {}
+        L.append(f'### {p.get("pid")} [{p.get("cause")} → {p.get("action")}] {rule(p.get("file"))}:{full.get("line") or p.get("line")}')
         ev = []
         for i in p.get('ids', []):
             if i.startswith('mem:'):
                 ev.append(f'지침 기억 {i[4:]}')
             elif i in byid:
                 m = byid[i]
-                ev.append(f'`{i}` ({where(m)}) "{m["text"].replace(chr(10), " ")[:80]}"')
+                ev.append(f'`{i}` ({where(m)}) "{C.clip(m["text"].replace(chr(10), " "), 80)}"')
             else:
                 ev.append(f'`{i}`')
         L.append('- 근거: ' + ' · '.join(ev))
-        if p.get('old'):
-            L.append(f'- 지금: {p["old"]}')
-        L.append(f'- 바꿀 글: {p.get("new")}' if p.get('new') else '- 바꿀 글: (이 줄을 지움)')
-        if p.get('action') == '합치기' and p.get('trim'):
-            L.append(f'- 함께 지울 줄: {p["trim"].get("line")}줄 "{C._head(str(p["trim"].get("old") or ""), 400)}"')
+        L += change_lines(p, rule)
         if p.get('effect'):
             e = p['effect']
             L.append(f'- 효과: {e["from"]} 안의 규칙, 판정 {e["verdict"]}. 재발 반영 앞 {e["k0"]}번(사용자 글 {e["n0"]}개) → 뒤 {e["k1"]}번(글 {e["n1"]}개), 쓰일 상황 뒤 {e["e1"]}번')
@@ -849,47 +1053,47 @@ def render_report(day, ctx, dry):
         L.append(f'- 쓸모 판정: {({"useful": "있음", "useless": "없음", "harmful": "해로움"}).get(j.get("verdict"), "못 함")}'
                  + (f' · {j.get("why")}' if j.get('why') else ''))
         if p.get('cap'):
-            c, t = p['cap'], (p.get('trim') if isinstance(p.get('trim'), dict) else {})
+            c = p['cap']
             L.append(f'- 상한 넘은 파일({c["lines"]}줄 · {c["chars"]:,}자, 기준 {C.RULE_CAP_LINES}줄 · {C.RULE_CAP_CHARS:,}자). '
-                     f'반영하면 글자 {c.get("delta", 0):+}자(줄일 줄 셈함)'
+                     f'반영하면 글자 {c.get("delta", 0):+}자(줄일 줄 포함)'
                      + (f'. 사용자 지침이라 냄({p.get("directive_why", "")})' if p.get('directive_why') else ''))
-            if c.get('trim_ok'):
-                L.append(f'- 줄일 줄: {t.get("line")}줄 "{C._head(str(t.get("old") or ""), 120)}" → '
-                         + (f'"{C._head(str(t.get("new")), 160)}"' if t.get('new') else f'하위 문서로 옮김 {t.get("to") or ""}'))
             if p.get('need_trim'):
-                L.append(f'- 줄일 줄 모자람: {p["need_trim"]}자 이상 줄여야 함. 예이면 지휘자가 같은 파일에서 합치거나 하위 문서로 옮길 줄을 함께 고름')
+                L.append(f'- 줄일 줄 모자람: {p["need_trim"]}자 이상 줄여야 함. 예이면 {WHO_AT}가 같은 파일에서 합치거나 하위 문서로 옮길 줄을 함께 고름')
         if owner(p.get('file')):
             L.append(f'- 주인: {owner(p.get("file"))}. 예이면 바로 고치지 않고 그 프로젝트로 넘김(그 프로젝트 점검 뒤 반영)')
         L.append('')
     if props:
-        L += ['답 기록(예는 사용자가 예라고 한 뒤에만, 아니오는 지휘자가 정해도 됨):', '', '```',
-              f'{DECIDE} {NIGHT_AT} P1 yes "사유" --by 사용자',
+        L += ['답 기록(예는 사용자가 예라고 한 뒤에만, 아니오는 바로 적어도 됨):' if BY_USER else f'답 기록({WHO_AT}가 정해 안마다 실행. 「사용자만」 안의 예는 사용자가 예라고 한 뒤에 끝에 --by 사용자):', '', '```',
+              f'{DECIDE} {NIGHT_AT} P1 yes{USER_YES}',
               f'{DECIDE} {NIGHT_AT} P1 no "사유"', '```', '']
     if cls.get('again'):
         L += ['## 이미 낸 안에 더해진 근거 (답 전 · 예인 안은 새로 정할 것 없음, 아니오였던 안만 다시 정함)', '']
-        L += [f'- {g.get("prev")} [{g.get("status")}' + (', 근거가 늘어 다시 정함' if g.get('status') == '아니오' else '')
+        L += [f'- {g.get("prev")} [{g.get("status")}' + (', 근거가 늘어 다시 정함' if g in reask else '')
               + f']: 근거 +{len(g.get("ids", []))} ' + ' · '.join(f'`{i}`' for i in g.get('ids', []))
-              + (f'\n  - 그 안: `{g.get("file")}:{g.get("line")}` {g.get("action")} → {C._head(str(g.get("text") or ""), 300)}'
+              + (f'\n  - 그 안: `{rule(g.get("file"))}:{g.get("line")}` {g.get("action")}' + (''.join(f'\n  {x}' for x in change_lines(g['change'], rule)) if g.get('change') else f' → {rule(show(g.get("text")))}')
+                 + (f'\n  - **사용자만 결정**({g.get("guard_why")})' if g.get('guard') else '')
                  + (f' · 아니오 이유: {g.get("reason")}' if g.get('reason') else '')
                  + (f'\n  - 쓸모 판정: {({"useful": "있음", "useless": "없음", "harmful": "해로움"}).get(g["judge"].get("verdict"), "못 함")}'
                     + (f' · {g["judge"]["why"]}' if g['judge'].get('why') else '') if isinstance(g.get('judge'), dict) else '')
                  + (f'\n  - 주인: {owner(g.get("file"))}. 예이면 바로 고치지 않고 그 프로젝트로 넘김(그 프로젝트 점검 뒤 반영)' if owner(g.get('file')) else '')
                  if g.get('status') == '아니오' else '')
-              + (f'\n  - 새 글 후보(예이면 지휘자가 둘 중 나은 글로 반영): {g["new"]}' if g.get('new') else '')
+              + (f'\n  - 새 글 후보(예이면 {WHO_AT}가 둘 중 나은 글로 반영): {rule(g["new"])}' if g.get('new') else '')
+              + (f'\n  - 근거가 늘었지만 이 루프로 반영하지 않는 안이라 다시 묻지 않음({g["shut"]})' if g.get('shut') else '')
+              + ('\n  - 새 글 후보는 지키는 규칙에 닿아 뺌: 사용자가 정할 것이면 사람이 직접 고침' if g.get('cut') else '')
               for g in cls['again']] + ['']
-        reask = [g for g in cls['again'] if g.get('status') == '아니오' and len(str(g.get('prev') or '').split()) == 2]
+        reask = [g for g in reask if len(str(g.get('prev') or '').split()) == 2]
         if reask:
             L += ['다시 정하는 안에 답 기록(앞 밤 날짜와 번호로):', '', '```']
-            L += [f'{DECIDE} {g["prev"]} {a}' for g in reask for a in ('yes "사유" --by 사용자', 'no "사유"')]
+            L += [f'{DECIDE} {g["prev"]} {a}' for g in reask for a in (f'yes{USER_YES}', 'no "사유"')]
             L += ['```', '']
     if cls.get('capped'):
         L += [f'## 상한으로 뺀 안 (최상위 CLAUDE.md {C.RULE_CAP_LINES}줄 · {C.RULE_CAP_CHARS:,}자 넘음, 사용자 지침 아님 → 관찰함)', '']
-        L += [f'- {g.get("action")} {g.get("file")}:{g.get("line")} (파일 {(g.get("cap") or {}).get("chars", 0):,}자, '
-              f'반영하면 {(g.get("cap") or {}).get("delta", 0):+}자) {C._head(str(g.get("new") or ""), 160)}' for g in cls['capped']] + ['']
+        L += [f'- {g.get("action")} {rule(g.get("file"))}:{g.get("line")} (파일 {(g.get("cap") or {}).get("chars", 0):,}자, '
+              f'반영하면 {(g.get("cap") or {}).get("delta", 0):+}자) {rule(C._head(str(g.get("new") or ""), 160))}' for g in cls['capped']] + ['']
     if extra.get('conflicts'):
         L += ['## 경고: 같은 안에 앞뒤 다른 답 (마지막 답을 따름)', '']
         L += [f'- {n}: 따르는 답 {a} · 순서 {seq}' for n, a, seq in extra['conflicts']] + ['']
-    L += ['## 방향틀림 (규칙 안 없음, 지휘자 참고)', '']
+    L += [f'## 방향틀림 (규칙 안 없음, {WHO_AT} 참고)', '']
     L += [f'- `{d.get("id")}` {d.get("note")}' for d in cls.get('direction', [])] or ['- 없음']
     L += ['', '## 관찰함에 넣은 것 (한 번 나온 교훈, 또 나오면 안으로 올림)', '']
     L += [f'- {o.get("lesson")} ({", ".join(o.get("ids", []))})' for o in cls.get('observe', [])] or ['- 없음']
@@ -917,12 +1121,18 @@ def render_report(day, ctx, dry):
     if extra.get('failed') and not heavy:
         tips.append(f'실패한 묶음 {extra["failed"]}개: state/nightly.log 확인')
     if cost.get('stopped'):
-        tips.append('가중 상한에 걸림: 상한을 올릴지, 1차 거름을 조일지 지휘자가 정함')
+        tips.append(f'가중 상한에 걸림: 상한을 올릴지, 1차 거름을 조일지 {WHO_AT}가 정함')
     L += [f'- {t}' for t in tips[:2]] or ['- 없음']
     L += ['', '## 알려진 한계', '', f'- {KNOWN_LIMITS}']
-    rep, ask = C.strip_dashes('\n'.join(L)) + '\n', C.strip_dashes(ask)
-    if WHO != '지휘자':  # 지휘자가 없는 PC: 정하는 사람을 그 이름으로(가 · 에게 토씨가 같음)
-        rep, ask = [t.replace('(사용자 11-23 위임)', '').replace(', 사용자 11-23 위임', '').replace('지휘자', WHO) for t in (rep, ask)]
+    names, who = ctx.get('names') or (), {WHO_AT: WHO, LOGIN_AT: '사용자가 Claude 에 다시 로그인' if BY_USER else f'{WHO}가 사용자에게 Claude 다시 로그인을 부탁'}
+
+    def done(s, who=who):  # 가리기 · 정하는 사람 이름은 우리가 쓴 안내 문장과 대화에서 옮긴 글에만. 규칙 글은 맨 끝에 그대로 끼운다
+        s = C.safe(s, names)
+        for k, v in who.items():
+            s = s.replace(k, v)
+        return re.sub('\ue000(\\d+)\ue001', lambda m: C.strip_dashes(rules[int(m.group(1))]), s)
+    rep, ask = done('\n'.join(L)) + '\n', done(ask)
+    board = done(board, {WHO_AT: '지휘자', LOGIN_AT: '지휘자가 사용자에게 Claude 다시 로그인을 부탁'})  # 알림판 줄은 받는 쪽(지휘자)이 읽는 글이라 늘 같다
     return rep, board, ask
 
 
@@ -949,7 +1159,7 @@ def main():
         print('\n'.join(redo_list(day)))
         return 0
     if a.fail_rec:  # 읽기만(목록 · 그만둠 기록을 바꾸지 않음). 끝 코드로 짐작하지 않고 목록을 보고 고름
-        print(fail_rec(day, not (a.dry or a.plan)))
+        print(fail_rec(day, AUTO_REDO and not (a.dry or a.plan)))
         return 0
     d0 = dt.date.fromisoformat(day)
     days = {(d0 - dt.timedelta(days=k)).isoformat() for k in range(LOOKBACK + 1)}
@@ -970,8 +1180,8 @@ def main():
         return 0
     # 다시 돌림 목록에는 대화 기록을 읽기 전에 적는다(시도 +1): 읽기에서 죽거나 꺼져도(rc 1 · 142 · 143) 다음 실행이 이 날짜를
     # 다시 돌리고, 매번 같은 곳에서 죽는 날짜도 시도 수가 올라 REDO_TRIES 번 뒤 그만둠(알림판 위험 줄)으로 간다.
-    redo_before = load_redo().get(day) if not (a.dry or a.plan) else None
-    if not (a.dry or a.plan):
+    redo_before = load_redo().get(day) if AUTO_REDO and not (a.dry or a.plan) else None
+    if AUTO_REDO and not (a.dry or a.plan):
         redo_note(day, '끝까지 못 돎(실행이 중간에 꺼지거나 멈춤)', start=True)
     files = C.session_files(since_day=min(days))
     if not os.path.exists(DONE):  # 첫 밤: 그날만
@@ -992,6 +1202,8 @@ def main():
     if a.limit:
         msgs = msgs[:a.limit]
     nsl = sum(1 for m in msgs if m.get('via') == 'slack')
+    C.NAMES.update(C.names_in(msgs))
+    sys.excepthook = lambda t, e, tb: print(C.safe(''.join(traceback.format_exception(t, e, tb))), file=sys.stderr)  # 꺼질 때 남는 글(run.log)도 가림
     log(f'== {day} 시작: 볼 메시지 {len(msgs)}건(그날 {sum(1 for m in msgs if m["day"] == day)}'
         + (f' · 슬랙 {nsl}, 대화 기록과 겹쳐 뺀 {sinfo["dup"]} · 봇이 넣은 탭을 찾아 앞뒤를 붙인 {sinfo["ctx"]}' + (f' · 따로 두기 PC 라 탭을 못 찾아 뺀 {sinfo["sep"]}' if sinfo['sep'] else '') if sinfo['dir'] else '')
         + f') · 상한 {a.max_weight / 1e6:.1f}M' + (f'(이 실행에서 앞 날짜 다시 돌리기가 쓴 {spent / 1e6:.2f}M 뺌)' if spent else '')
@@ -1013,9 +1225,9 @@ def main():
     observe = C.read_jsonl(OBSERVE)
     rejected = live_rejected()
     issued = issued_props(day, a.dry)
-    extra_dropped, extra_loosen = [], []
     mem_seen = read_set(MEM_SEEN)
     mems = untreated_memories(mem_seen)[:MEM_PER_NIGHT]
+    C.NAMES |= C.harvest_names([b for _, b in mems])
     b2 = C.Budget(a.max_weight - b1.used, USAGE, tag)
     cls = {}
     classify_ok = not (conf_pairs or mems)  # 넣을 것이 없으면 성공으로 본다
@@ -1034,53 +1246,17 @@ def main():
             failed.append(str(e))
             log(f'원인 · 안 단계 실패: {e}')
     cls = C.strip_dashes(cls)
-    # 사람 이름(동료 · 임원)은 안 · 보고 · 알림판 어디에도 남기지 않고 역할로(지휘자 11-21). 지시문에도 적었지만 모델이 놓쳐도 여기서 가린다
-    names = C.harvest_names([m['text'] for m in msgs] + [json.dumps(cls, ensure_ascii=False)]
-                            + [json.dumps(v, ensure_ascii=False) for v in res.values()])
-    cls = C.mask_obj(cls, names)
+    # 사람 이름(동료 · 임원)은 안 · 보고 · 알림판 어디에도 남기지 않고 역할로. 지시문에도 적었지만 모델이 놓쳐도 여기서 가린다
+    names = C.NAMES | C.harvest_names([*C.texts(cls), *C.texts(res)])
+    C.NAMES |= names
+    cls = mask_cls(cls, names)
+    secret = drop_secret(cls['proposals'], log) if isinstance(cls.get('proposals'), list) else []
+    for g in cls.get('again') or []:
+        if isinstance(g, dict) and C.has_secret(g.get('new')):
+            g['new'] = ''
     res = C.mask_obj(res, names)
-    # 안의 파일은 규칙 파일만: 이번에 읽은 것, 홈 안 어느 프로젝트의 CLAUDE.md(지침 기억에서 나온 안), ~/.claude/docs/*.md.
-    # 대화 속 글에 끌려 settings.json · 셸 설정 · 훅 코드 같은 다른 파일을 고치자는 안은 거름(sieve) 전에 버린다
-    allowed = {os.path.realpath(os.path.expanduser(f)) for f in cls.get('_rule_files', []) if f.endswith('.md')}
-    home = os.path.realpath(C.HOME) + os.sep
-    docs = os.path.realpath(os.path.join(C.HOME, '.claude', 'docs')) + os.sep
-
-    def rule_file(f):
-        if f in allowed:
-            return True
-        if not os.path.isfile(f) or not f.startswith(home):
-            return False
-        if '/node_modules/' in f or '/.git/' in f:
-            return False
-        return os.path.basename(f) == 'CLAUDE.md' or (f.startswith(docs) and f.endswith('.md') and os.sep not in f[len(docs):])
-    kept, gone, dropped = [], set(), []
-    for p in [p for p in cls.get('proposals') or [] if isinstance(p, dict)]:
-        f = os.path.realpath(os.path.expanduser(str(p.get('file') or '')))
-        if not rule_file(f) or p.get('action') not in ('줄고침', '줄더함', '훅으로'):
-            log(f'안 버림(읽은 규칙 파일이 아니거나 갈래가 틀림): {p.get("action")} {p.get("file")}')
-            extra_dropped.append(p.get('file'))
-            gone.add(str(p.get('pid') or ''))
-            dropped.append(p)
-            continue
-        for k in ('check', 'check_spec', 'check_lines', 'guard', 'effect', 'parent'):  # 코드만 붙이는 칸: 모델 답에 있으면 버림
-            p.pop(k, None)
-        p['trim'] = C.one_trim(p)  # 모델이 목록이나 글로 내도 뒤 단계가 멈추지 않게
-        if C.trim_loosens(p):
-            log(f'줄일 줄 버림({C.trim_loosens(p)}): {p.get("file")}')
-            p['trim'] = {}
-        why = C.loosens(p) if C.loosen_drop() else None  # 「사용자만」이면 아래 mark_guard 가 표시해서 냄
-        if why:
-            # 권한 · 승인 · 비밀값을 느슨하게 하는 안은 내지 않는다(대화에 섞인 바깥 글이 영구 규칙이 되지 않게, 사람이 손으로 씀)
-            log(f'안 버림(권한 · 승인 · 비밀값을 느슨하게 함, {why}): {p.get("action")} {p.get("file")}')
-            extra_loosen.append(p.get('file'))
-            gone.add(str(p.get('pid') or ''))
-            continue
-        kept.append(p)
-    cls['proposals'] = kept
-    for x in cls.get('memory_done') or []:  # 버린 안을 가리키는 기억 결과는 sieve 가 새 번호로 바꾸지 않게 먼저 적어 둔다
-        m = re.fullmatch(r'\s*안\s*(P\d+)\s*', str(x.get('result') or '')) if isinstance(x, dict) else None
-        if m and m.group(1) in gone:
-            x['result'] = '안 냄: 버림(다음 밤에 다시 봄)'
+    conf_pairs = [(m, res[m['id']]) for m, _ in conf_pairs]  # 가린 값으로 다시 묶음: 앞 값을 들고 있어 그대로 저장됐음
+    dropped, loose = own_files(cls, log), []  # 규칙 파일이 아닌 곳을 고치자는 안은 거름(sieve) 전에 뺀다
     byid = {m['id']: m for m in msgs}
     since = last_run_at()
     mb = mem_bodies({i[4:] for p in (cls.get('proposals') or []) + list(cls.get('again') or []) if isinstance(p, dict)
@@ -1097,13 +1273,18 @@ def main():
                 gs, led['checks'] = K.step(day, comps, lambda ids: G.fetch(ids, span, log), bg, log, dry=a.dry)
                 done = [q for q in issued if q.get('status') == '예'] + list(rejected)
                 led['swapped'] = K.attach(cls, gs, {str(q.get('new') or '') for q in done})
+                secret += drop_secret(cls.get('proposals') or [], log)  # 검사 안의 글은 새로 만든 것이라 한 번 더
         except Exception as e:
             log(f'검사 만들기 실패(보고서는 그대로 냄): {type(e).__name__} {e}')
-            led['checks'] = [f'- 못 봄: {type(e).__name__} {C._head(str(e), 120)}']
-    mark_guard(cls, log)
+            led['checks'] = [f'- 못 봄: {type(e).__name__} {C.clip(e, 120)}']
+    loose += mark_guard(cls, log)
+    secret += drop_secret(cls.get('proposals') or [], log)  # 줄 전체에 든 것까지
+    gone_note(cls, dropped + loose + secret)
     cls = cap_filter(cls, byid, log, mb, names)
+    loose += settle_all(cls, log)
     cls = sieve(cls, rejected, issued, log)
     cls = cap_again(cls, byid, mb, log, names)
+    shut_again(cls, log)
     conflicts = answer_conflicts('' if a.dry else since)
     if conflicts:
         log('같은 안에 앞뒤 다른 답(마지막 답을 따름): ' + ' · '.join(f'{n} {a}' for n, a, _ in conflicts))
@@ -1111,7 +1292,7 @@ def main():
     covered = {i for q in cls.get('proposals') or [] for i in (q.get('ids') or []) if isinstance(i, str)}
     lost_mems = {str(x.get('file') or '') for x in cls.get('memory_done') or []
                  if isinstance(x, dict) and str(x.get('result') or '').startswith(('안 냄: 버림', '안 냄: 안 수 상한'))}
-    for p in dropped + cls.pop('_cut', []):
+    for p in dropped + loose + secret + cls.pop('_cut', []):
         lost_mems |= {i[4:] for i in p.get('ids') or [] if isinstance(i, str) and i.startswith('mem:') and i not in covered}
     # 규칙 효과 장부: 오늘 지적 · 노출을 더해 판정하고, 효과 없는 규칙을 다시 고치는 안과 글이 는 파일을 줄이는 안을 뒤에 붙인다.
     # 여기서 무엇이 잘못돼도 보고서와 안은 그대로 나간다. 상한은 하룻밤 상한에서 앞 단계가 쓰고 남은 몫(쓸모 판정 몫은 남김)
@@ -1122,16 +1303,12 @@ def main():
             for p in cls.get('proposals') or []:
                 grow[p.get('file')] += char_delta(p)[0]
             grown = [f for f, n in grow.most_common(1) if n > 0]
-            more = C.mask_obj(C.strip_dashes(G.revise(rows, comps, day, bg, log, grown)), names)
+            more = [mask_rule(p, names) for p in C.strip_dashes(G.revise(rows, comps, day, bg, log, grown))]
             # 이미 낸 안 · 아니오 받은 안과 같은 것은 빼고, 번호는 분류 단계 안 뒤에 잇는다
             rej = [dict(r, status='아니오', night=r.get('day')) for r in rejected]
             more = [p for p in more if not dup_of(p, issued) and not dup_of(p, rej)]
-            for p in list(more):  # 분류 단계 안과 같은 거르기: 지키는 규칙을 지우거나 약하게 하는 안은 내지 않는다
-                why = C.loosens(p) if C.loosen_drop() else None
-                if why:
-                    log(f'안 버림(권한 · 승인 · 비밀값을 느슨하게 함, {why}): {p.get("action")} {p.get("file")}')
-                    extra_loosen.append(p.get('file'))
-                    more.remove(p)
+            loose += mark_guard(cls, log, more) + settle_all(cls, log, more)  # 새 안과 같은 거르기
+            secret += drop_secret(more, log)
             for p in list(more):  # 오늘 밤 새 안이 이미 그 줄을 고치면 안을 둘 내지 않고 효과 숫자만 그 안에 붙인다
                 q = next((q for q in cls.get('proposals') or [] if _same_file(q.get('file'), p['file']) and _norm(p.get('old')) and _norm(q.get('old')) == _norm(p['old'])), None)
                 if q:
@@ -1140,6 +1317,7 @@ def main():
                     q.setdefault('parent', p.get('parent'))
                     if p.get('guard'):
                         q['guard'] = True
+                        q.setdefault('guard_why', p.get('guard_why') or '보호 표시')
                     log(f'효과 없는 규칙을 다시 고치는 안 하나는 같은 줄을 고치는 {q.get("pid")} 에 효과만 붙임')
             k = len(cls.get('proposals') or [])
             for n, p in enumerate(more, k + 1):
@@ -1150,7 +1328,7 @@ def main():
             led['ledger'] = G.report_lines(rows)
         except Exception as e:
             log(f'규칙 효과 장부 실패(보고서는 그대로 냄): {type(e).__name__} {e}')
-            led['ledger_err'] = f'{type(e).__name__} {C._head(str(e), 120)}'
+            led['ledger_err'] = f'{type(e).__name__} {C.clip(e, 120)}'
     bj = C.Budget(max(a.max_weight - b1.used - b2.used - bg.used, JUDGE_MIN), USAGE, tag)  # 상한 판단(stopped)에는 넣지 않고 비용에만 더함
     attach_judge(cls, bj, log, byid, names)
     # 주 1회 자기 지시문 고치기: 하룻밤 상한에서 남은 몫 안에서만, 모자라면 다음 밤으로. 실패해도 보고서는 나간다
@@ -1161,15 +1339,28 @@ def main():
         led['lock_bad'] = lock_bad
         led['self'] = [f'**멈춤: 잠근 파일이 달라짐**({", ".join(lock_bad[:6])}). 바탕 지시문으로 돌았고 자기 고치기는 하지 않음']
     elif not C.HALT['why'] and not a.limit and not a.dry and not a.redo:
+        held = dict(C.CALLS), C.HALT['why'], C.HALT['streak']  # 여기서 난 실패 · 시간 상한은 본 일(판정 · 안)을 못 끝낸 것이 아니라 밤을 다시 돌릴 까닭으로 치지 않는다
+        turn = False
         try:
-            if S.due(day):
+            lost, turn = S.sens_lost(), S.due(day)  # 민감 목록이 사라졌거나 깨진 PC 는 자기 고치기 · 채점 묶음 만들기를 모두 쉰다
+            if lost:
+                led['self'] = [lost]
+                led['sens_bad'] = lost.split('**. ')[-1]
+            elif turn:
                 if bs.limit < S.sc()['need']:
                     led['self'] = [f'주 1회 차례이나 남은 상한 {bs.limit / 1e6:.2f}M 이 모자라 다음 밤으로']
                 else:
                     led['self'], _ = S.weekly(day, bs, log)
         except Exception as e:
             log(f'자기 고치기 실패(보고서는 그대로 냄): {type(e).__name__} {e}')
-            led['self'] = [f'실패: {type(e).__name__} {C._head(str(e), 120)}. 지시문은 그대로']
+            led['self'] = [f'실패: {type(e).__name__} {C.clip(e, 120)}. 지시문은 그대로']
+        try:  # 채점 묶음이 없으면 남은 몫으로 며칠에 나눠 만들고 한 번 잠금
+            led['self'] = (led.get('self') or []) + S.prepare(day, bs, log, turn)
+            led['sens_ask'] = S.SENS_ASK in led['self']
+        except Exception as e:
+            log(f'채점 묶음 만들기 실패(보고서는 그대로 냄): {type(e).__name__} {e}')
+        C.CALLS.update(held[0])
+        C.HALT.update(why=held[1], streak=held[2])
     stopped = not b1.ok() or not b2.ok()
     undecided = sum(1 for r in res.values() if r.get('label') not in ('Y', 'N'))
     cost = {'w': b1.used + b2.used + bg.used + bj.used + bs.used, 'cap': a.max_weight, 'n': b1.calls + b2.calls + bg.calls + bj.calls + bs.calls,
@@ -1177,7 +1368,7 @@ def main():
     ib = inbox_count(days)
     # 윈도우는 기록 훅을 걸지 않는다(node 가 없을 수 있음). 「설치 전」이면 안 깔린 것처럼 읽혀 따로 적는다(12-06 지휘자 F2)
     extra = {'inbox': f'{ib.get(day, 0)}건' if os.path.exists(INBOX) else ('없음(윈도우, 판정에는 영향 없음)' if C.WIN else '설치 전'), 'failed': len(failed), 'undecided': undecided,
-             'dropped': len(extra_dropped), 'loosen': len(extra_loosen), 'conflicts': conflicts, 'slack': sinfo, **led}
+             'dropped': len(dropped), 'loosen': len(loose), 'secret': [{k: p.get(k) for k in ('action', 'file', 'line')} for p in secret], 'conflicts': conflicts, 'slack': sinfo, **led}
     # 모델 부르기가 한 번도 성공하지 못한 밤: 보고서 · 알림판 요약에 까닭을 넣고 끝 코드 3
     all_failed = C.CALLS['fail'] > 0 and C.CALLS['ok'] == 0
     if all_failed:
@@ -1187,7 +1378,7 @@ def main():
         extra['halt'] = C.HALT['why']
     if redo_before:
         extra['redo_before'] = redo_before
-    gaveup = C.read_jsonl(REDO_GAVEUP) if not a.dry else []
+    gaveup = C.read_jsonl(REDO_GAVEUP) if AUTO_REDO and not a.dry else []
     if gaveup:
         extra['gaveup'] = gaveup
     acc = C.accounts()
@@ -1209,10 +1400,13 @@ def main():
             (C.HALT['why'] or ('가중 상한' if stopped else '원인 · 안 단계 실패' if extra.get('classify_failed') else
                                 f'판정 못 한 메시지 {undecided}건(모델 부르기 실패 {nf}건)'))
             if incomplete and (C.HALT['why'] or stopped or extra.get('classify_failed') or heavy) else '')
-    extra['redo'] = bool(left)
-    ctx_quiet = {'msgs': msgs, 'res': res, 'cls': cls, 'cost': cost, 'extra': extra}
+    extra['redo'] = bool(left) and AUTO_REDO
+    for p in cls.get('proposals') or []:
+        C.place(p)
+    cls, res, extra = C.safe(cls), C.safe(res), C.safe(extra)  # 보고서와 밤 결과 파일이 같은 글에서 나오게 여기서 한 번에
+    names = names | C.NAMES
+    ctx_quiet = {'msgs': msgs, 'res': res, 'cls': cls, 'cost': cost, 'extra': extra, 'names': names}
     report, board, ask = render_report(day, ctx_quiet, a.dry)
-    report, board, ask = C.mask_names(report, names), C.mask_names(board, names), C.mask_names(ask, names)
     if ctx_quiet.get('quiet'):
         log(C.mask_names(ctx_quiet['quiet'], names))
     os.makedirs(C.REPORTS, exist_ok=True)
@@ -1242,25 +1436,25 @@ def main():
                'res': {i: {k: r.get(k) for k in ('label', 'stage', 'kind', 'evidence')} | ({'noscan': True} if r.get('noscan') else {}) for i, r in res.items()},
                'classify': cls}
     with open(os.path.join(C.STATE, 'nightly', f'{day}{suffix}.json'), 'w') as f:
-        json.dump(C.strip_dashes(machine), f, ensure_ascii=False, indent=1)
+        json.dump(C.safe(machine), f, ensure_ascii=False, indent=1)
     with open(os.path.join(C.STATE, 'board-line.txt'), 'w') as f:  # 알림판(사람): 위험 줄만. 위험 없는 밤은 빈 줄(안 0 밤 결과는 run.log)
         f.write(board + '\n')
     with open(os.path.join(C.STATE, 'ask-line.txt'), 'w') as f:  # 지휘자 탭: 안이 있으면 [결정 요청] 한 줄, 없으면 빈 줄
         f.write(ask + '\n')
     if gaveup:  # 알림판 위험 줄에 실었으니 한 번만
         os.remove(REDO_GAVEUP)
-    if not a.dry:
+    if AUTO_REDO and not a.dry:
         if left:
             redo_note(day, left)
         else:
             redo_clear(day)
-    if not a.dry:  # 윈도우도(12-21 부터 다시 돌림 목록과 한 묶음에 들어가 윈도우는 본 글을 안 적었음: 앞날 못 본 글을 놓침)
+    if not a.dry:  # 윈도우도: 본 글을 안 적으면 앞날 못 본 글을 놓침
         # 확정(Y)은 원인 · 안 단계가 성공했을 때만 본 것으로 둔다. 실패 · 상한이면 다음 밤에 다시(앞 날들도 LOOKBACK 안에서 다시 뽑힘)
         add_set(DONE, [i for i, r in res.items() if r.get('label') == 'N' or (r.get('label') == 'Y' and classify_ok)])
         today_obs = [{'lesson': o.get('lesson'), 'ids': o.get('ids', []), 'first_day': day, 'count': len(o.get('ids', [])) or 1}
                      for o in cls.get('observe', [])]
         if today_obs:
-            C.write_jsonl(OBSERVE, observe + today_obs)
+            C.write_jsonl(OBSERVE, C.safe(observe + today_obs))
         if classify_ok and mems:
             retry = read_set(MEM_RETRY)
             lost = [mem_hash(b) for k, b in mems if os.path.basename(k) in lost_mems or k in lost_mems]
@@ -1268,10 +1462,10 @@ def main():
             add_set(MEM_RETRY, [h for h in lost if h not in retry])
     log(f'== 끝: 확정 {len(conf_pairs)} · 안 {len(cls.get("proposals", []))} · 가중 {cost["w"] / 1e6:.2f}M · {cost["secs"] / 60:.1f}분'
         + (f' · 끝까지 못 봄({left})' + (', 다음 실행이 이 날짜를 먼저 다시 돌림' if extra['redo'] and not a.dry else '')
-           + ' → 끝 코드 3' if left else ''))
+           + (' → 끝 코드 3' if AUTO_REDO or all_failed else '') if left else ''))
     # 3: 보고서 · 알림판 줄은 썼지만 끝까지 못 봄(모델 부르기 실패 · 멈춤 · 상한 · 판정 못 한 메시지). 이 날짜는 다시 돌림 목록에 남는다.
     # run.sh · run.ps1 은 0 처럼 알림판 줄을 보내고 끝 코드는 그대로 남긴다
-    return 3 if left else 0
+    return 3 if (left if AUTO_REDO else all_failed) else 0  # 다시 돌리기가 없는 실행기는 모두 실패만 3
 
 
 if __name__ == '__main__':

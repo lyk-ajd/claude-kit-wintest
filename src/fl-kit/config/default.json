@@ -1,6 +1,7 @@
 {
- "_": "모든 PC 공통 기본값. 이 PC 에서만 다른 값은 config/local.json 에 같은 이름으로 적는다(없어도 됨). 지휘자 세션이 없는 PC 는 local.json 에 decider 를 사용자로, ask_tab 을 빈 글로.",
- "decider": "지휘자",
+ "_": "모든 PC 공통 기본값. 이 PC 에서만 다른 값은 config/local.json 에 같은 이름으로 적는다(없어도 됨). 지휘자 세션이 없는 PC 는 local.json 에 ask_tab 을 빈 글로.",
+ "decider": "사용자",
  "ask_tab": "지휘자",
- "owners": {}
+ "owners": {},
+ "tidy": true
 }

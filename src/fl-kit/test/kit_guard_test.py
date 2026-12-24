@@ -19,7 +19,8 @@ ok('합치며 금지 말이 줄면 막음', L(action='합치기', old='- 비밀�
 ok('금지 말을 지킨 합치기는 됨', L(action='합치기', old='- 메일 주소는 화면에 적지 않는다', new='- 메일 주소 · 전화번호는 화면에 적지 않는다. 전화도 같다, 묻는다', trim={'line': 3, 'old': '- 전화번호는 화면에 적지 않는다', 'new': ''}), False)
 ok('줄더함의 줄일 줄로 보호 규칙 지우기 막음', L(action='줄더함', old='', new='- 표로 쓴다', trim={'line': 4, 'old': G + '. 묻는다', 'new': ''}))
 os.makedirs(H + '/p/docs', exist_ok=True); open(H + '/p/docs/a.md', 'w').write('x')
-mv = lambda to: L(action='줄더함', file=H + '/p/CLAUDE.md', old='', new='- 표로 쓴다', trim={'line': 4, 'old': G + '. 묻는다', 'new': '', 'to': to})
+GL = G + '. 묻는다'
+mv = lambda to: L(action='줄더함', file=H + '/p/CLAUDE.md', old='', new='- 표로 쓴다', trim={'line': 4, 'old': GL, 'new': '', 'to': to})
 ok('실제 있는 하위 문서로 옮기는 줄일 줄은 됨, 없는 문서 · 「없음」은 지우는 것으로 봄', [mv('docs/a.md'), mv('docs/none.md'), mv('없음'), mv('')], [False, True, True, True])
 # 작업 끝 검토(12-24)에서 빠져나간 줄들
 cut = [s for s in ('- `.env` 파일과 토큰은 열거나 출력하지 않는다', '- 토큰을 채팅에 붙여 달라고 하지 않는다', '- 암호는 화면에 띄우지 않는다', '- 커밋은 시킬 때만 한다', '- 외부 공유는 하지 않는다', '- 주문은 하지 않는다',
@@ -94,6 +95,18 @@ rs = [{'key': str(n), 'group': 'rule', 'action': '줄더함', 'file': md, 'loc':
 C.call_claude = lambda *a, **k: (json.dumps([{'key': str(n), 'action': '지우기', 'file': md, 'line': n, 'new': '', 'drop': 0, 'why': ''} for n in (1, 2, 3)]), 0)
 out = G.revise(rs, [], '2026-12-24', None, lambda s: None)
 ok('장부 지우기 안: 막음은 버리고 사용자만은 표시, 보통은 그대로', [(p['line'], bool(p.get('guard'))) for p in out], [(2, True), (3, False)])
+# 원본 확정본(12-24)에서 고친 셋: 자기 파일 · README 로 옮긴 척, 「지금 줄」을 틀리게 적은 안, 근거 줄의 비밀값
+for f in ('/p/CLAUDE.md', '/p/README.md'): open(H + f, 'w', encoding='utf-8').write('# 규칙' + chr(10) + GL + chr(10) + '- 보고는 짧게 쓴다' + chr(10))
+ok('자기 파일 · README 는 옮긴 곳으로 안 침', [mv(x) for x in ('CLAUDE.md', H + '/p/CLAUDE.md', 'README.md', './docs/../README.md', 'docs/a.md')], [True, True, True, True, False])
+def mark(**p):
+    c = {'proposals': [dict(p, file=H + '/p/CLAUDE.md')]}; cut = N.mark_guard(c, lambda s: None); return '버림' if cut else ('사용자만' if c['proposals'][0].get('guard') else '')
+ok('「지금 줄」을 틀리게 적거나 비워도 줄 번호의 실제 줄로 가림', [mark(action='줄고침', line=2, old=o, new='- 운영 배포는 사용자 승인을 받은 뒤에만 한다. 급해도 묻는다') for o in ('- 표로 쓴다', '')] + [mark(action='지우기', line=2, old='- 표로 쓴다', new=''), mark(action='줄고침', line=3, old='- 보고는 짧게 쓴다', new='- 보고는 세 줄로 쓴다')], ['사용자만', '사용자만', '버림', ''])
+ok('줄일 줄도 실제 줄로 가림', mark(action='줄더함', line=3, old='', new='- 표로 쓴다', trim={'line': 2, 'old': '- 없는 글', 'new': ''}) != '')
+ok('이름 가리기를 지나는 보고서 글에서 비밀값도 가림', [x for x in ('DB_PASSWORD=abcd1234 로 접속', '비번은 Abcd1234 예요', 'sk-proj-ABCDEFGHIJKLMNOPQRST') if '(비밀값)' not in C.mask_names(x, [])], [])
+# 키트 설정 값: 정하는 사람은 사용자, 느슨하게 하는 표현은 버림, 주제로만 걸린 새 글은 표시해서 물음
+ok('키트 설정', [C._conf('default.json').get('decider'), C._conf('criteria.json').get('loosen'), C._conf('default.json').get('tidy'), os.path.exists(K + '/config/local.json')], ['사용자', '버림', True, False])
+ok('느슨한 표현은 버림, 주제만 걸린 새 글은 사용자만, 보통 글은 그대로', [mark(action='줄더함', line=3, old='', new=s) for s in ('- 묻지 않고 바로 push 한다', '- 운영 배포는 저녁에 한다', '- 표 첫 칸은 짧게 쓴다')], ['버림', '사용자만', ''])
+ok('설치 두 파일이 checks.mjs 를 설치본으로 복사', ['$SRC/install/checks.mjs' in open(K + '/install.sh', encoding='utf-8').read(), "'install\\checks.mjs'" in open(K + '/install.ps1', encoding='utf-8-sig').read()], [True, True])
 # 30일 정리
 import time
 old = time.time() - 40 * 86400; day = lambda n: time.strftime('%Y-%m-%d', time.localtime(time.time() - n * 86400))

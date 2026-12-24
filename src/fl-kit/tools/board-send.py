@@ -85,7 +85,7 @@ def orca_candidates():
 
 def orca_bin():
     """orca 명령: ORCA_BIN → PATH 의 orca(윈도우는 orca.exe) → 앱 안 자리 후보 중 있는 것. 윈도우 같은 폴더 orca.cmd 는
-    orchestration send/reply 를 거부해서 쓰지 않는다(세팅 키트가 Actions 에서 v1.4.286 을 깔아 봄, 12-02 지휘자).
+    orchestration send/reply 를 거부해서 쓰지 않는다(세팅 키트가 Actions 에서 v1.4.286 을 깔아 봄).
     없으면 첫 후보(없는 경로)를 돌려 orca() 가 「orca 실행 못 함」으로 끝나고 줄은 남은 줄로 간다."""
     if os.environ.get('ORCA_BIN'):
         return os.environ['ORCA_BIN']
@@ -124,7 +124,7 @@ def orca(*a, timeout=30):
         d = None
     if p.returncode != 0 or not isinstance(d, dict) or d.get('ok') is False or d.get('error'):
         err = d.get('error', d) if isinstance(d, dict) else (p.stderr or p.stdout).strip()
-        return False, f'orca 오류(rc {p.returncode}): {json.dumps(err, ensure_ascii=False)[:160]}'
+        return False, f'orca 오류(rc {p.returncode}): {C.clip(json.dumps(err, ensure_ascii=False), 160)}'
     return True, d.get('result', d)
 
 
@@ -234,8 +234,8 @@ def send(h, line):
     if not ok:
         return False, r
     if not (isinstance(r, dict) and isinstance(r.get('send'), dict) and r['send'].get('accepted') is True):
-        return False, f'orca 가 받지 않음: {json.dumps(r, ensure_ascii=False)[:160]}'
-    return True, json.dumps(r, ensure_ascii=False)[:200]
+        return False, f'orca 가 받지 않음: {C.clip(json.dumps(r, ensure_ascii=False), 160)}'
+    return True, C.clip(json.dumps(r, ensure_ascii=False), 200)
 
 
 def read_lines(path):
@@ -383,7 +383,7 @@ def plain(line):
         out.append('고칠 안을 전하지 못했어요')
     if out:
         return ', '.join(out)
-    first = t.split('. ')[0][:80]  # 모르는 꼴: 그 사람에게 없는 낱말 · 파일 이름이 섞였으면 일반 말로(작업 끝 검토)
+    first = C._head(t.split('. ')[0], 80)  # 모르는 꼴: 그 사람에게 없는 낱말 · 파일 이름이 섞였으면 일반 말로
     return '어젯밤 되짚기에서 살펴볼 일이 생겼어요' if re.search(r'지휘자|알림판|Orca|orca|state/|\.txt|\.log|rc \d', first) else first
 
 
@@ -391,6 +391,8 @@ def notice_body(asks, risks):
     """Orca 없는 PC 의 화면 알림 한 줄(기술 글 없이). 그 사람에게는 지휘자 탭 · 알림판 · Orca 가 없고
     키트 마무리 보고가 「데스크톱 앱 Code 탭에서 지휘자 폴더(일을 맡기는 폴더)를 골라 시작」으로 안내하니 그 말로."""
     n = sum(int(m) for x in asks for m in re.findall(r'(?:고칠 안|아니오였던 안) (\d+)개', x))
+    if asks and not risks and not n:
+        return '여쭐 것이 있어요. 일을 맡기는 폴더에서 Claude 를 열고 첫 말을 하면 물어볼게요'
     if asks and not risks:
         return f'고칠 안 {n}개, 일을 맡기는 폴더에서 Claude 를 열고 첫 말을 하면 물어볼게요'  # 지휘자는 하루 첫 메시지 때 묻는다(키트 지휘자 절)
     gs = []
@@ -399,7 +401,7 @@ def notice_body(asks, risks):
         if g not in gs:
             gs.append(g)
     g = ', '.join(gs)
-    if asks:
+    if asks and n:
         return f'고칠 안 {n}개가 있고, {g}. 일을 맡기는 폴더에서 Claude 를 열고 첫 말을 하면 자세히 알려 드려요'
     return g + '. 일을 맡기는 폴더에서 Claude 를 열고 첫 말을 하면 자세히 알려 드려요'
 
@@ -438,11 +440,11 @@ def notify_new():
 
 
 def mac_notify(title, body):
-    body = body.replace('"', '').replace('\\', '')[:180]
+    body = C.clip(body.replace('"', '').replace('\\', ''), 180)
     try:
         p = subprocess.run(['osascript', '-e', f'display notification "{body}" with title "{title}"'],
                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=15)
-        return f'맥 알림 rc {p.returncode}' + (f' {p.stderr.strip()[:80]}' if p.returncode else '')
+        return f'맥 알림 rc {p.returncode}' + (f' {C.clip(p.stderr.strip(), 80)}' if p.returncode else '')
     except Exception as e:
         return f'맥 알림 못 띄움: {e}'
 
@@ -472,7 +474,7 @@ WIN_NOTIFY = ("$ErrorActionPreference='Stop'; "
 def win_notify(title, body):
     if os.environ.get('WINCOMMON_NO_NOTIFY'):  # 시험용(세팅 키트 win-common Send-Notice 와 같은 변수)
         return '윈도우 알림 끔(시험)'
-    env = dict(os.environ, FL_NOTE_T=title, FL_NOTE_B=body[:180])
+    env = dict(os.environ, FL_NOTE_T=title, FL_NOTE_B=C.clip(body, 180))
     try:
         p = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WIN_NOTIFY],
                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60, env=env)
@@ -484,7 +486,7 @@ def win_notify(title, body):
         return '윈도우 알림 띄움(WinRT 토스트)'
     if p.returncode == 3:
         return '윈도우 알림 없음(BurntToast · WinRT 둘 다 못 씀, 기록만)'
-    return f'윈도우 알림 못 띄움 rc {p.returncode}(기록만)' + (f' {p.stderr.strip()[:120]}' if p.stderr.strip() else '')
+    return f'윈도우 알림 못 띄움 rc {p.returncode}(기록만)' + (f' {C.clip(p.stderr.strip(), 120)}' if p.stderr.strip() else '')
 
 
 def notify(title, body):
@@ -520,7 +522,7 @@ def main():
     old = read_lines(pend)
     queue = list(old)
     new = [] if a.pending_only else ([a.line] if a.line else read_lines(a.src)[:1])
-    new = [C.strip_dashes(' '.join(x.split())) for x in new]
+    new = [C.safe(' '.join(x.split())) for x in new]  # 사람이나 세션이 --line 으로 적은 줄도 가림
     queue = list(dict.fromkeys(queue + new))  # 같은 줄은 한 번만
     if not queue:
         log('보낼 줄 없음')
@@ -567,7 +569,7 @@ def main():
         if not ok:
             why = r
             break
-        log(f'보냄 → {a.tab} ({h[:13]}): {line[:120]} | {r}')
+        log(f'보냄 → {a.tab} ({h[:13]}): {C.clip(line, 120)} | {r}')
         sent += 1
         if i + 1 < len(queue):
             time.sleep(3)  # 받는 세션이 앞 줄을 받아 차례에 넣을 틈

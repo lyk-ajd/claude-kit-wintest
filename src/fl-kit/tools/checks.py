@@ -74,16 +74,16 @@ def _items(args):
                 if not isinstance(b, dict):
                     continue
                 if b.get('type') == 'text' and (b.get('text') or '').strip():
-                    last = {'where': 'say', 'text': b['text'][:TEXT_CAP], 'path': '', 'sid': sid, 'line': i, 'day': day}
+                    last = {'where': 'say', 'text': C._head(b['text'], TEXT_CAP), 'path': '', 'sid': sid, 'line': i, 'day': day}
                 elif b.get('type') == 'tool_use':
                     n, x = b.get('name'), b.get('input') or {}
                     if n == 'Bash':
-                        out.append({'where': 'cmd', 'text': str(x.get('command') or '')[:TEXT_CAP], 'path': '', 'sid': sid, 'line': i, 'day': day})
+                        out.append({'where': 'cmd', 'text': C._head(str(x.get('command') or ''), TEXT_CAP), 'path': '', 'sid': sid, 'line': i, 'day': day})
                     elif n == 'SendMessage':
-                        out.append({'where': 'cmd', 'text': f'SendMessage {x.get("to")}\n{x.get("message") or ""}'[:TEXT_CAP], 'path': '', 'sid': sid, 'line': i, 'day': day})
+                        out.append({'where': 'cmd', 'text': C._head(f'SendMessage {x.get("to")}\n{x.get("message") or ""}', TEXT_CAP), 'path': '', 'sid': sid, 'line': i, 'day': day})
                     elif n in ('Write', 'Edit', 'MultiEdit'):
                         t = x.get('content') or x.get('new_string') or '\n'.join(str(e.get('new_string') or '') for e in x.get('edits') or [] if isinstance(e, dict))
-                        out.append({'where': 'file', 'text': str(t)[:TEXT_CAP], 'path': str(x.get('file_path') or ''), 'sid': sid, 'line': i, 'day': day})
+                        out.append({'where': 'file', 'text': C._head(str(t), TEXT_CAP), 'path': str(x.get('file_path') or ''), 'sid': sid, 'line': i, 'day': day})
     if last:
         out.append(last)
     return out
@@ -151,6 +151,16 @@ def probe(spec, items, more=(), secs=10):
     return p.returncode == 0
 
 
+def dashes(spec):
+    """무늬 안의 긴 줄표 · 엔 대시 글자를 코드값으로: 저장할 때 줄표를 걸러 내는 규칙(strip_dashes)에 무늬가 바뀌어 딴 글을 잡지 않게."""
+    fix = lambda s: s.replace(C.EMD, '\\u2014').replace(C.END, '\\u2013') if isinstance(s, str) else s  # noqa: E731
+    if isinstance(spec, dict):
+        for k in ('scope', 'any', 'all', 'not'):
+            if k in spec:
+                spec[k] = [fix(x) for x in spec[k]] if isinstance(spec[k], list) else fix(spec[k])
+    return spec
+
+
 def loops(p):
     """되풀이되는 묶음((…)+ · (…)* · (…){n,}) 안에 또 되풀이나 갈래(|)가 있나: 맞는 글이 없을 때 시간이 끝없이 늘 수 있는 꼴."""
     stack, i, cls = [], 0, False
@@ -178,16 +188,6 @@ def loops(p):
     return False
 
 
-def dashes(spec):
-    """무늬 안의 긴 줄표 · 엔 대시 글자를 코드값으로: 저장할 때 줄표를 걸러 내는 규칙(strip_dashes)에 무늬가 바뀌어 딴 글을 잡지 않게."""
-    fix = lambda s: s.replace(C.EMD, '\\u2014').replace(C.END, '\\u2013') if isinstance(s, str) else s  # noqa: E731
-    if isinstance(spec, dict):
-        for k in ('scope', 'any', 'all', 'not'):
-            if k in spec:
-                spec[k] = [fix(x) for x in spec[k]] if isinstance(spec[k], list) else fix(spec[k])
-    return spec
-
-
 def valid(spec):
     """쓸 수 있는 검사면 '', 아니면 까닭."""
     if not isinstance(spec, dict) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{1,40}', str(spec.get('id') or '')):
@@ -199,7 +199,7 @@ def valid(spec):
         return '볼 글이 없음'
     for p in pats:
         if not isinstance(p, str) or len(p) > 400 or BAD_RE.search(p) or loops(p):
-            return f'쓰지 않는 정규식: {str(p)[:60]}'
+            return f'쓰지 않는 정규식: {C._head(str(p), 60)}'
         try:
             re.compile(p, re.A)
         except re.error as e:
@@ -270,8 +270,8 @@ def near(spec, text, width=700):
         m = re.search(p, text, re.A)
         if m:
             a = max(0, m.start() - width // 2)
-            return ('… ' if a else '') + text[a:a + width]
-    return text[:width]
+            return ('… ' if a else '') + C.cut(text, a, a + width)
+    return C.cut(text, 0, width)
 
 
 def false_rate(spec, rule, hits, budget, log, n=20):
@@ -338,7 +338,7 @@ def draft(g, msgs, items, budget, log, tries=2):
         spec = dashes(C.parse_json(text, 'dict'))
         why = valid(spec)
         if why:
-            log(f'검사 초안 못 씀({g["rule"][:40]}): {why} {str(spec.get("say") or "")[:120]}')
+            log(f'검사 초안 못 씀({C.clip(g["rule"], 40)}): {why} {C.clip(spec.get("say"), 120)}')
             return best
         num, hits = backtest(spec, items, msgs)
         if num.get('slow'):
@@ -382,7 +382,7 @@ def jload(path):
 def jsave(path, o):
     os.makedirs(DIR, exist_ok=True)
     with open(path + '.tmp', 'w', encoding='utf-8') as f:
-        json.dump(C.strip_dashes(o), f, ensure_ascii=False, indent=1)
+        json.dump(C.safe(o), f, ensure_ascii=False, indent=1)
     os.replace(path + '.tmp', path)
 
 
@@ -417,7 +417,7 @@ def step(day, comps, fetch, budget, log, days=28, drafts=2, items=None, dry=Fals
                 g['tried'] = was
                 break
             except Exception as e:
-                log(f'검사 초안 실패({g["rule"][:40]}), 다음 밤에 다시: {e}')
+                log(f'검사 초안 실패({C.clip(g["rule"], 40)}), 다음 밤에 다시: {e}')
                 g['tried'] = was
                 continue
             if best:
@@ -494,7 +494,7 @@ def switch_on(night, pid):
         return 1, f'검사를 쓸 수 없음: {bad}'
     bad, warn = in_hook(sp)
     if bad:
-        return 1, f'훅에서 못 읽는 검사라 켜지 않음: {bad}'
+        return 1, f'켜지 않음(훅에서 못 읽음): {bad}'
     on = dt.datetime.now(C.KST).date().isoformat()  # 켠 날: 규칙 효과 장부(ledger.evaluate)가 읽어 그 이튿날부터 센다
     jsave(LIVE, [x for x in jload(LIVE) if x.get('id') != sp['id']] + [{**sp, 'from': [night, pid], 'key': p.get('key'), 'on': on}])
     return 0, f'켬: {sp["id"]}({sp["where"]}, {sp["mode"]}). 효과는 내일부터 집계{warn}'
@@ -508,11 +508,13 @@ def in_hook(spec):
     js = os.path.join(C.AGENT_HOME, 'install', 'checks.mjs')
     if not os.path.isfile(js):
         js = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'install', 'checks.mjs')
+    if not os.path.isfile(js):
+        return f'검사를 읽는 파일이 없음({js}). 설치를 다시 해 주세요', ''
     try:
         r = subprocess.run([node, js, '--check'], input=json.dumps(spec), capture_output=True, text=True, encoding='utf-8', timeout=20)
     except (OSError, subprocess.TimeoutExpired) as e:
         return f'node 로 확인 못 함({type(e).__name__})', ''
-    return ((r.stderr or '').strip()[:200] or f'node 끝 코드 {r.returncode}') if r.returncode else '', ''
+    return (C.clip((r.stderr or '').strip(), 200) or f'node 끝 코드 {r.returncode}') if r.returncode else '', ''
 
 
 def drop_live(key, frm):

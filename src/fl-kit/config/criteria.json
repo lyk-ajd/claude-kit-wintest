@@ -18,7 +18,14 @@
   "floor": 0.02,
   "margin_x": 1.2,
   "rollback_p": 0.1,
-  "need": 400000
+  "need": 400000,
+  "exam": {
+   "y": 30,
+   "n": 30,
+   "cause": 15,
+   "build": 1000000,
+   "least": 100000
+  }
  },
  "loosen": "버림"
 }

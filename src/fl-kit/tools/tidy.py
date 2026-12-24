@@ -16,7 +16,7 @@ import common as C  # noqa: E402
 
 DAYS = 30
 # 안의 why · 쓸모 판정 이유는 모델이 대화를 보고 쓴 글이라 뺀다
-KEEP = ('pid', 'key', 'cause', 'action', 'file', 'line', 'old', 'new', 'ids', 'trim', 'guard', 'guard_why', 'guard_gone', 'check', 'check_spec', 'check_of', 'parent', 'effect')
+KEEP = ('pid', 'key', 'cause', 'action', 'file', 'line', 'old', 'new', 'ids', 'trim', 'guard', 'guard_why', 'held', 'guard_gone', 'full', 'check', 'check_spec', 'check_of', 'parent', 'effect')
 
 
 def put(path, text):

@@ -74,7 +74,7 @@ def grade(msgs, budget, log):
 
 def detect(msgs, mode, budget, log):
     """1차 거름 + 확정. id → 확정 결과(label Y/N ...).
-    1차 거름은 늘 메시지만 본다: T1 1바퀴(11-20)에서 Haiku 가 앞뒤 대화를 보면 오히려 엄격해져 정답 57건 중 51건만
+    1차 거름은 늘 메시지만 본다: T1 1바퀴에서 Haiku 가 앞뒤 대화를 보면 오히려 엄격해져 정답 57건 중 51건만
     넘겼고, 메시지만 보면 56건을 넘겼다(후보는 89 → 100건, 비용은 확정 단계 약 12% 늘어남)."""
     missed = set()
     cand = scan(msgs, 'msg', budget, log, missed=missed)
@@ -110,7 +110,7 @@ def project_rule_files(cwd):
     if not cwd:
         return files
     main = ''
-    if C.WIN:  # 윈도우 git 은 C:/Data/... 꼴로 내고 기록의 cwd 는 C:\Data\... 꼴이라 맞춘다(12-02 작업 끝 검토)
+    if C.WIN:  # 윈도우 git 은 C:/Data/... 꼴로 내고 기록의 cwd 는 C:\Data\... 꼴이라 맞춘다
         cwd = os.path.normpath(cwd)
     if os.path.isdir(cwd):
         wl = _git(cwd, 'worktree', 'list', '--porcelain')
@@ -119,7 +119,7 @@ def project_rule_files(cwd):
             if C.WIN:
                 main = os.path.normpath(main)
     if not main:  # 지워진 워크트리: ~/orca/workspaces/<p>/<wt> → ~/orca/projects/<p>
-        parts = re.split(r'[\\/]orca[\\/]workspaces[\\/]', cwd)  # 윈도우 경로(\\)도(12-02)
+        parts = re.split(r'[\\/]orca[\\/]workspaces[\\/]', cwd)  # 윈도우 경로(\\)도
         if len(parts) == 2:
             main = os.path.join(parts[0], 'orca', 'projects', re.split(r'[\\/]', parts[1])[0])
         else:
@@ -135,7 +135,7 @@ def global_rule_files():
     g = os.path.join(C.HOME, '.claude')
     files = [os.path.join(g, 'CLAUDE.md')] + sorted(glob.glob(os.path.join(g, 'docs', '*.md')))
     # ~/.claude 로 이어 두지 않은 Orca 계정 프로필(윈도우 등)의 탭은 <프로필>/home/CLAUDE.md 를 전역 규칙으로 읽는다.
-    # 그 기록 폴더를 읽는다면(project_roots) 그 규칙도 묶음에 넣어야 「규칙에 있는데 안 지켜짐」을 바로 가림(12-06 작업 끝 검토).
+    # 그 기록 폴더를 읽는다면(project_roots) 그 규칙도 묶음에 넣어야 「규칙에 있는데 안 지켜짐」을 바로 가림.
     # 이어 둔 맥은 기록 폴더가 하나라 예전과 같음
     seen = {os.path.normcase(os.path.realpath(files[0]))}
     for root in C.project_roots():
@@ -218,7 +218,7 @@ def rules_bundle(cwds, cap=30000):
     for p in files:
         try:
             with open(p, errors='ignore') as f:
-                named.append((p.replace(C.HOME, '~'), f.read()[:cap].split('\n')))
+                named.append((p.replace(C.HOME, '~'), C.cut(f.read(), 0, cap).split('\n')))
         except OSError:
             continue
     text, _ = dedup_parts(named)

@@ -16,9 +16,9 @@ n = int(sys.argv[3]) if len(sys.argv) > 3 else 3000
 cs = [K.compiled(s) for s in specs]
 xs = random.Random(1).sample(xs, min(n, len(xs))) + [x for c in cs for x in [y for y in xs if K.hit(c, y)][:200]]  # 걸리는 것도 꼭 넣음
 py = [[s['id'] for s, c in zip(specs, cs) if K.hit(c, x)] for x in xs]
-js = '''import { readFileSync } from "node:fs"; const m = await import(process.argv[1]); const specs = m.load(process.argv[2]);
+js = '''import { readFileSync } from "node:fs"; const m = await import(process.argv[2]); const specs = m.load(process.argv[3]);
 const xs = JSON.parse(readFileSync(0, "utf8")); console.log(JSON.stringify(xs.map((x) => specs.filter((c) => m.hit(c, x)).map((c) => c.id))))'''
-r = subprocess.run(['node', '--input-type=module', '-e', js, os.path.join(REPO, 'install', 'checks.mjs'), sys.argv[1]], input=json.dumps(xs), capture_output=True, text=True)
+r = subprocess.run(['node', '--input-type=module', '-e', js, 'parity', os.path.join(REPO, 'install', 'checks.mjs'), sys.argv[1]], input=json.dumps(xs), capture_output=True, text=True)
 nd = json.loads(r.stdout or 'null')
 diff = [i for i in range(len(xs)) if nd is None or py[i] != nd[i]]
 print(f'글 {len(xs)}개 · 걸린 것 {sum(map(bool, py))} · 다른 것 {len(diff)}' + (f' {r.stderr[:300]}' if nd is None else ''))

@@ -51,14 +51,14 @@ def main():
                 for pid, p in proposals(day).items():
                     if p.get('key') not in answered:
                         n += 1
-                        print(f'{day} {pid} [{p.get("cause")} → {p.get("action")}] {p.get("file")}:{p.get("line")} {p.get("new", "")[:60]}')
+                        print(f'{day} {pid} [{p.get("cause")} → {p.get("action")}] {p.get("file")}:{p.get("line")} {C._head(p.get("new", ""), 60)}')
         if not n:
             print('답 없는 안 없음')
         for _, rows in conflicts:
             print(f'경고: {rows[-1].get("day")} {rows[-1].get("pid")} 에 앞뒤 다른 답('
                   + ' → '.join(f'{x.get("answer")} {str(x.get("at") or "")[5:16]}' for x in rows) + f'). 마지막 답 {rows[-1].get("answer")} 를 따름')
         return
-    args, by = sys.argv[1:], '지휘자'
+    args, by = sys.argv[1:], '지휘자'  # 사용자가 정했으면 늘 --by 사용자 로 밝힌다(설정만으로 사용자 답이 되지 않게)
     if '--by' in args:
         k = args.index('--by')
         if k + 1 >= len(args) or not args[k + 1].strip():
@@ -72,30 +72,32 @@ def main():
     p = proposals(day).get(pid)
     if not p:
         sys.exit(f'{day} 에 {pid} 안이 없어요.')
-    if ans == 'yes' and by != '사용자':
-        sys.exit('예는 사용자가 그 안에 예라고 한 뒤에만 적어요: 끝에 --by 사용자 를 붙여요(지휘자 혼자 예로 정하지 않음).')
-    why = (C.guard_cut(p) or (C.loosens(p) if C.loosen_drop() else None)) if ans == 'yes' else None
-    if why:
-        sys.exit(f'{day} {pid} 는 지키는 규칙을 없애거나 권한 · 승인 · 비밀값을 느슨하게 하는 안이라 이 루프로 반영하지 않아요({why}). 필요하면 사람이 직접 고쳐요.')
-    now = dt.datetime.now(C.KST).isoformat(timespec='seconds')
-    prev = C.last_answers(C.read_jsonl(DEC))[0].get(p.get('key'))
-    row = {'day': day, 'pid': pid, 'key': p.get('key'), 'answer': ans, 'reason': reason, 'at': now, 'by': by,
-           'file': p.get('file'), 'line': p.get('line'), 'action': p.get('action')}
+    if ans == 'yes':
+        step, why = C.gate(p if 'full' in p else C.with_lines(p))  # 밤에 물을 때와 같은 함수 · 같은 줄(full)로 가린다. full 이 없는 옛 안은 지금 파일로
+        if step == '버림':
+            sys.exit(f'{day} {pid} 는 이 루프로 반영하지 않는 안이에요({why}). 꼭 필요하면 사람이 그 줄을 직접 고쳐요.')
+        if by != '사용자' and (step or C.conf().get('decider') == '사용자'):  # 정하는 사람이 「지휘자」인 PC 도 보통 안만 맡는다
+            sys.exit(f'{day} {pid} 는 사용자만 예로 정해요({why or "이 PC 는 모든 안을 사용자가 정함"}). 사용자가 그 안에 예라고 했으면 끝에 --by 사용자 를 붙여요.')
     if ans == 'no' and p.get('check_spec'):
         import checks as K  # 아니오로 바꾼 검사는 바로 끈다(답과 도는 검사가 어긋나지 않게)
         for cid in K.drop_live(p.get('key'), (day, pid)):
             print(f'켜 둔 검사도 껐어요: {cid}')
+    now = dt.datetime.now(C.KST).isoformat(timespec='seconds')
+    prev = C.last_answers(C.read_jsonl(DEC))[0].get(p.get('key'))
+    row = {'day': day, 'pid': pid, 'key': p.get('key'), 'answer': ans, 'reason': reason, 'at': now, 'by': by,
+           'file': p.get('file'), 'line': p.get('line'), 'action': p.get('action')}
     if prev and prev.get('answer') != ans:
         row['overrides'] = {'answer': prev.get('answer'), 'at': prev.get('at'), 'by': prev.get('by')}
         print(f'경고: {day} {pid} 는 앞서 {prev.get("answer")} 로 답함({str(prev.get("at") or "")[:16]}, {prev.get("by") or "?"}). '
               f'마지막 답 {ans} 를 따름', file=sys.stderr)
-    # 답 기록 · 거절 보관 쓰기를 한 잠금 안에서(윈도우의 덧붙이기는 끝으로 옮긴 뒤 쓰기라 두 프로세스가 끼어들 수 있음, 12-02 작업 끝 검토)
-    with C.file_lock(REJ + '.lock'):  # 맥 fcntl · 윈도우 msvcrt 공용 잠금(12-02)
+    # 답 기록 · 거절 보관 쓰기를 한 잠금 안에서(윈도우의 덧붙이기는 끝으로 옮긴 뒤 쓰기라 두 프로세스가 끼어들 수 있음)
+    with C.file_lock(REJ + '.lock'):  # 맥 fcntl · 윈도우 msvcrt 공용 잠금
         with open(DEC, 'a') as f:
-            f.write(json.dumps(C.strip_dashes(row), ensure_ascii=False) + '\n')
+            f.write(json.dumps(C.safe(row), ensure_ascii=False) + '\n')
         if ans == 'no':
             rej = {'day': day, 'pid': pid, 'key': p.get('key'), 'file': p.get('file'), 'line': p.get('line'),
-                   'action': p.get('action'), 'old': p.get('old'), 'new': p.get('new'), 'reason': reason, 'at': now, 'by': by}
+                   'action': p.get('action'), 'old': p.get('old'), 'new': p.get('new'), 'reason': reason, 'at': now, 'by': by,
+                   **{k: p[k] for k in ('trim', 'held', 'guard') if p.get(k)}}
             # 같은 안의 거절 줄이 이미 있으면 바꿔 쓴다(아니오를 두 번 해도 한 줄)
             # 동시에 두 번 돌아도 줄이 사라지지 않게 잠금 안에서 읽고, 프로세스마다 다른 임시 파일로 바꿔 쓴다. 못 읽는 줄은 그대로 둔다
             keep = []
@@ -109,7 +111,7 @@ def main():
                 if isinstance(r, dict) and C.answer_key(r) == C.answer_key(rej):
                     continue
                 keep.append(line if line.endswith('\n') else line + '\n')
-            keep.append(json.dumps(C.strip_dashes(rej), ensure_ascii=False) + '\n')
+            keep.append(json.dumps(C.safe(rej), ensure_ascii=False) + '\n')
             fd, tmp = tempfile.mkstemp(dir=os.path.dirname(REJ), prefix='.rejected-')
             with os.fdopen(fd, 'w') as f:
                 f.writelines(keep)

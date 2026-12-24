@@ -40,7 +40,7 @@ if ($Uninstall) {
 }
 
 # ── 복사할 파일: 실행에 필요한 것만(맥 전용 run.sh · install.sh · launchd · lib(맥 실행 파일 소스), 설계 · 리서치 · 시험은 뺌) ──
-$Files = @('run.ps1', 'install.ps1', 'README.md', 'win\wincommon.ps1')
+$Files = @('run.ps1', 'install.ps1', 'README.md', 'win\wincommon.ps1', 'install\checks.mjs')
 foreach ($sub in @('tools', 'prompts', 'config')) {
     foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $Src $sub) -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
         if (@('.py', '.md', '.mjs', '.html', '.json') -contains $f.Extension) { $Files += ($sub + '\' + $f.Name) }

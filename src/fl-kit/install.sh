@@ -45,6 +45,8 @@ if [[ -d $DEST/tools ]]; then
   echo "앞 설치본: $BK"
 fi
 rsync -a "${EXCLUDES[@]}" "$SRC/" "$DEST/"
+mkdir -p "$DEST/install"
+rsync -a "$SRC/install/checks.mjs" "$DEST/install/"   # 검사를 켜기 전에 checks.py 가 이 파일로 읽히는지 봄(훅 등록은 하지 않음)
 chmod +x "$DEST"/*.sh(N) "$DEST"/tools/*.sh(N) 2>/dev/null || true
 # 루프가 스스로 못 고치는 파일(채점 지시문 · 채점 묶음 · 기준 · 실행 코드)의 해시를 새로 적는다. 사람이 설치할 때만 바뀐다
 AGENT_HOME=$DEST python3 -I "$DEST/tools/selfimp.py" lock

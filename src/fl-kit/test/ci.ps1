@@ -179,10 +179,10 @@ try {
     }
 
     Check '규칙 효과 장부 · 검사 · 자기 고치기: 경우 시험(모델 안 부름)' {
-        $r = Invoke-Py @((Join-Path $Here 'effect_test.py')) 300
+        $r = Invoke-Py @((Join-Path $Here 'effect_kit.py'), (Join-Path $Root 'effkit')) 300
         $bad = @(([string]$r.Out -split "`r?`n") | Where-Object { $_ -match '^실패 \|' })
         $n = @(([string]$r.Out -split "`r?`n") | Where-Object { $_ -match '^통과 \|' }).Count
-        if ($r.Code -ne 0 -or $bad.Count -gt 0 -or $n -lt 40) { Fail ('끝 코드 ' + $r.Code + ', 통과 ' + $n + ': ' + ($bad -join ' / ') + ' ' + (Get-Tail $r.Err 4)) } else { Pass ('통과 ' + $n) }
+        if ($r.Code -ne 0 -or $bad.Count -gt 0 -or $n -lt 120) { Fail ('끝 코드 ' + $r.Code + ', 통과 ' + $n + ': ' + ($bad -join ' / ') + ' ' + (Get-Tail $r.Err 4)) } else { Pass ('통과 ' + $n) }
     }
 
     Check '키트 안전 장치: 지키는 규칙 지우기 · 되돌리기 안 버림, 사용자 예가 있는 검사만 켜짐, 훅 명령이 막음을 전함(모델 안 부름)' {
@@ -190,6 +190,13 @@ try {
         $bad = @(([string]$r.Out -split "`r?`n") | Where-Object { $_ -match '^실패 \|' })
         $n = @(([string]$r.Out -split "`r?`n") | Where-Object { $_ -match '^통과 \|' }).Count
         if ($r.Code -ne 0 -or $bad.Count -gt 0 -or $n -lt 20) { Fail ('끝 코드 ' + $r.Code + ', 통과 ' + $n + ': ' + ($bad -join ' / ') + ' ' + (Get-Tail $r.Err 4)) } else { Pass ('통과 ' + $n) }
+    }
+
+    Check '키트 설정에서 배포를 막던 문제: 규칙 글 그대로 · 줄 전체로 가리기 · 물은 안은 예를 받음 · 비밀값 모양(모델 안 부름)' {
+        $r = Invoke-Py @((Join-Path $Here 'kit_review_test.py'), $Src, (Join-Path $Root 'kitreview')) 300
+        $bad = @(([string]$r.Out -split "`r?`n") | Where-Object { $_ -match '^실패 \|' })
+        $n = @(([string]$r.Out -split "`r?`n") | Where-Object { $_ -match '^통과 \|' }).Count
+        if ($r.Code -ne 0 -or $bad.Count -gt 0 -or $n -lt 8) { Fail ('끝 코드 ' + $r.Code + ', 통과 ' + $n + ': ' + ($bad -join ' / ') + ' ' + (Get-Tail $r.Err 4)) } else { Pass ('통과 ' + $n) }
     }
 
     Check 'claude 명령: 윈도우 갈래는 시스템 글을 파일로(--system-prompt-file), 명령줄 32,767자 밑' {
@@ -706,6 +713,7 @@ except subprocess.TimeoutExpired:
             elseif (-not $s.StartWhenAvailable) { Fail '놓친 실행을 켜진 뒤 돌리지 않음' }
             elseif ($act.Execute -ne 'powershell.exe' -or $act.Arguments.IndexOf($want) -lt 0 -or $act.Arguments -notmatch '-ExecutionPolicy Bypass') { Fail ('실행: ' + $act.Execute + ' ' + $act.Arguments) }
             elseif (-not (Test-Path -LiteralPath (Join-Path (Join-Path $AgentDir 'win') 'wincommon.ps1')) -or -not (Test-Path -LiteralPath (Join-Path (Join-Path $AgentDir 'tools') 'nightly.py'))) { Fail '실행 파일이 안 복사됨' }
+            elseif (-not (Test-Path -LiteralPath (Join-Path (Join-Path $AgentDir 'install') 'checks.mjs'))) { Fail '검사 훅(install\checks.mjs)이 안 복사됨' }
             elseif ((Test-Path -LiteralPath (Join-Path $AgentDir 'test')) -or (Test-Path -LiteralPath (Join-Path $AgentDir 'run.sh'))) { Fail '시험 · 맥 전용 파일까지 복사함' }
             else { Pass ((Get-Tail $r.Out 2)) }
         }
@@ -750,6 +758,7 @@ except subprocess.TimeoutExpired:
         $phases = @($calls | ForEach-Object { [string]$_.phase } | Sort-Object -Unique)
         if (($phases -join ' ') -ne 'classify revise scan useful verify') { Fail ('가짜 claude 가 받은 단계: ' + ($phases -join ' ')); return }
         if ($OnWin -and @($calls | Where-Object { -not $_.sysfile }).Count -gt 0) { Fail '시스템 글을 명령줄로 넘긴 호출이 있음'; return }
+        if (@($calls | Where-Object { @($_.argv) -notcontains '--no-session-persistence' }).Count -gt 0) { Fail 'claude 가 받은 글을 자기 대화 기록에 남기는 호출이 있음(--no-session-persistence 없음)'; return }
         $left = @(Get-ChildItem -LiteralPath (Join-Path $St 'work') -Filter 'sys-*' -ErrorAction SilentlyContinue)
         if ($left.Count -gt 0) { Fail ('시스템 글 파일이 안 지워짐 ' + $left.Count + '개'); return }
         $pAsk = Read-Text (Join-Path $St 'board-pending-지휘자.txt')
@@ -761,6 +770,63 @@ except subprocess.TimeoutExpired:
         $bs = @(Get-Lines (Join-Path $St 'board-send.log') | Where-Object { $_ -match '화면 알림 하나' })
         if ($bs.Count -ne 1 -or $bs[0] -notmatch '고칠 안 2개, 일을 맡기는 폴더에서 Claude 를 열고 첫 말을 하면 물어볼게요') { Fail ('화면 알림: ' + ($bs -join ' / ')); return }
         Pass ('가짜 claude ' + $calls.Count + '번(' + ($phases -join ' ') + '), 안 P1 · P2, Orca 없음 → 결정 요청은 남은 줄에만 · 거짓 위험 0 · 알림 하나')
+    }
+
+    Check '도중에 꺼진 밤이 남긴 시스템 글 파일(sys-*)은 다음 실행 첫머리에 치움, 다른 파일은 그대로' {
+        $ag3 = Join-Path $Root 'agent3'
+        New-Item -ItemType Directory -Path $ag3 -Force | Out-Null
+        foreach ($d in @('win', 'tools', 'prompts', 'config')) { Copy-Item -LiteralPath (Join-Path $Src $d) -Destination $ag3 -Recurse -Force }
+        Copy-Item -LiteralPath (Join-Path $Src 'run.ps1') -Destination $ag3 -Force
+        $w3 = Join-Path (Join-Path $ag3 'state') 'work'
+        New-Item -ItemType Directory -Path $w3 -Force | Out-Null
+        foreach ($f in @('sys-0123456789abcdef.txt', 'sys-0123456789abcdef.txt.77.88.tmp', 'keep.txt')) { Write-Utf8 (Join-Path $w3 $f) 'x' }
+        # nightly.py 를 「시작했을 때 폴더에 무엇이 있나」만 적고 새 시스템 글을 하나 남긴 채 끝나는 것으로 바꿔 둔다
+        Write-Utf8 (Join-Path (Join-Path $ag3 'tools') 'nightly.py') (@'
+import os, sys
+w = os.path.join(os.environ['AGENT_HOME'], 'state', 'work')
+seen = sorted(os.listdir(w))
+open(os.path.join(w, '..', 'seen.txt'), 'w', encoding='utf-8').write(' '.join(seen))
+open(os.path.join(w, 'sys-fedcba9876543210.txt'), 'w', encoding='utf-8').write('x')
+sys.exit(0)
+'@)
+        $keep = $AgentDir
+        try { $script:AgentDir = $ag3; $r = Invoke-Run @('--date', $Day) } finally { $script:AgentDir = $keep }
+        $seen = Read-Text (Join-Path (Join-Path $ag3 'state') 'seen.txt')
+        $end = @(Get-ChildItem -LiteralPath $w3 -File | ForEach-Object { $_.Name })
+        if ($seen -ne 'keep.txt') { Fail ('시작할 때 남아 있던 것: ' + $seen + ' (끝 코드 ' + $r.Code + ')') }
+        elseif (($end -join ' ') -ne 'keep.txt') { Fail ('끝난 뒤 남은 것: ' + ($end -join ' ')) }
+        else { Pass }
+    }
+
+    Check '진짜 윈도우 claude 가 「대화 기록 안 남김」 옵션을 알고, 우리 코드가 그 옵션을 붙임' {
+        if (-not $OnWin) { Skip '윈도우가 아님'; return }
+        $cc = Join-Path $Root 'cc'
+        New-Item -ItemType Directory -Path $cc -Force | Out-Null
+        $npm = Get-Command npm.cmd -ErrorAction SilentlyContinue
+        if (-not $npm) { Skip 'npm 없음'; return }
+        $ni = Invoke-Native $npm.Source @('install', '--no-fund', '--no-audit', '--prefix', $cc, '@anthropic-ai/claude-code') 400
+        $real = Join-Path (Join-Path (Join-Path $cc 'node_modules') '.bin') 'claude.cmd'
+        if ($ni.Code -ne 0 -or -not (Test-Path -LiteralPath $real)) { Skip ('claude 를 못 받음: ' + (Get-Tail ($ni.Out + $ni.Err) 2)); return }
+        $probe = Join-Path $Root 'nosave.py'
+        Write-Utf8 $probe (@'
+import sys
+sys.path.insert(0, sys.argv[1])
+import common as C
+print(C.claude_bin())
+print('옵션', ' '.join(C.no_save()) or '없음')
+'@)
+        $old = $env:FEEDBACK_LOOP_CLAUDE
+        try { $env:FEEDBACK_LOOP_CLAUDE = $real; $r = Invoke-Py @($probe, (Join-Path $Src 'tools')) 180 } finally { Set-Env 'FEEDBACK_LOOP_CLAUDE' $old }
+        if ($r.Code -ne 0 -or $r.Out -notmatch '옵션 --no-session-persistence' -or $r.Out.IndexOf('claude.cmd') -lt 0) { Fail ('끝 코드 ' + $r.Code + ': ' + (Get-Tail ($r.Out + $r.Err) 4)) } else { Pass (Get-Tail $r.Out 2) }
+    }
+
+    Check '보고서에서 본 줄과 실제로 바뀌는 줄이 같음(안 14,688개를 사본에 반영, 직원용 설정, 모델 안 부름)' {
+        $cd = Read-Utf8 (Join-Path (Join-Path $Src 'config') 'default.json') | ConvertFrom-Json
+        $cc2 = Read-Utf8 (Join-Path (Join-Path $Src 'config') 'criteria.json') | ConvertFrom-Json
+        $cond = 'decider ' + $cd.decider + ' · loosen ' + $cc2.loosen
+        if ($cond -ne 'decider 사용자 · loosen 버림') { Fail ('직원용 설정이 아님: ' + $cond); return }
+        $r = Invoke-Py @((Join-Path $Here 'apply_test.py'), '--src', $Src) 900
+        if ($r.Code -ne 0) { Fail ($cond + ' | 끝 코드 ' + $r.Code + ': ' + (Get-Tail ($r.Out + $r.Err) 5)) } else { Pass ($cond + ' | ' + (Get-Tail $r.Out 2)) }
     }
 
     Check '규칙 효과(이틀): 사용자 예 하나 → 다음 밤 장부에 그 규칙과 막으려던 지적, 안 지킴 두 번 → 검사 초안(켜지지는 않음)' {

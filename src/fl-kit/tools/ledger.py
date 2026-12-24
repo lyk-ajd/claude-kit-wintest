@@ -75,7 +75,7 @@ def decided():
             if isinstance(p, dict) and p.get('key'):
                 props.setdefault(p['key'], dict(p, night=name))
     out = []
-    for k, r in C.last_answers(C.read_jsonl(DECISIONS))[0].items():
+    for k, r in C.last_answers(C.said(DECISIONS))[0].items():
         p = props.get(k)
         if p and r.get('answer') in ('yes', 'no'):
             out.append((r, p))
@@ -161,8 +161,8 @@ def derive(rows, briefs, budget, log):
     for r in todo:
         x = got.get(r['key'])
         if x and x.get('target') and x.get('when'):
-            r['target'] = C.strip_dashes(C.mask_names(str(x['target']), names))[:240]
-            r['when'] = C.strip_dashes(C.mask_names(str(x['when']), names))[:120]
+            r['target'] = C.clip(C.mask_names(str(x['target']), names), 240)
+            r['when'] = C.clip(C.mask_names(str(x['when']), names), 120)
             r['guard'] = bool(x.get('guard')) or bool(GUARD_RE.search(r['new'] + ' ' + r['when']))
     number(rows)
 
@@ -226,7 +226,7 @@ def locate(rows, budget, log):
         for t, need in ((loc.get('text'), 0.6), (r['new'], 0.75)):
             n, c = find_line(t, L) if t else (0, 0.0)
             if n and c >= need:
-                r['loc'] = {'st': '있음', 'line': n, 'text': L[n - 1][:1200], 'sim': round(c, 2)}
+                r['loc'] = {'st': '있음', 'line': n, 'text': C._head(L[n - 1], 1200), 'sim': round(c, 2)}
                 break
         else:
             h = f'{len(L)}:{sum(map(len, L))}'
@@ -235,7 +235,7 @@ def locate(rows, budget, log):
             ask[f].append(r)
     for f, rs in ask.items():
         L = texts[f]
-        user = ('# 파일\n' + '\n'.join(f'{n}: {l[:900]}' for n, l in enumerate(L, 1)) + '\n\n# 찾을 안\n'
+        user = ('# 파일\n' + '\n'.join(f'{n}: {C._head(l, 900)}' for n, l in enumerate(L, 1)) + '\n\n# 찾을 안\n'
                 + '\n'.join(f'- key {r["key"]}: {C._head(r["new"], 500)}' for r in rs))
         got = {}
         try:
@@ -248,7 +248,7 @@ def locate(rows, budget, log):
             if r['key'] not in got:
                 r['loc'] = {'st': '모름'}
             elif isinstance(n, int) and 0 < n <= len(L) and L[n - 1].strip():
-                r['loc'] = {'st': '있음', 'line': n, 'text': L[n - 1][:1200], 'sim': 0, 'by': '모델'}
+                r['loc'] = {'st': '있음', 'line': n, 'text': C._head(L[n - 1], 1200), 'sim': 0, 'by': '모델'}
             else:
                 r['loc'] = {'st': '없음', 'h': f'{len(L)}:{sum(map(len, L))}'}
 
@@ -259,7 +259,7 @@ def brief_of(m, v, it=None):
     """지적 한 건을 판정자에게 보일 짧은 글. v: 확정 판정(교훈 등), it: 원인 단계 한 줄."""
     bits = []
     if m:
-        bits.append(f'사용자 말: "{C._head(m["text"].replace(chr(10), " "), 260)}"')
+        bits.append(f'사용자 말: "{C.clip(m["text"].replace(chr(10), " "), 260)}"')
     if v.get('evidence'):
         bits.append(f'근거 구절: "{v["evidence"]}"')
     if v.get('claude_did'):
@@ -267,8 +267,8 @@ def brief_of(m, v, it=None):
     if v.get('lesson'):
         bits.append(f'교훈: {v["lesson"]}')
     elif it and it.get('why'):
-        bits.append(f'원인: {C._head(it["why"], 260)}')
-    return C.strip_dashes(C.scrub_secrets(' / '.join(bits)))
+        bits.append(f'원인: {C.clip(it["why"], 260)}')
+    return C.safe(' / '.join(bits))
 
 
 def _parallel(fn, xs):
@@ -457,7 +457,7 @@ def summary(rows):
 
 def save(path, rows):
     tmp = path + '.tmp'
-    C.write_jsonl(tmp, rows)
+    C.write_jsonl(tmp, C.safe(rows))
     os.replace(tmp, path)
 
 
@@ -498,6 +498,7 @@ def fetch(ids_sids, days, log):
     for m in ms:
         if m['id'] in want:
             out[m['id']] = m
+    C.NAMES.update(C.names_in(out.values()))
     log(f'장부: 메시지 {len(out)}/{len(want)}건 다시 읽음(세션 파일 {len(files)}개)')
     return out
 
@@ -630,7 +631,7 @@ ACTS = {'고쳐쓰기': '줄고침', '지우기': '지우기', '검사로': '훅
 def numbered(path, cap=60000):
     try:
         with open(os.path.expanduser(str(path).strip()), errors='ignore') as f:
-            return f.read()[:cap].split('\n')
+            return C.cut(f.read(), 0, cap).split('\n')
     except OSError:
         return []
 
@@ -708,7 +709,7 @@ def revise(rows, comps, day, budget, log, grown=()):
             continue
         held = {(q.get('loc') or {}).get('line') for q in rows if q['group'] == 'rule' and q.get('guard') and C.file_id(q['file']) == C.file_id(f)}
         gd = bool(r and r.get('guard')) or n in held
-        why = C.guard_cut({'action': act, 'old': old, 'guard': gd, 'guard_gone': drop in held, 'trim': {'old': gone}})
+        why = C.guard_cut({'action': act, 'old': old, 'held': gd, 'guard_gone': drop in held, 'trim': {'old': gone}})
         if why:  # 지키는 규칙은 루프가 없애지 못한다: 안을 내지 않고 기록만(장부 revised.keep · 보고서에 수)
             log(f'장부: 안 버림({why}): {act} {f}:{n}')
             if r:
@@ -719,8 +720,8 @@ def revise(rows, comps, day, budget, log, grown=()):
                     'old': old if act != '훅으로' else '', 'new': new, 'why': str(x.get('why') or ''), 'directive': '',
                     'trim': {'line': drop, 'old': gone, 'new': '', 'to': ''} if gone else {}, 'size': size,
                     **({'parent': r['key'], 'effect': {k: t[k] for k in ('k0', 'k1', 'n0', 'n1', 'e0', 'e1')} | {'verdict': r['verdict'], 'from': f'{r["night"]} {r["pid"]}'}} if r else {}),
-                    **({'guard': True} if gd or C.tier(old) or C.tier(gone, drop in held) else {}),  # 보호 주제: 사용자만 정함
-                    **({'guard_gone': True} if drop in held else {}),
+                    **({'guard': True} if gd or C.tier(gone, drop in held) or C.gate({'action': act, 'file': f, 'old': old, 'new': new, 'trim': {'old': gone}})[0] else {}),  # 새 안과 같은 기준(common.gate)
+                    **({'held': True} if gd else {}), **({'guard_gone': True} if drop in held else {}),  # held: 장부가 보호로 표시한 줄
                     'note': (f'이 안은 이미 있는 규칙이 효과가 없어서 낸 것임. 막으려던 지적: {r["target"]}. 반영 앞 {t["k0"]}번 → 뒤 {t["k1"]}번 다시 나옴. 다시 나온 지적: '
                              + ' | '.join(C._head(brief[i]['brief'], 220) for i in [i for i in t['ids1'] if i in brief][-4:])) if r else
                              f'파일이 길어지지 않게 겹치거나 안 쓰이는 줄을 줄이는 정리 안이라 근거 대화가 없는 것이 맞음. 쓸모는 두 줄에 있던 지킬 행동이 새 글에 그대로 남고 글이 줄었는지로 봄. '

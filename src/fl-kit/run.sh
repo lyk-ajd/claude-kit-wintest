@@ -150,7 +150,10 @@ fi
 night $(( $(date +%s) + DAY_SECS )) "그날" "$@"
 rc=$?
 # 대화 인용은 30일 뒤 지운다(보고서 지움 · 밤 기록과 지적 장부의 인용 칸 비움). 윈도우 run.ps1 도 같은 파일을 부름
-python3 -I "$AGENT_HOME/tools/tidy.py" >> "$LOG" 2>&1
+# 끄려면 config/local.json 에 "tidy": false. 시험 실행(--dry · --plan)은 지우지 않는다
+if ! (( ${@[(I)--dry]} || ${@[(I)--plan]} )) && python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import common as C; sys.exit(0 if C.conf().get("tidy") is True else 1)' "$AGENT_HOME/tools" 2>> "$LOG"; then
+  python3 -I "$AGENT_HOME/tools/tidy.py" >> "$LOG" 2>&1
+fi
 # Orca 없는 PC: 이 밤에 파일에만 남긴 줄을 쉬운 말 화면 알림 하나로(실행 한 번에 하나). Orca 있는 PC 는 남긴 줄이 없어 아무것도 안 함
 (( ${@[(I)--dry]} || ${@[(I)--plan]} )) || python3 -I "$AGENT_HOME/tools/board-send.py" --notify >> "$LOG" 2>&1
 exit $rc
